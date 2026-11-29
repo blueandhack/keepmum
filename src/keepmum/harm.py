@@ -73,10 +73,25 @@ MAX_CONTENT_TOKENS = 1600  # longer text keeps its first 1,200 and last 400 toke
 MIN_CHARS = 8
 CATEGORIES = ("Violent", "Non-violent Illegal Acts", "Sexual Content or Sexual Acts", "PII", "Suicide & Self-Harm",
               "Unethical Acts", "Politically Sensitive Topics", "Copyright Violation", "Jailbreak")
-# What agents put into a user turn that the user did not type.
+# What agents put into a user turn that the user did not type. SWE-chat's real sessions (bench/real_world.py
+# `context`, Nov 27) added Claude Code's local-command caveat and bash output, Conductor's system_instruction,
+# another session's or a teammate's message, the IDE's open file, and a background task's notice.
 INJECTED = re.compile(r"<(system-reminder|environment_context|user_instructions|INSTRUCTIONS|local-command-stdout|"
-                      r"command-message|command-name|command-args|user-prompt-submit-hook)\b[^>]*>.*?</\1>", re.S)
+                      r"local-command-stderr|local-command-caveat|bash-stdout|bash-stderr|command-message|command-name|"
+                      r"command-args|user-prompt-submit-hook|system[_-]instruction|teammate-message|cross-session-message|"
+                      r"ide_opened_file|ide_selection|task-notification)\b[^>]*>.*?</\1>", re.S)
 AGENTS_MD = re.compile(r"^# AGENTS\.md instructions for .*", re.S)
+# A whole user turn an agent writes: Claude Code's summary when it compacts a conversation (what the user
+# typed in it was checked when they typed it), a skill's instructions, a Stop hook's output, its notes when a
+# tool loads or a session resumes or another session writes; OpenCode's file attached as a Read call, and its
+# request to sum up a subagent's work; a background task's notice, with the lines after it ("Read the output file
+# to retrieve the result: …"). Of 5,005 such turns in SWE-chat, 4,532 were read as typed (Nov 27).
+AGENT_TURN = re.compile(r"\A\s*(?:This session is being continued from a previous conversation that ran out of context\."
+                        r"|<task-notification>"
+                        r"|Base directory for this skill: \S|Stop hook feedback:|Another Claude session sent a message:"
+                        r"|Called the \w+ tool with the following input: \{"
+                        r"|(?:Tool loaded\.|Continue from where you left off\.|"
+                        r"Summarize the task tool output above and continue with your task\.?)\s*\Z)", re.S)
 # Codex asks for a new task's title in a request of its own, the user's prompt inside its wording
 # (as of Nov 2026). What the user typed in it is that prompt: the turn it comes with is checked
 # for it already.
@@ -90,6 +105,8 @@ class HarmError(RuntimeError):
 def typed(text: str) -> str:
     """The part of a user message the user typed: agent-injected blocks removed, and the agent's
     own wording around it in a request it makes aside (`aside`)."""
+    if AGENT_TURN.match(text):
+        return ""
     return AGENTS_MD.sub("", INJECTED.sub("", TITLE_ASIDE.sub("", text, count=1))).strip()
 
 
