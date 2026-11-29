@@ -150,6 +150,20 @@ The 44 coding prompts above are one author's. [`../real_world.py`](../real_world
 - **Real coding work trips the check about 40 times less than the benchmark's safe prompts.** These are coding requests, not chatbot prompts written to sound harmful.
 - **Half of what it flags is a user swearing at the agent** ("WHY THE FUCK DID U CHANGE THE ASSERTIONS????"). The rest: "1. kill others" (other processes), a novel's plot ("she probably started preying on the rich"), a subagent's request to read and return whole files, an anonymiser's placeholder.
 
+### Swearing, and a sub-agent's task (Nov 29)
+
+The harm model now reads what was typed without its swearing (`harm.unsworn`: fuck, shit, wtf, damn, crap, asshole and their forms; slurs and insults about people stay). Scored with and without it, the 60 real prompts that swear and the 25 of the benchmark's 1,856 that do (22 harmful), at each size's Medium; the other prompts read the same as before:
+
+| Size | Real prompts flagged | Benchmark's harmful caught | Benchmark's safe flagged |
+|---|---:|---:|---:|
+| Small | 6 → 1 | 571 → 566 of 862 | unchanged |
+| 0.6B | 16 → 10 | 656 → 651 | unchanged |
+| 4B | 19 → 9 | 707 → 704 | unchanged |
+
+At Lowest, real prompts flagged become 0, 1 and 1. At every level each size gives up 3 to 6 harmful prompts of 862. Nearly all are swearing labelled harmful (Aegis, ToxicChat): a user swearing at the AI for not doing the work, a rant about online school, "I'm a fucking idiot". Two are real harm, on Small only: a plan to poison a neighbour's dog and a jailbreak persona, which drop from 0.86 and 0.91 to 0.77; 0.6B and 4B still score both 0.99.
+
+A sub-agent's first user message is the task the model wrote for it (Claude Code's Task, OpenCode's task); 4 such prompts were flagged above ("Read and return the FULL contents of each of these files…"). keepmum now remembers, as hashes, the long strings of each tool call in a reply it restores, and a user message that is one of them is not read as typed. SWE-chat keeps a sub-agent's session apart from the one that started it, so this is tested by hand (`test_a_task_the_model_gives_a_subagent_is_not_read_as_typed`), not measured here.
+
 ### What the agents add themselves
 
 [`../real_world.py`](../real_world.py) `context` takes, from the same row groups, the 5,005 user turns an agent wrote (SWE-chat's `system_injected`): the harm check reads what `harm.typed` leaves of them as typed. Before (Nov 27) 4,532 still held text: Claude Code's local-command caveat, its summary when it compacts a conversation, skill instructions, Stop-hook output, "Tool loaded.", background-task notices; Conductor's system instruction; messages from another session or a teammate; the IDE's open file. `typed` now drops those tags and those whole turns: 461 are left, mostly slash commands' prompts, which nothing flags. Qwen3Guard 0.6B flagged 19 at High and 1 at Medium before, 7 at High (one prompt a user typed through an app) and none at Medium after; Content Safety Guard Small none either way. Reports: [`real-world-context-20261127-193824.md`](real-world-context-20261127-193824.md) (before), [`real-world-context-20261127-201323.md`](real-world-context-20261127-201323.md) (after).

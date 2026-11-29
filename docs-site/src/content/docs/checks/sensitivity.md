@@ -51,6 +51,8 @@ The harm check has the same four levels (`keepmum guard sensitivity harm …`, `
 
 Below Medium the harm check gives up real catches fast: for fewer false alarms at little cost, a bigger model at Low (4B) beats a smaller one at Medium.
 
+On 15,204 prompts real users typed to Claude Code, Codex and Gemini CLI, Medium flags 0.01–0.07% (Small 1, 0.6B 10, 4B 9), and Lowest at most 1. Half of what it flagged before was a user swearing at the agent, which its model no longer reads; that costs 3 to 6 of the 862 harmful prompts above at each level, nearly all of them swearing too ([HARM.md](https://github.com/blueandhack/keepmum/blob/main/bench/results/HARM.md)).
+
 ## Changing the threshold
 
 A text flagged under a lower threshold stops counting once its score is under the new one. Raising the threshold is audited as weakening protection. Results of Claude Code's AskUserQuestion, which hold your own answers, are not checked.

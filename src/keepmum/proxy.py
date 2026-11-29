@@ -1900,6 +1900,7 @@ class Proxy:
             key = name + "\0" + json.dumps(value, sort_keys=True, default=str)
             if key in reviewed:
                 return reviewed[key]
+            self.redactor.note_delegated(value)  # a sub-agent's task comes back as its first user message
             reviewed[key] = replaced = once(name, value)
             return replaced
 

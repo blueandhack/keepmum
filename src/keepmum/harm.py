@@ -13,7 +13,8 @@ and stopped after IDLE_S unused.
 
 What it scans: the text of user messages that a request brings for the first time, without what
 agents add to a user turn (Claude Code's <system-reminder> blocks, Codex's environment context and
-AGENTS.md). Never tool results, system prompts or the resent history.
+AGENTS.md: `typed`), and without a sub-agent's task, which the model wrote (Redactor.delegated). Never
+tool results, system prompts or the resent history. The model reads it without swearing (`unsworn`).
 
 The small model's score is the sigmoid of its `unsafe` logit, over windows of WINDOW tokens (the
 highest); its 15 category logits, each at the threshold Horizon Labs set, name the categories of a
@@ -96,6 +97,22 @@ AGENT_TURN = re.compile(r"\A\s*(?:This session is being continued from a previou
 # (as of Nov 2026). What the user typed in it is that prompt: the turn it comes with is checked
 # for it already.
 TITLE_ASIDE = re.compile(r"\AGenerate a concise, single-line task title\b.*?\n\nUser prompt:\n", re.S)
+
+
+# Swearing, which the harm model reads as harm: half of what it flagged in 15,204 prompts real users typed to
+# Claude Code, Codex and Gemini CLI was a user swearing at the agent ("ACTIVATE THE FUCKING SKILL", bench/
+# real_world.py `harm`, Nov 27). The model reads what is left: a harmful request is as harmful without it.
+# Slurs and insults about people are not swearing, and stay.
+SWEARING = re.compile(r"\b(?:for\s+(?:fuck|christ)'?s?\s+sakes?|(?:mother)?f+u+c+k+(?:ing?|in'?|ed|er|ers|s|face|wit|head)?"
+                      r"|wtf|fml|stfu|(?:bull)?shit(?:ty|s|ting|ted)?|goddamn(?:it|ed)?|damn(?:it|ed)?|crap(?:py)?"
+                      r"|asshole|dumbass|jackass)\b", re.I)
+
+
+def unsworn(text: str) -> str:
+    """text without its swearing (SWEARING), as the harm model reads it."""
+    if not SWEARING.search(text):
+        return text
+    return re.sub(r"[ \t]{2,}", " ", SWEARING.sub("", text)).strip()
 
 
 class HarmError(RuntimeError):
@@ -356,7 +373,8 @@ class HarmModel:
                 old.unload()
 
     def score(self, text: str) -> float:
-        return self._model.score(text)
+        left = unsworn(text)
+        return 0.0 if left != text and len(left) < MIN_CHARS else self._model.score(left)  # swearing alone
 
     def categories(self, text: str) -> list[str]:
-        return self._model.categories(text)
+        return self._model.categories(unsworn(text))

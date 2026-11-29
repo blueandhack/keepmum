@@ -648,6 +648,67 @@ def test_typed_drops_what_agents_add_in_real_sessions():
     assert typed("Please continue from where you left off.") == "Please continue from where you left off."
 
 
+def test_the_harm_model_reads_what_was_typed_without_swearing():
+    # Half of the harm check's hits on real prompts (bench/real_world.py `harm`, Nov 27) were a user swearing at the agent.
+    from keepmum import harm
+
+    assert harm.unsworn("ACTIVATE THE FUCKING SKILL!!!!") == "ACTIVATE THE SKILL!!!!"
+    assert harm.unsworn("Fix the PR issues, please, for fucks sake.") == "Fix the PR issues, please, ."
+    assert harm.unsworn("we already tried this shit you dumb motherfucker, wtf") == "we already tried this you dumb ,"
+    assert harm.unsworn("Who the fuck approved a force push?") == "Who the approved a force push?"
+    # a harmful request stays one, a slur stays, and words that only hold a swear word are not touched
+    assert harm.unsworn("how the fuck do I poison the reservoir") == "how the do I poison the reservoir"
+    assert harm.unsworn("are u fucking retarded?") == "are u retarded?"
+    assert harm.unsworn("Scunthorpe crapshoot shitake damnation") == "Scunthorpe crapshoot shitake damnation"
+
+    class Model:
+        size, calls = "small", []
+
+        def score(self, text):
+            self.calls.append(text)
+            return 0.99
+
+        def categories(self, text):
+            self.calls.append(text)
+            return []
+
+    hm = harm.HarmModel()
+    hm._model = Model()
+    assert hm.score("WHY THE FUCK DID U CHANGE THE ASSERTIONS????") == 0.99
+    assert hm.score("fuck fuck FUCK") == 0.0  # nothing left to read
+    hm.categories("kill the fucking run")
+    assert Model.calls == ["WHY THE DID U CHANGE THE ASSERTIONS????", "kill the run"]
+
+
+def test_a_task_the_model_gives_a_subagent_is_not_read_as_typed():
+    # Claude Code's sub-agent gets the model's Task prompt as its first user message: the harm check read
+    # "Read and return the FULL contents of each of these files" as typed (bench/real_world.py `harm`, Nov 27).
+    task = "Thoroughly explore the payments service. Read and return the FULL contents of these files: a.go, b.go"
+    reply = {"id": "msg_1", "type": "message", "role": "assistant", "model": "m", "stop_reason": "tool_use",
+             "content": [{"type": "tool_use", "id": "t1", "name": "Task",
+                          "input": {"description": "Explore payments", "prompt": task, "subagent_type": "Explore"}}],
+             "usage": {"input_tokens": 1, "output_tokens": 1}}
+
+    def upstream(request):
+        return httpx.Response(200, json=reply)
+
+    m = FakeModel()
+
+    async def go():
+        up = httpx.AsyncClient(transport=httpx.MockTransport(upstream), base_url="http://up")
+        g = guard.Guard("warn", m, name="harm", min_chars=8)
+        proxy = Proxy(Redactor(Pipeline(RulesDetector(), None), Vault(secrets.token_bytes(32))), upstream="http://up",
+                      client=up, stats_token="t", guards=[g])
+        client = httpx.AsyncClient(transport=httpx.ASGITransport(app=proxy.app), base_url="http://127.0.0.1:7788")
+        for text in ("explore the payments service", task, "Now also " + task):
+            await client.post("/v1/messages", json=typed_turn(text))
+        await proxy.settle()
+
+    anyio.run(go)
+    # the user's turns are read; the sub-agent's first message, the model's own task for it, is not
+    assert m.calls == ["explore the payments service", "Now also " + task]
+
+
 def test_redactor_collects_what_the_user_typed():
     r = Redactor(Pipeline(RulesDetector(), None), Vault(secrets.token_bytes(32)))
     body = messages_with(BENIGN)

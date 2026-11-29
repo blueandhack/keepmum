@@ -7,6 +7,7 @@ import copy
 import hashlib
 import json
 import re
+import threading
 from collections import Counter, OrderedDict
 
 from .detect import Span
@@ -91,6 +92,28 @@ CONTEXT = 80
 
 # Characters of a flagged text kept for the Logs page's check details.
 CHECK_TEXT = 4000
+
+# A tool call's string this long or longer is remembered (as a hash, DELEGATED_KEEP of them): a sub-agent's
+# first user message is the task the model wrote for it (Claude Code's Task, OpenCode's task), and the harm
+# check reads it as typed. Real ones ("Read and return the FULL contents of each of these files…") were flagged
+# (bench/real_world.py `harm`, Nov 27). Shorter inputs are paths and commands.
+DELEGATED_MIN = 40
+DELEGATED_KEEP = 512
+
+
+def _strings(value):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for v in value.values():
+            yield from _strings(v)
+    elif isinstance(value, list):
+        for v in value:
+            yield from _strings(v)
+
+
+def _said_key(text: str) -> bytes:
+    return hashlib.sha256(" ".join(text.split()).encode("utf-8", "surrogatepass")).digest()[:16]
 
 
 def _marks(text: str, spans: list[Span]) -> list[tuple[int, int, str]]:
@@ -333,6 +356,10 @@ class Redactor:
         # The same for the harm check (harm.py): what the user typed, as (None, text, new), without
         # what agents add to a user turn. `_role` is the role of the message being masked.
         self.user_texts: list[tuple[None, str, bool]] = []
+        # What the model wrote into its tool calls, hashed (note_delegated): a user message that is one of
+        # them is a sub-agent's task, not typed.
+        self._delegated: OrderedDict[bytes, None] = OrderedDict()
+        self._delegated_lock = threading.Lock()
         # Each of those texts -> the whole string it came from, as the request holds it (a harm
         # hand-back replaces the typed part inside it). Reset with `user_texts`.
         self.typed_in: dict[str, str] = {}
@@ -541,6 +568,28 @@ class Redactor:
                 out.append(Span(start, end, min(kinds, key=PRIORITY.__getitem__), 0.9, "decoded"))
         return out
 
+    def note_delegated(self, value) -> None:
+        """Remember the long strings of a tool call in the model's reply, as the model wrote them and with
+        the values it named put back (as its agent passes them on), hashed: when one comes back as a whole
+        user message, it is a task the model gave a sub-agent (`delegated`)."""
+        for s in _strings(value):
+            if len(s) < DELEGATED_MIN:
+                continue
+            put_back = PLACEHOLDER.sub(lambda m: self.vault.value(m.group(0)) or m.group(0), s)
+            with self._delegated_lock:
+                for text in {s, put_back}:
+                    self._delegated[_said_key(text)] = None
+                    self._delegated.move_to_end(_said_key(text))
+                while len(self._delegated) > DELEGATED_KEEP:
+                    self._delegated.popitem(last=False)
+
+    def delegated(self, text: str) -> bool:
+        """Whether text, what a user message holds as typed, is a task the model wrote for a sub-agent."""
+        if len(text) < DELEGATED_MIN:
+            return False
+        with self._delegated_lock:
+            return _said_key(text) in self._delegated
+
     def _authored_by_model(self, text: str) -> bool:
         """text, a tool result, is the model's own writing read back: every line of it, a line number
         and indentation aside, is in what the model wrote earlier in this request. The agent printing
@@ -667,7 +716,7 @@ class Redactor:
             from .harm import aside, typed
 
             self.aside = self.aside or aside(text)
-            if mine := typed(text):
+            if (mine := typed(text)) and not self.delegated(mine):
                 self.user_texts.append((None, mine, not seen))
                 self.typed_in[mine] = text
                 if self.context:
