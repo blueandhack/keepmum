@@ -107,6 +107,7 @@ class Tap:
                       {k: ("…" if k in SECRET_HEADERS else v) for k, v in request.headers.items()},
                       decode_body(raw, request.headers.get("content-encoding")))
         ex.meta["t0"] = time.monotonic()  # timing: the provider's share of a run (run.py "timing")
+        ex.meta["at"] = time.time()  # when it was sent: DeepSeek bills by the hour (cost.py)
         with self._lock:
             self.exchanges.append(ex)
         target = self.targets.get(name)

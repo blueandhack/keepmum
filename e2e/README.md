@@ -74,7 +74,10 @@ and stops on a failure; `SKIP_LIVE=1 mac/release.sh` releases without it. luna a
 Codex speaks only OpenAI's Responses API), Claude Code $0.040 on Haiku 5.5 (DeepSeek Flash $0.049),
 opencode $0.016 on luna (DeepSeek $0.017, nano $0.019 with failures), pi $0.003 on luna (DeepSeek
 $0.005, Haiku $0.006). nano's lower prices come back as reasoning tokens; DeepSeek's input price is
-above luna's and Haiku's, and these runs are nearly all input. A weaker model is worth a run now and
+above luna's and Haiku's, and these runs are nearly all input. DeepSeek charges half off peak (all but
+01:00-04:00 and 06:00-10:00 UTC on weekdays, so all of US working hours), and `cost.py` prices each call
+by when it was sent; even off peak, the Nov 29 full pass ($0.51 on luna and Haiku) would have cost about
+$0.55 on deepseek-flash, $1.10 at peak. A weaker model is worth a run now and
 then all the same: nano's nested `bash -lc '…'` commands found two keepmum bugs.
 
 `--cheap` picks each agent's smallest model (gpt-6-luna; Claude Haiku 5.5 for Claude Code); without

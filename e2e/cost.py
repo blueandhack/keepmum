@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 
 # US$ per million tokens: (input, cached input read, cache write, output). Anthropic: its published
 # rates (cache writes 1.25x input, reads 0.1x). OpenAI: third-party price lists, Nov 2026; check
@@ -22,9 +23,10 @@ PRICES: dict[str, tuple[float, float, float, float]] = {
     "claude-sonnet-5": (2.00, 0.20, 2.50, 10.00),
     "claude-haiku-5-5": (0.10, 0.01, 0.125, 0.50),
     "claude-haiku-4-5": (1.00, 0.10, 1.25, 5.00),
-    # DeepSeek: third-party lists, Nov 2026 (cache hits assumed at 10% of input, writes at input).
-    "deepseek-flash": (0.14, 0.014, 0.14, 0.28),
-    "deepseek-v4-pro": (1.74, 0.174, 1.74, 3.48),
+    # DeepSeek: its own page (https://api-docs.deepseek.com/quick_start/pricing, Nov 29, 2026), at peak; off
+    # peak is half (OFF_PEAK). It bills no cache writes: input not read from its cache is a cache miss.
+    "deepseek-flash": (0.30, 0.006, 0.30, 1.20),
+    "deepseek-v4-pro": (1.32, 0.044, 1.32, 3.96),
     "gpt-5-nano": (0.05, 0.005, 0.0, 0.40),
     "gpt-5-mini": (0.25, 0.025, 0.0, 2.00),
     "gpt-6-luna": (0.10, 0.01, 0.0, 0.50),
@@ -34,11 +36,30 @@ PRICES: dict[str, tuple[float, float, float, float]] = {
 }
 
 
-def price_of(model: str | None) -> tuple[float, float, float, float] | None:
+# Providers that charge less off peak: model prefix -> the share of its price off peak. DeepSeek's peak hours
+# are 01:00-04:00 and 06:00-10:00 UTC, Monday to Friday; the rest is off peak, US working hours included. Its
+# page does not say whether a call's start or end decides: the time the request was sent is used. Chinese
+# public holidays are off peak in full and are not known here, so a run on one is costed at most.
+OFF_PEAK = {"deepseek-": 0.5}
+PEAK_HOURS_UTC = ((1, 4), (6, 10))
+
+
+def peak(at: float) -> bool:
+    """Whether a Unix time is in DeepSeek's peak hours."""
+    t = datetime.fromtimestamp(at, timezone.utc)
+    return t.weekday() < 5 and any(a <= t.hour < b for a, b in PEAK_HOURS_UTC)
+
+
+def price_of(model: str | None, at: float | None = None) -> tuple[float, float, float, float] | None:
+    """A model's prices per million tokens; for a call at `at` (Unix time) off peak, its off-peak prices.
+    Without a time, the peak price: at most what was billed."""
     if not model:
         return None
     for name in sorted(PRICES, key=len, reverse=True):
         if model == name or model.startswith(name + "-") or model.startswith(name + "@"):
+            share = next((v for k, v in OFF_PEAK.items() if model.startswith(k)), 1.0)
+            if share != 1.0 and at is not None and not peak(at):
+                return tuple(x * share for x in PRICES[name])
             return PRICES[name]
     return None
 
@@ -54,13 +75,13 @@ class Usage:
     unpriced: set[str] = field(default_factory=set)  # models with no price: cost is a lower bound
     models: set[str] = field(default_factory=set)
 
-    def add(self, model: str | None, inp: int, cached: int, write: int, out: int) -> None:
+    def add(self, model: str | None, inp: int, cached: int, write: int, out: int, at: float | None = None) -> None:
         self.calls += 1
         self.input, self.cached, self.cache_write, self.output = (
             self.input + inp, self.cached + cached, self.cache_write + write, self.output + out)
         if model:
             self.models.add(model)
-        p = price_of(model)
+        p = price_of(model, at)
         if p is None:
             self.unpriced.add(model or "?")
         else:
@@ -138,7 +159,7 @@ def of(exchanges) -> Usage:
         responses = ex.target in ("openai", "chatgpt") or ex.target == "deepseek" and ex.path.split("?")[0].endswith("/responses")
         hit = _responses(events) if responses else _anthropic(events) if ex.target in ("anthropic", "deepseek") else None
         if hit:
-            total.add(*hit)
+            total.add(*hit, at=ex.meta.get("at"))
     return total
 
 

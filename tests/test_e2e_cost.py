@@ -33,3 +33,27 @@ def test_a_responses_reply_counts_cached_input_apart_and_an_unknown_model_is_fla
                  Exchange("openai", "POST", "/v1/responses", "", {}, b"", 429, sse(done))])  # refused: not billed
     assert (u.calls, u.input, u.cached, u.output) == (2, 205, 800, 55)
     assert u.unpriced == {"gpt-9-new"} and cost.dollars(u).endswith("+")
+
+
+def test_deepseek_is_priced_at_peak_or_off_peak_by_when_the_call_was_sent():
+    # DeepSeek's page (Nov 29, 2026): peak 01:00-04:00 and 06:00-10:00 UTC, Monday to Friday; off peak is half.
+    from datetime import datetime, timezone
+
+    at = lambda *t: datetime(*t, tzinfo=timezone.utc).timestamp()
+    reply = json.dumps({"type": "message", "model": "deepseek-flash", "usage": {
+        "input_tokens": 1_000_000, "cache_read_input_tokens": 1_000_000, "output_tokens": 1_000_000}}).encode()
+
+    def billed(when):
+        ex = Exchange("deepseek", "POST", "/anthropic/v1/messages", "", {}, b"", 200, reply)
+        if when is not None:
+            ex.meta["at"] = when
+        return round(cost.of([ex]).cost, 6)
+
+    peak, off = 0.30 + 0.006 + 1.20, (0.30 + 0.006 + 1.20) / 2
+    assert billed(at(2026, 11, 30, 2, 30)) == peak            # Monday 02:30 UTC: Sunday 6:30 pm in California
+    assert billed(at(2026, 11, 30, 8, 0)) == peak             # Monday 08:00 UTC
+    assert billed(at(2026, 11, 30, 4, 0)) == off              # between the two windows
+    assert billed(at(2026, 11, 30, 18, 0)) == off             # Monday 10 am in California: US working hours
+    assert billed(at(2026, 11, 28, 2, 30)) == off             # Saturday
+    assert billed(None) == peak                               # no time recorded: at most
+    assert cost.price_of("claude-haiku-5-5", at(2026, 11, 28, 2, 30)) == cost.PRICES["claude-haiku-5-5"]
