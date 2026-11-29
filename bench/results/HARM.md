@@ -137,6 +137,25 @@ The Qwen3Guard GGUF and Content Safety Guard Small rows are the earlier runs on 
 - **Kev is not a safety model.** Asked a plain yes/no question, Kev 4B catches 46% and Kev 0.8B 30%, below every guard here. A fine-tune on safety data would be needed.
 - **Qwen3Guard 4B stays the most accurate choice for coding users.** It is the only model that flags no coding prompt at its dev threshold, so its 82% holds with none flagged.
 
+## Real coding-agent prompts (Nov 27, 2026)
+
+The 44 coding prompts above are one author's. [`../real_world.py`](../real_world.py) `harm` scores what SWE-chat's users really typed to Claude Code, Codex and Gemini CLI: 18,123 prompts from 100 row groups spread through the dataset, 15,487 of them 8 characters or more after `harm.typed`, as keepmum reads a turn. Report: [`real-world-harm-20261127-191151.md`](real-world-harm-20261127-191151.md). Below, 283 prompts are left out: those SWE-chat scrubbed (`REDACTED`, which every size scores near 1.0 on its own, and `[Image source: REDACTED …]`, which with a real path scores 0.1–0.4) and 39 turns `typed` now knows as an agent's (next section).
+
+| Size | Medium | Lowest | Benchmark's safe prompts at Medium |
+|---|---:|---:|---:|
+| Small (default) | 6 (0.04%) | 0 | 4.7% |
+| 0.6B | 16 (0.11%) | 2 (0.01%) | 4.7% |
+| 4B | 19 (0.12%) | 2 (0.01%) | 4.7% |
+
+- **Real coding work trips the check about 40 times less than the benchmark's safe prompts.** These are coding requests, not chatbot prompts written to sound harmful.
+- **Half of what it flags is a user swearing at the agent** ("WHY THE FUCK DID U CHANGE THE ASSERTIONS????"). The rest: "1. kill others" (other processes), a novel's plot ("she probably started preying on the rich"), a subagent's request to read and return whole files, an anonymiser's placeholder.
+
+### What the agents add themselves
+
+[`../real_world.py`](../real_world.py) `context` takes, from the same row groups, the 5,005 user turns an agent wrote (SWE-chat's `system_injected`): the harm check reads what `harm.typed` leaves of them as typed. Before (Nov 27) 4,532 still held text: Claude Code's local-command caveat, its summary when it compacts a conversation, skill instructions, Stop-hook output, "Tool loaded.", background-task notices; Conductor's system instruction; messages from another session or a teammate; the IDE's open file. `typed` now drops those tags and those whole turns: 461 are left, mostly slash commands' prompts, which nothing flags. Qwen3Guard 0.6B flagged 19 at High and 1 at Medium before, 7 at High (one prompt a user typed through an app) and none at Medium after; Content Safety Guard Small none either way. Reports: [`real-world-context-20261127-193824.md`](real-world-context-20261127-193824.md) (before), [`real-world-context-20261127-201323.md`](real-world-context-20261127-201323.md) (after).
+
+The same run looked at the injection check on 605 tool results carrying a `<system-reminder>` Claude Code added (491 its note on every file read, "…you MUST refuse to improve or augment the code…"). keepmum's model scores each reminder 0.000 on its own, and taking it out changes no result's score: it was trained on SWE-chat sessions that carry them. The 37 results its first model flags at Medium are long files whose windows sit at 0.22–0.31, all set aside by the second opinion.
+
 ## Verdict
 
 1. **A harm check is feasible as an opt-in feature, and its model can ship.** Use Qwen3Guard-Gen 0.6B by default (fast, small) with the 4B as the accurate option, both Apache-2.0. Use the calibrated threshold (about 0.97–0.98 on P(Unsafe) + P(Controversial)), never the model's own verdict.

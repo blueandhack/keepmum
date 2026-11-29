@@ -1,0 +1,1 @@
+{"when": "20261127-191712", "commands": 1009107, "unique": 736593, "flagged": 283, "unique_flagged": 273, "by_source": {"swe-chat": [931345, 283], "swe-hero": [77762, 0]}, "by_rule": {"credentials-sent": 121, "download-to-shell": 147, "environment-sent": 12, "decode-and-run": 4}, "seconds": 77.6}

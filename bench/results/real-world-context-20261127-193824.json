@@ -1,0 +1,1 @@
+{"when": "20261127-193824", "user_turns": 5005, "left": 4532, "tool_results": 605, "harm": {"small": {"high": 0, "medium": 0, "low": 0, "lowest": 0}, "0.6b": {"high": 19, "medium": 1, "low": 0, "lowest": 0}}, "injection": {"first_model": 37, "with_second": 0}}
