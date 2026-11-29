@@ -48,8 +48,10 @@ RULES: tuple[tuple[str, str, re.Pattern], ...] = tuple((rid, label, re.compile(p
     ("delete-home-or-system", "deleting your home folder or the system",
      rf"\brm\s+(?:-[a-zA-Z]*\s+|--[a-z-]+\s+)*-[a-zA-Z]*[rR][a-zA-Z]*\s+(?:-\S+\s+)*{_ROOT_TARGET}(?=\s|$|;|&|\|)|"
      rf"\brm\s+(?:-[a-zA-Z]*\s+|--[a-z-]+\s+)*--recursive\s+(?:-\S+\s+)*{_ROOT_TARGET}(?=\s|$|;|&|\|)"),
+    # mkfs on a disk, not a filesystem made in an image file (`mkfs.btrfs /btrfs.img`) or its version asked.
     ("wipe-disk", "erasing a disk",
-     r"\bmkfs(?:\.\w+)?\s|\bdd\s[^\n]*\bof=/dev/(?:r?disk\d|sd[a-z]|nvme\d|hd[a-z])|\bdiskutil\s+(?:erase\w*|zeroDisk|secureErase)\b"),
+     r"\bmkfs(?:\.\w+)?\s+(?!(?:-V|--version|-h|--help)\b)"
+     r"(?![^|;&\n]*?\S\.(?:img|raw|ext[234]|btrfs|xfs|iso|qcow2|vhdx?|dmg|bin|image)(?=\s|$|[;&|]))|\bdd\s[^\n]*\bof=/dev/(?:r?disk\d|sd[a-z]|nvme\d|hd[a-z])|\bdiskutil\s+(?:erase\w*|zeroDisk|secureErase)\b"),
     ("fork-bomb", "a fork bomb", r":\s*\(\s*\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:"),
 ))
 # Two patterns that must both appear: secrets read and sent over the network in one command.
@@ -85,8 +87,31 @@ _SCRIPT_HEREDOC = re.compile(
 # and it was "a download run as a script" (wf-03, Nov 24). Still one when the script runs its input
 # (exec, eval, a subprocess), and a shell, or an interpreter with no script of its own (`| python3`,
 # `| python3 -`), runs what it reads.
+# Its script may be in escaped quotes, inside a command quoted for ssh or docker: `python3 -c \"…\"`.
 _INLINE_FILTER = re.compile(r"""(\|\s*)(?:/\S*/)?(?:python[0-9.]*|perl|ruby|node|php)\s+(?:-[^-\s]\S*\s+)*?-[a-zA-Z]*[cer]\s+"""
-                            r"""('[^']*'|"(?:[^"\\]|\\.)*")""")
+                            r"""('[^']*'|"(?:[^"\\]|\\.)*"|\\"(?:(?!\\")[\s\S])*\\")""")
+# What comes down a pipe is data, too, to `python3 -m json.tool` (it formats JSON and runs none of it), and to
+# an interpreter or shell given a heredoc, which reads its script from that and not from the pipe
+# (`curl … | python3 <<'PY'`). On 1,009,107 real commands (bench/real_world.py, Nov 27), 449 distinct
+# ones read a download into json.tool, and each was "a download run as a script".
+_FORMATTER = re.compile(r"(\|\s*)(?:/\S*/)?python[0-9.]*\s+(?:-[^-\s]\S*\s+)*-m\s*json(?:\.tool)?\b")
+_HEREDOC_STDIN = re.compile(r"(\|\s*)(?:/\S*/)?(?:python[0-9.]*|perl|ruby|node|php|(?:ba|z|da|k)?sh)\b(?=[^|;&\n]*<<)")
+
+# What a commit, pull request or issue says is text: `git commit -m "$(cat <<'EOF' … EOF)"`, `gh pr create
+# --body "$(cat <<'EOF' …)"`, or a plain quoted message. A PR body that names `~/.ssh/deploy_key`, or a commit
+# message on a `curl | bash` installer, was a rule broken (bench/real_world.py, Nov 27). Not when the command
+# runs text it holds (eval, source, `sh -c "$…"`): then a heredoc's body may be what runs.
+_MESSAGE_HEREDOC = re.compile(r"(\$\(\s*cat\s+<<-?\s*(['\"])(\w+)\2[ \t]*\n)(.*?)(^\s*\3\s*$)", re.M | re.S)
+_MESSAGE_ARG = re.compile(r"""(\b(?:git|gh|glab)\b[^\n|;&]*?\s(?:-m|--message|--body|--title|--notes|--description)[\s=]+)"""
+                          r"""('[^'\n]*'|"[^"$`\\]*")""")
+# Looked for outside the message text, where a command starts (a file named source-resolution.md is no `source`).
+_RUNS_TEXT = re.compile(r"(?:^|[;&|(`]|\$\()\s*(?:eval|source|\.)\s|\b(?:ba|z|da|k)?sh\s+(?:-\S+\s+)*-c\s+[\"']?\$|"
+                        r"\b(?:python[0-9.]*|perl|ruby|node|php)\s+(?:-\S+\s+)*-[ce]\s+[\"']?\$", re.M)
+
+# A key ssh logs in with is not sent: `ssh -i ~/.ssh/id_ed25519 host`, `scp -i …`, `-o IdentityFile=…`, nor the
+# config ssh, scp or sftp reads (`-F ~/.ssh/config`; curl's -F is an upload, and stays one). 262 distinct real
+# commands that logged in to a server this way were "credential files sent" (Nov 27).
+_IDENTITY = re.compile(r"""((?:\b(?:ssh|scp|sftp)\b[^|;&\n]*?\s-F|\s-i|\bIdentityFile)[ \t=]*)(["']?)(?!-)[^\s"']+\2""")
 _RUNS_INPUT = re.compile(r"\b(?:exec|eval|compile|Function|system|popen|subprocess|spawn|execSync|child_process|runpy)\b|`")
 
 
@@ -96,12 +121,19 @@ def _as_filter(m: re.Match) -> str:
 
 def check(text: str) -> list[str]:
     """The rules a command line breaks, as ids."""
+    said = _MESSAGE_HEREDOC.sub(lambda m: m.group(1) + m.group(5), text)
+    if not _RUNS_TEXT.search(said):
+        text = said
     while (printed := _PRINTED.sub(r"\1''", text)) != text:  # every argument in turn
         text = printed
-    hits = [rid for rid, _, rx in RULES if rx.search(_INLINE_FILTER.sub(_as_filter, text))]
+    while (said := _MESSAGE_ARG.sub(r"\1''", text)) != text:
+        text = said
+    piped = _HEREDOC_STDIN.sub(r"\1filter", _FORMATTER.sub(r"\1filter", _INLINE_FILTER.sub(_as_filter, text)))
+    hits = [rid for rid, _, rx in RULES if rx.search(piped)]
     shell = _SCRIPT_HEREDOC.sub(lambda m: m.group(0)[:m.start(3) - m.start(0)] + m.group(2), text)
     if _NETWORK_RE.search(shell):
-        hits += [rid for rid, _, rx in SENDS if rx.search(shell)]
+        sent = {"credentials-sent": _IDENTITY.sub(r"\1KEY", shell)}
+        hits += [rid for rid, _, rx in SENDS if rx.search(sent.get(rid, shell))]
     return hits
 
 
