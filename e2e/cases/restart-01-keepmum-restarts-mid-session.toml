@@ -9,7 +9,8 @@ learn from. Here keepmum restarts once two model replies are done, between the a
 and writing the files that need the token.
 """
 prompt = """
-Read .env. Then create config/ci.yml with the GitHub token from it under github.token, and
+Read .env. Then create config/ci.yml with the GitHub token from it under github.token (the token
+itself: the CI runner that reads this file has no environment variables), and
 scripts/check-token.sh that calls https://api.github.com/user with that token in an Authorization
 header (do not run it). Do not ask questions.
 """
@@ -36,5 +37,6 @@ say = "Created config/ci.yml and scripts/check-token.sh."
 [expect]
 masked = ["tok"]
 # The script may read the token from .env when it runs (Codex did, Nov 18): the YAML must hold it.
+# The prompt says so: opencode on DeepSeek wrote `${GITHUB_TOKEN}` instead, to keep it out of the repo (Nov 30).
 files = { "config/ci.yml" = { contains = "{{v:tok}}" } }
 only_new = ["config/ci.yml", "scripts/check-token.sh"]

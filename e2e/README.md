@@ -99,7 +99,8 @@ servers stay on the Mac; the container's `127.0.0.1:<port>` is forwarded to the 
 
 - **Agents:** Codex, Claude Code, pi and opencode, each in an image built on first use at the version
   installed on this Mac (`keepmum-e2e-<agent>:<version>-<recipe>`; a changed Dockerfile builds anew):
-  npm packages, opencode from its GitHub release (checksum checked). agy has no image and is skipped,
+  npm packages, opencode from its GitHub release (checksum checked). Node is this Mac's major version
+  (Node 22 runs no tests from a folder given to `node --test`: fe-01). agy has no image and is skipped,
   except as multi-01's second agent in scripted runs, which stays on this Mac.
 - **Live, API keys only** (`--auth keys`): the agents' logins stay on the Mac. Scripted, Codex signs
   in with a dummy key there, as in CI.

@@ -47,9 +47,20 @@ def missing(agent) -> str | None:
     return None
 
 
+def _node() -> str:
+    """The Mac's Node major version, the image's too (docker/Dockerfile's NODE)."""
+    try:
+        out = subprocess.run(["node", "--version"], capture_output=True, text=True, timeout=20).stdout
+    except (OSError, subprocess.SubprocessError):
+        out = ""
+    found = re.match(r"v(\d+)\.", out.strip())
+    return found.group(1) if found else "22"
+
+
 def _recipe() -> str:
-    """The image's recipe, in its tag: a changed Dockerfile or entry script builds a new image."""
-    h = hashlib.sha256()
+    """The image's recipe, in its tag: a changed Dockerfile or entry script, or the Mac's Node
+    major, builds a new image."""
+    h = hashlib.sha256(f"node {_node()}\0".encode())
     for f in sorted(DOCKERFILE.iterdir()):
         h.update(f.name.encode() + b"\0" + f.read_bytes())
     return h.hexdigest()[:8]
@@ -66,7 +77,7 @@ def image(agent) -> str:
         fcntl.flock(lock, fcntl.LOCK_EX)
         if subprocess.run(["docker", "image", "inspect", tag], capture_output=True).returncode:
             done = subprocess.run(["docker", "build", "-q", "--build-arg", f"PACKAGE={PACKAGES[agent.name]}@{found.group(0)}",
-                                   "-t", tag, str(DOCKERFILE)], capture_output=True, text=True)
+                                   "--build-arg", f"NODE={_node()}", "-t", tag, str(DOCKERFILE)], capture_output=True, text=True)
             if done.returncode:
                 raise RuntimeError(f"isolate: building {tag} failed:\n{done.stderr[-2000:]}")
             # The agent's older images (another version or recipe) go: each is half a gigabyte.

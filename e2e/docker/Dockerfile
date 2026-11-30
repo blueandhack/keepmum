@@ -1,7 +1,9 @@
 # An agent in a container of its own (`--isolate`, a case's `isolate`): it sees only the folders the run
 # mounts, so it may run with every prompt skipped. keepmum and its models stay on the Mac.
-# PACKAGE: the agent at the version on the Mac (e2e/isolate.py; install.sh).
-FROM node:22-bookworm-slim
+# PACKAGE: the agent at the version on the Mac (e2e/isolate.py; install.sh). NODE: the Mac's Node major:
+# a model runs what the case asks (`node --test web/`), and Node 22 takes no folder there (fe-01, Nov 30).
+ARG NODE=22
+FROM node:${NODE}-bookworm-slim
 # What models reach for in a command: Python (and the e2e stub MCP server), jq, hex dumps (xxd,
 # hexdump), pdftotext, unzip, ssh-keygen; bubblewrap for the agents' own Linux sandboxes.
 RUN apt-get update \
