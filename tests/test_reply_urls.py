@@ -53,6 +53,8 @@ def test_a_placeholder_in_a_web_address_stays(vault, template):
     "postgres://app:{ph}@db.internal:5432/app",
     "redis://:{ph}@cache:6379",
     "`export TOKEN={ph}`",
+    "//registry.npmjs.org/:_authToken={ph}",            # .npmrc, and a diff of it (git-01 on DeepSeek, Nov 30)
+    "- //registry.npmjs.org/:_authToken={ph}",
 ])
 def test_anywhere_else_the_value_comes_back(vault, template):
     ph = vault.placeholder("SECRET", SECRET)

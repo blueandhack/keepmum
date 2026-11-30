@@ -114,6 +114,15 @@ def _webmail_local(text: str, s: Span) -> Span:
 _LOCAL_TOKEN = re.compile(r"(?<![\w.%+-])[A-Za-z0-9._%+-]+")  # a token an email's local part could be
 # A line's number in front of it, as grep -n, cat -n and agents' read tools print one: `12:`, `     3→`, `3: `.
 _LINE_NUMBER = re.compile(r"^\s*\d+(?:[:\t→|]\s?| {1,2})")
+def _a_name(run: str) -> bool:
+    """run is a name or a word, letters and underscores in one case (DATABASE_URL, stripe_secret_key):
+    no piece of a key. A secret masked as a whole decoded block holds them: `od -c .env` printed
+    `D A T A B A S E _ U R L = p o s…`, and DATABASE_URL was masked everywhere after (k8s-01 on
+    DeepSeek, Nov 30)."""
+    letters = run.replace("_", "")
+    return letters.isalpha() and (letters.isupper() or letters.islower())
+
+
 _KEYLIKE_TOKEN = re.compile(r"(?<![A-Za-z0-9+/_.-])[A-Za-z0-9+/_.-]{12,}(?![A-Za-z0-9+/_.-])")
 
 # Characters of text kept on each side of a masked value for the Logs page's context.
@@ -681,6 +690,8 @@ class Redactor:
             a, b = m.span()
             run = m.group()
             if len(run) < SECRET_PIECE or "KEEPMUM_" in run or any(s.start < b and a < s.end for s in spans):
+                continue
+            if _a_name(run):
                 continue
             value = pieces.get(run[:SECRET_PIECE])
             if value is not None and run in value:

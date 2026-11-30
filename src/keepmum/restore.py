@@ -172,8 +172,10 @@ def restore_text(text: str, vault: Vault, counts: Counter | None = None, only: s
 # Reply text a client shows: a placeholder inside a web address stays a placeholder. A client that
 # renders the reply (an image, a link, a link preview) would otherwise send the real value to that
 # address, wherever a prompt injection pointed it. Other schemes (postgres://, redis://) are
-# restored: no renderer fetches them. The run of text since the last whitespace decides.
-_WEB = re.compile(r"(?i)https?://|(?:^|[(\[<\"'=])//[^/\s]")
+# restored: no renderer fetches them. The run of text since the last whitespace decides. An address
+# without a scheme (`//host/…`) is fetched only from markup (`](//`, `src="//`); bare, it is text, as
+# .npmrc's `//registry.npmjs.org/:_authToken=…` line is (git-01 on DeepSeek, Nov 30).
+_WEB = re.compile(r"(?i)https?://|[(\[<\"'=]//[^/\s]")
 _RUN_CAP = 4096
 URL = "url"  # counts key: (URL, type) for each placeholder kept in a web address
 

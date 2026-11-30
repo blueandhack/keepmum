@@ -114,6 +114,23 @@ def test_a_secret_printed_encoded_is_masked_with_its_block(name):
     assert not any(x in out for x in ("ghp", "Zq8v", "_Zq8", "4749", "R0lU", "6768", "47 49", "0x47", "67 68"))
 
 
+def test_a_name_in_a_dump_masked_whole_is_not_masked_on_its_own_after():
+    # `od -c .env` was masked whole, and DATABASE_URL, read as a piece of it, everywhere after: in
+    # history already sent too, which then went differently (k8s-01 on DeepSeek, Nov 30).
+    class NoModelSpans:  # the Privacy Filter on (as there), finding nothing: a decoded block counts
+        def detect(self, text):
+            return []
+
+    r = Redactor(Pipeline(RulesDetector(), NoModelSpans()), Vault(bytes(range(32))))
+    env = f"DATABASE_URL={TOKEN}\n".encode()
+    assert "KEEPMUM_SECRET_" in r.redact_text(f"$ od -c .env\n{od_c(env)}")
+    listing = "DATABASE_URL is set; so is GITHUB_TOKEN"
+    assert r.redact_text(listing) == listing
+    # A piece of a key masked before, cut off by a command, still is one.
+    r.redact_text(f"GITHUB_TOKEN={TOKEN}")
+    assert TOKEN[-16:] not in r.redact_text(f"tail: {TOKEN[-16:]}")
+
+
 @pytest.mark.parametrize("name", FORMATS)
 def test_codex_output_a_json_document_in_a_text_field_is_read_too(name):
     """Codex's command output is JSON in a text field: its new lines are `\\n`, and od's `\\n` is `\\\\n`."""
