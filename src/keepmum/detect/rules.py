@@ -132,7 +132,8 @@ def assignment_value(text: str, start: int, opening: str, key: str, limit: int =
 
 
 # An object or list opening where a value would: `{'name':`, `[\"a\",`, its first key or item quoted.
-_NESTED = re.compile(r"""[{\[]\s*(?P<q>\\*['"])[\w.-]*(?P=q)\s*[:,\]}]""")
+# Ruby prints a hash with `=>` between key and value: `"secretRef"=>{"name"=>"orders-env"}` (k8s-01 on DeepSeek, Nov 30).
+_NESTED = re.compile(r"""[{\[]\s*(?P<q>\\*['"])[\w.-]*(?P=q)\s*(?:[:,\]}]|=>)""")
 # `NAME=None`, `kind=Secret`: a name set to an empty literal or a plain word, where a value would be.
 # The word may be in brackets: `arn=(none)`, `<nil>` (cloud-01 on Codex, Nov 25).
 _EMPTY_ASSIGNMENT = re.compile(r"[A-Za-z_][\w.-]{0,40}=(?:\(([A-Za-z/]{0,16})\)|<([A-Za-z/]{0,16})>|([A-Za-z/]{0,16}))")
@@ -436,10 +437,62 @@ def public_shape(text: str, start: int, end: int) -> bool:
             or is_constant_name(value) or is_labeled_digest(value) or is_object_id(value) or is_hostname(value)
             or in_labeled_digest(text, start, end) or in_hostname(text, start, end) or is_regex(value)
             or is_reference(value) or is_markup(value) or in_path_token(text, start, end) or is_dotfile(value)
+            or is_time(value) or is_process_tag(value) or is_escaped_text(value)
             # A word: `contexts`, a YAML key; `HttpOnly` (cloud-01, debug-01). Not a token made of letters,
             # which has capitals all through it.
             or value.isalpha() and len(value) <= 16 and sum(c.isupper() for c in value) <= 2
             or after_nonce(text, start, end))
+
+
+# A time of day, as a log or an ISO timestamp writes it: `09:12:03.114Z` (be-01 on DeepSeek, Nov 30).
+_TIME = re.compile(r"T?\d{1,2}:\d{2}:\d{2}(?:[.,]\d{1,9})?(?:Z|[+-]\d{2}:?\d{2})?")
+# A program's name and its process (and thread) id, as a log line starts: `chrome-headless-shell[97663:15803283`
+# (design-01 on DeepSeek, Nov 30), syslog's `sshd[812]`.
+_PROCESS_TAG = re.compile(r"[\w.-]*\[\d+(?::\d+)*\]?:?")
+_BYTE_ESCAPE = re.compile(r"\\*x([0-9a-fA-F]{2})")
+
+
+def is_time(value: str) -> bool:
+    """value is a time of day (_TIME)."""
+    return bool(_TIME.fullmatch(value))
+
+
+def is_process_tag(value: str) -> bool:
+    """value is a program's name and process id in brackets (_PROCESS_TAG)."""
+    return "[" in value and bool(_PROCESS_TAG.fullmatch(value))
+
+
+def is_escaped_text(value: str) -> bool:
+    """value is text printed as its UTF-8 bytes, escaped: Python's `b'\\xe5\\xbc\\xa0…'` for 张…, read with
+    or without a piece's first backslash (i18n-01 on DeepSeek, Nov 30). The bytes must decode as text
+    with letters beyond ASCII; a key's random bytes printed so almost never do, and stay masked."""
+    if len(_BYTE_ESCAPE.findall(value)) < 3:
+        return False
+    body = value[2:] if value[:2] in ("b'", 'b"') else value
+    raw = bytearray()
+    pos = 0
+    for m in _BYTE_ESCAPE.finditer(body):
+        raw += body[pos:m.start()].replace("\\", "").encode("ascii", "replace")
+        raw.append(int(m.group(1), 16))
+        pos = m.end()
+    raw += body[pos:].rstrip("'\"\\").replace("\\", "").encode("ascii", "replace")
+    while raw and 0x80 <= raw[0] <= 0xBF:  # a piece cut inside a character
+        raw = raw[1:]
+    for cut in range(4):  # and at its end
+        try:
+            text = bytes(raw[:len(raw) - cut]).decode("utf-8")
+            break
+        except UnicodeDecodeError:
+            continue
+    else:
+        return False
+    wide = [c for c in text if not c.isascii()]
+    if len(wide) < 2 or not all(c.isalpha() for c in wide):
+        return False
+    import unicodedata
+
+    # Text is written in one script (CJK, HANGUL, CYRILLIC…); a key's bytes land in scattered ones.
+    return len({unicodedata.name(c, "?").split()[0] for c in wide}) == 1
 
 
 _TAG_END = re.compile(r"[\w-]*>(?=[/~])")

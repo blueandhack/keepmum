@@ -447,6 +447,10 @@ class Pipeline:
         if span.type == "PHONE":  # a number starts at a digit, +, or (: not at the name before it (i18n-01)
             while a < b and not (text[a].isdigit() or text[a] in "+("):
                 a += 1
+            # Nor at a count before its +: `uniq -c` printed `   1 +33 1 5550 2020` (data-01 on DeepSeek, Nov 30).
+            plus = text.find("+", a, b)
+            if plus > a and text[a:plus].strip().isdigit():
+                a = plus
         if span.type not in ("EMAIL", "URL") and a < b:
             # A name in a path or file name: not the folders before it, nor the rest of the file
             # name after it (clients/Margaret Thornbury_resume.md is Margaret Thornbury). Every type
@@ -498,12 +502,16 @@ class Pipeline:
             # handle or path, and no city (北京 in a table of cities: i18n-01, Nov 18).
             return not (_IDENTIFIER_WORD.fullmatch(value) or value[:1] in ".@" or "/" in value or "@" in value
                         or value.rstrip("市") in _PLACES or value.strip().lower() in _AGENT_NAMES
-                        or value.isascii() and " " not in value.strip() and not any(c.isupper() for c in value))  # n-rw-r--r
+                        or value.isascii() and " " not in value.strip() and not any(c.isupper() for c in value)  # n-rw-r--r
+                        # A word and a number, no capital: `len 21`, a script's output (data-01 on DeepSeek, Nov 30).
+                        or value.isascii() and any(c.isdigit() for c in value) and not any(c.isupper() for c in value))
         if span.type == "ADDRESS":
-            return _plausible_address(value)
+            # A file's size, date and name in `ls -l`: `290 Nov 29 20:33 en` (i18n-01 on DeepSeek, Nov 30).
+            return _plausible_address(value) and not _LISTING_DATE.search(value)
         return True
 
 
+_LISTING_DATE = re.compile(r"\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) {1,2}\d{1,2} +(?:\d{1,2}:\d{2}|\d{4})\b")
 # Lowercase words that are part of a name: van Gogh, de la Cruz, bin Salman.
 _NAME_PARTICLES = frozenset("van von vom de da di du del della der den des la le lo bin ibn al el dos das do "
                             "ten ter zu y e".split())

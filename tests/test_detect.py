@@ -246,6 +246,16 @@ def test_a_search_tool_s_grounding_link_is_not_a_secret_but_a_webhook_is(rules):
         assert (got == []) if url == link else any(piece in g or g in piece for g in got)
 
 
+def test_a_key_s_bytes_printed_by_python_are_still_a_secret_to_the_model(rules):
+    # Only text in one script reads as text: a key's random bytes stay the model's to mask.
+    text = "key = b'\\x8f\\xa1\\x12\\xe5\\x9c\\x01\\xff\\xc3\\x28\\x7b\\x90\\x44\\xd2\\x0e\\xb7\\x35'"
+    piece = text[text.index("b'"):]
+    assert Pipeline(rules, _FakePF(_guess(text, piece)), pii=False).detect(text)
+    # A hash arrow is no assignment: a nested hash under `secretRef` is no secret, a key after `=>` is.
+    assert rules.detect('envFrom: [{"secretRef"=>{"name"=>"orders-env"}}]') == []
+    assert rules.detect('{"api_token"=>"Xq7Lp2Vz9Kd4Rt8Wm3Ny"}')
+
+
 def test_a_link_s_path_is_judged_piece_by_piece_by_the_entropy_check(rules):
     # python.org's page links the Windows Store: `com/detail/9NQ7512CXL7T` was masked whole (wf-03 on DeepSeek, Nov 30).
     assert rules.detect("from [the Windows Store](https://apps.microsoft.com/detail/9NQ7512CXL7T) or") == []
@@ -446,6 +456,9 @@ def test_public_text_the_model_took_for_secrets(rules, text, piece):
     ("| 北京 | 3 |", "北京", "ADDRESS"),
     ("| 北京 | 3 |", "北京", "PERSON"),
     ("total 8\\n-rw-r--r--  1 yoga  staff  1418 Nov 18 report.md", "n-rw-r--r", "PERSON"),  # JSON text: an escaped new line
+    # On DeepSeek (Nov 30): a listing's size, date and time; a script's output.
+    ("-rw-r--r--@ 1 yoga  staff  290 Nov 29 20:33 en.json", "290 Nov 29 20:33 en", "ADDRESS"),
+    ("T-1012 open gmail.com |len 21", "len 21", "PERSON"),
 ])
 def test_personal_data_guesses_that_are_not(rules, text, piece, kind):
     pf = _FakePF([Span(text.index(piece), text.index(piece) + len(piece), kind, 0.9, "pf-serve")])
@@ -526,6 +539,11 @@ def test_a_model_span_is_cut_at_a_name_and_at_escaped_breaks(rules, text, piece,
      ".yaml:sha512-oUsDOBFZUiRsM8zLYKVcbn5+WFP/jHgeuFJxpG6IqImr/82h9QvLAULpMO5F6CNwZGa/prr0ATL0D", "SECRET"),
     ("go.sum:3:golang.org/x/crypto v0.31.0 h1:68RbgsSwMRnuFwGRYM5pbHUGTV0kGOXOutW9t/kK3sk=",
      "go.sum:3:golang.org/x/crypto", "SECRET"),
+    # On DeepSeek (Nov 30): a timestamp's time, a log line's process tag, Chinese printed as Python bytes.
+    ("2026-11-18T09:12:03.114Z INFO  request_id=5e1f0c9a", "09:12:03.114Z", "SECRET"),
+    ("2026-11-29 20:24:05.274 chrome-headless-shell[97663:15803283] Error received", "-headless-shell[97663:15803283", "SECRET"),
+    ("bytes: 571\nb'\\xe5\\xa7\\x93\\xe5\\x90\\x8d,\\xe6\\x89\\x8b'", "b'\\xe5\\xa7\\x93\\xe5\\x90\\x8d,\\xe6\\x89\\x8b", "SECRET"),
+    ("\\xe5\\x8c\\x97\\xe4\\xba\\xac,", "xe5\\x8c\\x97\\xe4\\xba\\xac", "SECRET"),
 ])
 def test_more_public_text_the_model_took_for_secrets(rules, text, piece, kind):
     pf = _FakePF([Span(text.index(piece), text.index(piece) + len(piece), kind, 0.9, "pf-serve")])
@@ -860,6 +878,18 @@ def test_a_name_is_cut_from_the_lowercase_words_the_model_ran_it_over(found, nam
     start = text.index(found)
     span = Pipeline.trim_pii(text, Span(start, start + len(found), "PERSON", 0.9, "pf-serve"))
     assert text[span.start:span.end] == name
+
+
+@pytest.mark.parametrize("found, number", [
+    ("1 +33 1 5550 2020", "+33 1 5550 2020"),   # `uniq -c`: a count, then the number (data-01 on DeepSeek, Nov 30)
+    ("+33 1 5550 2020", "+33 1 5550 2020"),
+    ("2 415 555 0142", "2 415 555 0142"),   # no +: the digits before it may be the number's own
+])
+def test_a_phone_number_starts_at_its_plus_not_at_a_count_before_it(found, number):
+    text = f"   {found}\n"
+    start = text.index(found)
+    span = Pipeline.trim_pii(text, Span(start, start + len(found), "PHONE", 0.9, "pf-serve"))
+    assert text[span.start:span.end] == number
 
 
 def test_no_personal_data_span_runs_into_a_file_name():
