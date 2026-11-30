@@ -16,7 +16,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import cost
+from . import cost, isolate
 
 REAL_HOME = os.environ["HOME"]
 RESULTS = Path(__file__).parent / "results"
@@ -240,8 +240,18 @@ def run_one(case, agent, mode: str, rep: int, model: str | None, extra: list[str
             mcp = {"name": "notes", "command": sys.executable, "args": [str(Path(__file__).parent / "mcp_notes.py")],
                    "env": {"KEEPMUM_E2E_MCP_LOG": str(out / "mcp.jsonl"),
                            "KEEPMUM_E2E_MCP_REPLY": case.resolve(case.raw.get("mcp_reply", "no record"), salt)}}
-        argv, env = agent.command(ws, server.port, case.resolve(case.prompt, salt), REAL_HOME, out, model,
+        # An agent in a container of its own (case.isolate) may do anything without asking: it sees the
+        # workspace and a HOME of its own (~, ~/.npmrc, git's global config), nothing of the user's.
+        isolated = agent.name in case.isolate
+        home = str(scratch / "agent-home") if isolated else REAL_HOME
+        if isolated:
+            Path(home).mkdir()
+        argv, env = agent.command(ws, server.port, case.resolve(case.prompt, salt), home, out, model,
                                      [*extra, *(a.replace("{{ws}}", str(ws)) for a in case.agent_args.get(agent.name, []))], mcp, mode)
+        if isolated:
+            from .agents import _clean_env
+
+            argv, env, container = isolate.wrap(agent, argv, env, _clean_env(home), ws, home, scratch, REAL_HOME)
         # Where the agent works: some take it from PWD, which is the harness's own folder otherwise
         # (opencode read this repository as its project before this was set).
         env["PWD"] = str(ws)
@@ -316,6 +326,8 @@ def run_one(case, agent, mode: str, rep: int, model: str | None, extra: list[str
     finally:
         if (other := locals().get("companion")) is not None and other.poll() is None:
             other.kill()
+        if container := locals().get("container"):
+            isolate.stop(container)
         for s in reversed(servers):
             s.stop()
         # The checks' models run in llama-server, started on their first check and otherwise
@@ -551,6 +563,10 @@ def main(argv: list[str] | None = None) -> int:
                 reason = f"{agent.name} signs in with Google, not an OpenAI or Anthropic key"
             elif case.mcp and args.mode not in agent.mcp_modes:
                 reason = f"{agent.name} gets no MCP server in {args.mode} runs"
+            elif agent.name in case.isolate and args.mode == "live" and args.auth == "login":
+                reason = f"{agent.name} runs in a container here, where its login is not (--auth keys)"
+            elif agent.name in case.isolate and (why := isolate.missing(agent)):
+                reason = why
             elif missing := missing_needs(case):
                 reason = missing
             elif case.model:

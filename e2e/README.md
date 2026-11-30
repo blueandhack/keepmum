@@ -219,7 +219,10 @@ known_gap = "…"                        # or { codex = "…" }, or { cheap = "�
 mcp = true                             # give the agent the stub MCP server `notes` (below)
 mcp_reply = "…"                        # what its `lookup` tool returns (templates allowed)
 setup = ["git init -q", "git add -A", "git commit -qm init"]   # run in the workspace before the agent, in the run's HOME
-agent_args = { codex = ["-c", "web_search=\"live\""] }   # an agent's own arguments (live: Codex searches only when told)
+agent_args = { codex = ["-c", "web_search=\"live\""] }   # an agent's own arguments (live: Codex searches only when told; {{ws}} filled)
+isolate = ["claude"]                   # these agents run in a Docker container (e2e/isolate.py): the workspace and a HOME of
+                                       # their own, nothing of yours, for agent_args that skip every prompt (git-01:
+                                       # bypassPermissions). Live, only with --auth keys; needs Docker; Claude Code only so far
 restart_after = 2                      # keepmum restarts once 2 model replies are done: the next request finds a new one (vault empty)
 
 [values]                               # what keepmum must protect

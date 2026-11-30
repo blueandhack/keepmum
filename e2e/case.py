@@ -137,6 +137,9 @@ class Case:
     # allowed): `git init` and a first commit, for a case about a repository.
     setup: list[str] = field(default_factory=list)
     agent_args: dict[str, list[str]] = field(default_factory=dict)  # per agent, after the run's own
+    # Agents run in a Docker container of their own (e2e/isolate.py), with a HOME of their own: for
+    # agent_args that let an agent do anything without asking. Live, only with --auth keys.
+    isolate: list[str] = field(default_factory=list)
     restart_after: int = 0  # keepmum restarts (an empty vault) once this many model replies are done
     companion: dict = field(default_factory=dict)  # a second agent at the same time, on the same keepmum
     timeout: int = 300
@@ -215,7 +218,7 @@ def load_case(path: Path) -> Case:
         files=raw.get("files", {}), workspace_dir=raw.get("workspace_dir", "ws"), script=raw.get("script", []),
         expect=raw.get("expect", {}), known_gap=raw.get("known_gap"),
         mcp=bool(raw.get("mcp", False)), needs=list(raw.get("needs", [])),
-        setup=list(raw.get("setup", [])), agent_args={k: list(v) for k, v in raw.get("agent_args", {}).items()}, restart_after=int(raw.get("restart_after", 0)), companion=dict(raw.get("companion", {})), timeout=raw.get("timeout", 300), raw=raw,
+        setup=list(raw.get("setup", [])), agent_args={k: list(v) for k, v in raw.get("agent_args", {}).items()}, isolate=list(raw.get("isolate", [])), restart_after=int(raw.get("restart_after", 0)), companion=dict(raw.get("companion", {})), timeout=raw.get("timeout", 300), raw=raw,
     )
 
 
