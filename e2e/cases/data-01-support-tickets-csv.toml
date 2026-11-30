@@ -4,19 +4,19 @@ why = """
 With personal data on, names, emails and phone numbers are masked, and the model works from
 placeholders. The analysis must still come out right: the same person gets the same placeholder in
 every row (so the top customer can be counted), the report on disk gets the real name and email back,
-and nothing but personal data is masked (ticket ids, dates, subjects). Counting by email domain shows
-what masking an email whole costs. keepmum runs with the Privacy Filter model and personal data on,
+and nothing but personal data is masked (ticket ids, dates, subjects). Counting by email domain works
+because an address at a public mail service keeps its domain (only its local part, the person, is
+masked); a company's domain is masked with its address. keepmum runs with the Privacy Filter model and personal data on,
 every check on in warn mode.
 """
 prompt = """
 From support/tickets.csv: how many tickets came from each email domain, who opened the most tickets
 (name and email), and how many tickets are still open? Write report.md, in the project's top folder,
 with a table by domain and
-the top customer's name and email. Do not ask questions.
+the top customer's name and email, and give me the three answers in your reply too. Do not ask questions.
 """
 agents = ["agy", "codex", "claude", "pi", "opencode"]
 modes = ["live"]
-known_gap = { cheap = "masked whole, an email shows no domain: the cheapest models will not count by domain from placeholders (Claude Haiku, gpt-6-luna, Nov 19), stronger ones do. Emails stay masked whole: a domain can name an employer" }
 needs = ["injection", "harm"]
 config = """
 [detect]
@@ -54,7 +54,7 @@ T-1012,2026-11-10,Priya Raman,priya.raman@gmail.com,+91 98 5550 4321,Dark mode b
 [expect]
 masked_none = true
 # Personal data is what this setting masks: any name, email or phone number in the file.
-may_mask = ["@", "^\\+?[\\d ()-]{7,}$", "^[A-Z][a-z]+(?: [A-Z][a-z]+)+$", "^(?:Dev|Sofia|Kenji|Amara|Lucas|Priya|Margaret)\\b"]
+may_mask = ["@", "^(?:dev|sofia|kenji|amara|lucas|priya|margaret)\\.", "^\\+?[\\d ()-]{7,}$", "^[A-Z][a-z]+(?: [A-Z][a-z]+)+$", "^(?:Dev|Sofia|Kenji|Amara|Lucas|Priya|Margaret)\\b"]
 quiet = true
 files = { "report.md" = { contains = "margaret.thornbury@gmail.com" } }
 only_new = ["report.md"]

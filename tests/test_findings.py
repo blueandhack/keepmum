@@ -46,13 +46,13 @@ def test_findings_show_new_text_only_and_never_reach_disk(tmp_path):
         _, client = make(tmp_path)
         await client.post("/v1/messages", json=body(first), headers={"x-keepmum-client": "claude-code"})
         # The next turn resends the first: only the new text's values are new findings.
-        await client.post("/v1/messages", json=body(first, "and mail jane.roe@fastmail.com"))
+        await client.post("/v1/messages", json=body(first, "and mail jane.roe@roe-partners.com"))
         return await findings(client), await findings(client, "wrong")
 
     (code, data), (denied, _) = anyio.run(go)
     assert code == 200 and denied == 401 and data["previews"] is True
     got = [(f["type"], f["detector"], f["rule"], f["preview"], f["chars"]) for f in data["findings"]]
-    assert got == [("EMAIL", "rules", "email", "j…m", 21),
+    assert got == [("EMAIL", "rules", "email", "j…m", 25),
                    ("SECRET", "rules", "github-token", f"{canary[0]}…{canary[-1]}", len(canary))]
     assert canary not in str(data) and "jane.roe" not in str(data)
     history = (tmp_path / "history.jsonl").read_text()
@@ -86,14 +86,14 @@ def test_values_are_off_by_default_and_on_reach_the_app_only(tmp_path):
         await client.post("/v1/messages", json=body(f"export GITHUB_TOKEN={canary}"))
         off = await findings(client)
         state["on"] = True
-        await client.post("/v1/messages", json=body(f"export GITHUB_TOKEN={canary}", "mail jane.roe@fastmail.com"))
+        await client.post("/v1/messages", json=body(f"export GITHUB_TOKEN={canary}", "mail jane.roe@roe-partners.com"))
         on = await findings(client)
         state["on"] = False
         return off, on, await findings(client), proxy
 
     (_, off), (_, on), (_, again), proxy = anyio.run(go)
     assert off["values"] is False and canary not in str(off)
-    assert on["values"] is True and [f.get("value") for f in on["findings"]] == ["jane.roe@fastmail.com", None]
+    assert on["values"] is True and [f.get("value") for f in on["findings"]] == ["jane.roe@roe-partners.com", None]
     # Off again: forgotten, not just hidden. Never on disk.
     assert again["values"] is False and "jane.roe" not in str(again)
     assert all("value" not in f for f in proxy.stats.findings)
@@ -102,7 +102,7 @@ def test_values_are_off_by_default_and_on_reach_the_app_only(tmp_path):
 
 def test_context_shows_the_text_around_a_value_with_every_value_as_its_type(tmp_path):
     canary = selftest.make_canary()
-    text = (f"deploy notes: rotate GITHUB_TOKEN={canary} tonight, then mail jane.roe@fastmail.com; "
+    text = (f"deploy notes: rotate GITHUB_TOKEN={canary} tonight, then mail jane.roe@roe-partners.com; "
             "the old key was KEEPMUM_SECRET_9a6c1c4b in yesterday's run")
 
     async def go():
@@ -141,7 +141,7 @@ def test_context_off_drops_the_text_already_kept(tmp_path):
         proxy = Proxy(Redactor(Pipeline(RulesDetector(), None, pii=True), Vault(secrets.token_bytes(32))),
                       upstream="http://up", client=up, stats=Stats(), stats_token="t", context=lambda: state["on"])
         client = httpx.AsyncClient(transport=httpx.ASGITransport(app=proxy.app), base_url="http://127.0.0.1:7788")
-        await client.post("/v1/messages", json=body("mail jane.roe@fastmail.com today"))
+        await client.post("/v1/messages", json=body("mail jane.roe@roe-partners.com today"))
         state["on"] = False
         return await findings(client), proxy
 

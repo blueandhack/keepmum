@@ -360,7 +360,7 @@ def test_antigravity_call_mcp_tool_is_decided_as_the_server_it_names():
     from keepmum.tools import call_name
 
     r = Redactor(Pipeline(RulesDetector(), pii=True), Vault(secrets.token_bytes(32)))
-    email = "margaret.thornbury@gmail.com"
+    email = "margaret.thornbury@thornbury-studio.com"
     found = {"ServerName": "notes", "ToolName": "lookup", "Arguments": {"name": "Margaret"}}
     body = r.redact_gemini_request({"contents": [
         {"role": "user", "parts": [{"text": "find Margaret, token ghp_" + "a1B2c3D4" * 4 + "Zz9q"}]},

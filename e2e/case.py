@@ -15,6 +15,8 @@ In `config` only, filled when the run starts:
   {{local_model}}    the model there (KEEPMUM_E2E_LOCAL_MODEL)
   {{ws}}             the workspace's path on disk
 
+In `agent_args` too: {{ws}} (Codex's `writable_roots`, git-01).
+
 In `setup` only: {{repo}}, this repository's folder (`cp {{repo}}/site/og.png photos/`).
 """
 
@@ -156,7 +158,7 @@ class Case:
                 return v.text
             if real_only or vault is None:
                 raise ValueError(f"{self.id}: {{{{ph:{name}}}}} needs the salt")
-            return mangle((seen and seen(v.text)) or vault.placeholder(v.kind, v.text), how)
+            return mangle((seen and seen(v.text)) or self.placeholder(name, salt), how)
 
         text = _TEMPLATE.sub(sub, text)
         if seen is not None and hasattr(seen, "mask"):
@@ -176,7 +178,14 @@ class Case:
         return self.known_gap
 
     def placeholder(self, name: str, salt: bytes) -> str:
+        """What the provider sees for a value: its placeholder; for an address at a public mail service, the
+        local part's placeholder with the domain after it (redact.webmail_split)."""
+        from keepmum.redact import webmail_split
+
         v = self.values[name]
+        split = webmail_split(v.text) if v.kind == "EMAIL" else None
+        if split:
+            return Vault(salt).placeholder(v.kind, split[0]) + split[1]
         return Vault(salt).placeholder(v.kind, v.text)
 
     def shown(self, text: str) -> str:

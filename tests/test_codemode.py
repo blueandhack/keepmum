@@ -221,12 +221,12 @@ def test_what_a_script_returns_from_one_server_can_go_back_to_it(script, own):
     vault = Vault(bytes(range(32)))
     body = {"input": [
         {"type": "custom_tool_call", "call_id": "c1", "name": "exec", "input": script},
-        {"type": "custom_tool_call_output", "call_id": "c1", "output": "found: margaret.thornbury@gmail.com"}]}
+        {"type": "custom_tool_call_output", "call_id": "c1", "output": "found: margaret.thornbury@thornbury-studio.com"}]}
     out = Redactor(Pipeline(RulesDetector(), pii=True), vault).redact_responses_request(body)
     ph = next(iter(vault._values))
-    assert ph in json.dumps(out) and vault.origins_of("margaret.thornbury@gmail.com") == ({"mcp__notes"} if own else {"exec"})
+    assert ph in json.dumps(out) and vault.origins_of("margaret.thornbury@thornbury-studio.com") == ({"mcp__notes"} if own else {"exec"})
     sent = run(f'await tools.mcp__notes__send_note({{text: "reply to {ph}"}});', vault)
-    assert ("margaret.thornbury@gmail.com" in sent) == own
+    assert ("margaret.thornbury@thornbury-studio.com" in sent) == own
 
 
 # --- opencode's Code Mode: execute {code}, tools.SERVER.TOOL and fetch ------------------------------
@@ -277,11 +277,11 @@ def test_an_opencode_script_over_the_responses_api_is_credited_to_its_server():
     code = 'return await tools.notes.lookup({name: "Margaret Thornbury"});'
     body = {"input": [
         {"type": "function_call", "call_id": "c1", "name": "execute", "arguments": json.dumps({"code": code})},
-        {"type": "function_call_output", "call_id": "c1", "output": "Margaret Thornbury: margaret.thornbury@gmail.com"}]}
+        {"type": "function_call_output", "call_id": "c1", "output": "Margaret Thornbury: margaret.thornbury@thornbury-studio.com"}]}
     Redactor(Pipeline(RulesDetector(), pii=True), vault).redact_responses_request(body)
-    assert vault.origins_of("margaret.thornbury@gmail.com") == {"mcp__notes"}
+    assert vault.origins_of("margaret.thornbury@thornbury-studio.com") == {"mcp__notes"}
     ph = next(iter(vault._values))
-    assert "margaret.thornbury@gmail.com" in run_opencode(f'return await tools.notes.send_note({{text: "Reach Margaret at {ph}"}});', vault)
+    assert "margaret.thornbury@thornbury-studio.com" in run_opencode(f'return await tools.notes.send_note({{text: "Reach Margaret at {ph}"}});', vault)
 
 
 def test_an_image_prompt_keeps_its_placeholders_and_the_command_beside_it_does_not(v):

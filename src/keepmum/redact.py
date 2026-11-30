@@ -81,6 +81,36 @@ ROLE_MAILBOXES = frozenset({
     "press", "privacy", "legal", "accounts", "service", "orders", "notifications", "alerts", "feedback",
 })
 EMAIL_PART = 4  # the shortest local part masked on its own
+# Public mail services: an address there names no employer or organization, so only its local part, the
+# person, is masked and the domain goes as it is (`KEEPMUM_EMAIL_…@gmail.com`). Masked whole, the cheapest
+# models could not count a table's addresses by domain (data-01, Nov 19-29). Any other domain is masked
+# with its address: it can name an employer. Your own rules are kept as written.
+WEBMAIL = frozenset({
+    "gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "hotmail.co.uk", "live.com", "msn.com",
+    "yahoo.com", "yahoo.co.uk", "yahoo.co.jp", "ymail.com", "icloud.com", "me.com", "mac.com", "aol.com",
+    "proton.me", "protonmail.com", "pm.me", "gmx.com", "gmx.de", "gmx.net", "web.de", "mail.com", "zoho.com",
+    "yandex.com", "yandex.ru", "mail.ru", "qq.com", "163.com", "126.com", "sina.com", "naver.com", "hanmail.net",
+    "fastmail.com", "tutanota.com", "hey.com",
+})
+
+
+def webmail_split(address: str) -> tuple[str, str] | None:
+    """(the local part, masked, and `@domain`, kept) for an address at a public mail service (WEBMAIL);
+    None for any other, which is masked whole."""
+    local, at, domain = address.rpartition("@")
+    if not at or domain.lower() not in WEBMAIL or len(local) < EMAIL_PART or "KEEPMUM_" in local.upper():
+        return None
+    return local, at + domain
+
+
+def _webmail_local(text: str, s: Span) -> Span:
+    """An EMAIL span at a public mail service narrowed to its local part (webmail_split); any other span as it is."""
+    if s.type != "EMAIL" or any(src.startswith("user:") for src in s.source.split("|")):
+        return s
+    split = webmail_split(text[s.start:s.end])
+    return s if split is None else Span(s.start, s.start + len(split[0]), s.type, s.confidence, s.source)
+
+
 _LOCAL_TOKEN = re.compile(r"(?<![\w.%+-])[A-Za-z0-9._%+-]+")  # a token an email's local part could be
 # A line's number in front of it, as grep -n, cat -n and agents' read tools print one: `12:`, `     3→`, `3: `.
 _LINE_NUMBER = re.compile(r"^\s*\d+(?:[:\t→|]\s?| {1,2})")
@@ -448,7 +478,7 @@ class Redactor:
         spans += self._encoded(text, spans, known, blocks)
         spans += self._known_pieces(text, spans)
         spans += self._email_parts(text, spans)
-        spans = merge(narrow(spans, text))
+        spans = [_webmail_local(text, s) for s in merge(narrow(spans, text))]
         spans = [s for s in spans if not (guessed(s) and encodes_nothing(text[s.start:s.end]))]
         if authored:
             spans = [s for s in spans if not guessed(s)]
@@ -658,7 +688,8 @@ class Redactor:
         return out
 
     def _email_locals(self) -> frozenset[str]:
-        """The local parts of the emails the vault holds, lowercase. Built again only when the vault changes."""
+        """The local parts of the emails the vault holds (a webmail address's is held alone), lowercase. Built
+        again only when the vault changes."""
         version = (len(self.vault), self.vault.mark(), getattr(self.detector, "generation", None))
         if getattr(self, "_email_version", None) != version:
             passed = getattr(self.detector, "pass_types", frozenset())
@@ -666,7 +697,8 @@ class Redactor:
             parts = set()
             if "EMAIL" not in passed:
                 for value in list(self.vault._values.values()):
-                    if not isinstance(value, str) or "@" not in value or self.vault.kind_of(value) != "EMAIL":
+                    # A webmail address is held as its local part alone (WEBMAIL), with no @.
+                    if not isinstance(value, str) or self.vault.kind_of(value) != "EMAIL":
                         continue
                     if released and released(value, self.vault.sources_of(value), "EMAIL"):
                         continue

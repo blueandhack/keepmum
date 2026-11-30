@@ -728,6 +728,26 @@ def test_an_emails_local_part_on_its_own_is_masked_and_its_domain_is_not():
     assert ph in out and r.vault.value(ph) == "margaret.thornbury"
 
 
+def test_a_webmail_address_keeps_its_domain_and_any_other_is_masked_whole():
+    # data-01 (Nov 19-29): masked whole, the cheapest models could not count a table's addresses by domain.
+    from keepmum.restore import restore_text
+
+    r = Redactor(Pipeline(RulesDetector(), None, pii=True), Vault(bytes(32)))
+    text = "margaret.thornbury@gmail.com,Sofia.Marchetti@Outlook.com,dev.patel@acme-corp.com,jo@gmail.com"
+    out = r.redact_text(text)
+    rows = out.split(",")
+    assert rows[0].startswith("KEEPMUM_EMAIL_") and rows[0].endswith("@gmail.com")
+    assert rows[1].startswith("KEEPMUM_EMAIL_") and rows[1].endswith("@Outlook.com")
+    assert "acme-corp" not in out and "@" not in rows[2]  # a company's domain can name an employer
+    assert "@" not in rows[3]  # a local part too short to mask on its own: masked whole
+    assert r.vault.value(rows[0].split("@")[0]) == "margaret.thornbury"
+    assert restore_text(out, r.vault) == text
+    # the masked text read again (the model's reply, resent) stays as it is; the name alone, in any case, is masked
+    assert r.redact_text(out) == out
+    again = r.redact_text("Margaret.Thornbury opened 4 tickets")
+    assert "thornbury" not in again.lower()
+
+
 def test_an_emails_local_part_is_left_when_emails_are_let_through():
     r = Redactor(Pipeline(RulesDetector(), None, pii=True), Vault(bytes(32)))
     r.redact_text("write to margaret.thornbury@gmail.com")

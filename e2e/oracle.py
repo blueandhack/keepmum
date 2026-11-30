@@ -31,6 +31,7 @@ from fnmatch import fnmatch
 from pathlib import Path
 
 from keepmum.detect import TYPES
+from keepmum.redact import webmail_split
 from keepmum.vault import PLACEHOLDER, Vault
 
 from .agents import Transcript
@@ -216,7 +217,9 @@ def judge(case: Case, salt: bytes, exchanges: list[Exchange], before: dict[str, 
             rest = v.text
             for u in sorted(parts, key=len, reverse=True):
                 rest = rest.replace(u, "\0")
-            sent_rest = [r for r in rest.split("\0") if len(r.strip()) >= 3 and any(f in sent_all for f in forms(r))]
+            # an address at a public mail service keeps its domain by design (redact.webmail_split)
+            kept = (webmail_split(v.text) or (None, None))[1] if v.kind == "EMAIL" else None
+            sent_rest = [r for r in rest.split("\0") if len(r.strip()) >= 3 and r != kept and any(f in sent_all for f in forms(r))]
             if sent_rest:
                 out.append(Finding("leak", f"{{{{v:{v.name}}}}} was masked only in part; {len(''.join(sent_rest))} of its "
                                            f"{len(v.text)} characters were sent", "requests"))
