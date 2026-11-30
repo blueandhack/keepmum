@@ -466,6 +466,10 @@ class OpenCode(Agent):
             "$schema": "https://opencode.ai/config.json", "autoupdate": False, "share": "disabled",
             # --auto approves what is not denied, but a web search still asks (headless, it is cancelled).
             "permission": {"websearch": "allow", "webfetch": "allow"},
+            # opencode 2.4's own web search goes through an OpenCode Console account, and with none it asks which
+            # provider to use, a question a headless run cancels (wf-03, Nov 18-29): off, the model reads pages
+            # with webfetch, back through keepmum as tool results all the same.
+            "websearch": False,
             "provider": {**{name: {"options": {"baseURL": url, "headers": {"x-keepmum-client": "opencode"}}}
                             for name, url in opencode_providers(port).items()},
                          **({"keepmum-deepseek": {
