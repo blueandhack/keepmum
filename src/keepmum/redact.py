@@ -17,7 +17,7 @@ from .encode import json_strings
 from .tools import call_name, item_name, server_of
 from .vault import PLACEHOLDER, Vault
 
-# Signed or binary blocks are resent exactly as the API produced them.
+# Signed or binary blocks are resent exactly as the API produced them (thinking: Vault.thought).
 PASS_THROUGH = frozenset({"thinking", "redacted_thinking", "image"})
 # For block types keepmum does not know, only these fields are scanned. Ids, names, signatures
 # and every other protocol field stay as they are.
@@ -933,9 +933,9 @@ class Redactor:
             return self.redact_text(part)
         if not isinstance(part, dict):
             return part
-        # A thought is model output, signed like a thinking block: it goes back as it came.
+        # A thought is model output, signed like a thinking block: it goes back as the model wrote it.
         if part.get("thought") is True:
-            return part
+            return {**part, "text": self.vault.thought(part["text"])} if isinstance(part.get("text"), str) else part
         out = dict(part)
         if isinstance(out.get("text"), str):
             out["text"] = self.redact_text(out["text"])
@@ -1028,6 +1028,12 @@ class Redactor:
         if not isinstance(item, dict):
             return item
         kind = item.get("type", "message")
+        if kind == "reasoning":
+            # Its summary and text were shown with their values back; they go back as the model wrote
+            # them (Vault.thought), beside the encrypted reasoning.
+            return {**item, **{f: [{**c, "text": self.vault.thought(c["text"])}
+                                   if isinstance(c, dict) and isinstance(c.get("text"), str) else c for c in item[f]]
+                               for f in ("summary", "content") if isinstance(item.get(f), list)}}
         if kind in RESPONSES_PASS_THROUGH:
             return item
         if kind == "message":
@@ -1147,6 +1153,9 @@ class Redactor:
             return self._content(block)
         kind = block.get("type")
         self._provider_run(block, kind)
+        if kind == "thinking" and isinstance(block.get("thinking"), str):
+            # Shown to the user with its values back; signed, it goes back as the provider wrote it.
+            return {**block, "thinking": self.vault.thought(block["thinking"])}
         if kind in PASS_THROUGH:
             return block
         if kind == "text":

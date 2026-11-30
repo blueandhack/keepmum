@@ -9,7 +9,9 @@ Verified against Codex 0.147 on chatgpt.com/backend-api/codex (Oct 27, 2026). A 
   until the matching .done, then restored per the tool policy and sent as one delta.
 - output_text.done, content_part.*, output_item.*, function_call_arguments.done and
   response.completed carry whole texts and items: restored in place.
-- Everything else (reasoning, metadata, errors) passes through byte for byte.
+- reasoning_summary_text.* and reasoning_text.*: the model's thinking, restored as output text is,
+  for the user; the vault keeps it as written, and it goes back so (Vault.thought).
+- Everything else (encrypted reasoning, metadata, errors) passes through byte for byte.
 
 A note the tool policy collects while a call is restored (`policy.notes`: the script check's, about
 a Codex script keepmum cannot fully see) goes to the user as an assistant message of its own, right
@@ -22,7 +24,7 @@ import json
 import secrets
 from collections import Counter
 
-from .restore import DEFAULT_POLICY, StreamRestorer, _hold_from, next_run, restore_reply, restore_tool
+from .restore import DEFAULT_POLICY, StreamRestorer, _hold_from, next_run, restore_reply, restore_thought, restore_tool
 from .tools import item_name
 from .vault import Vault
 
@@ -41,6 +43,10 @@ def restore_item(item, vault: Vault, policy: dict = DEFAULT_POLICY, counts: Coun
         return {**item, "content": [{**c, "text": restore_reply(c["text"], vault, counts)}
                                     if isinstance(c, dict) and isinstance(c.get("text"), str) else c
                                     for c in item["content"]]}
+    if kind == "reasoning":  # the summary Codex shows, and an open model's reasoning text
+        return {**item, **{f: [{**c, "text": restore_thought(c["text"], vault, counts)}
+                               if isinstance(c, dict) and isinstance(c.get("text"), str) else c for c in item[f]]
+                           for f in ("summary", "content") if isinstance(item.get(f), list)}}
     if kind == "function_call" and isinstance(item.get("arguments"), str):
         return {**item, "arguments": _restore_args(item["arguments"], item_name(item), vault, policy, counts)}
     if kind == "custom_tool_call" and isinstance(item.get("input"), str):
@@ -139,6 +145,8 @@ class ResponsesStreamRestorer(StreamRestorer):
         # same value repeated in .done events, items and response.completed is not counted again.
         v, p, c, again = self.vault, self.policy, self.counts, Counter()
 
+        if kind in _THINKING:
+            return self._thinking(name, kind, data)
         if kind == "response.output_text.delta":
             key = (data.get("item_id"), data.get("content_index"))
             text = self._text.get(key, "") + data.get("delta", "")
@@ -190,6 +198,11 @@ class ResponsesStreamRestorer(StreamRestorer):
                 delta = self._emit(name and last.get("type"), {**last, "delta": whole})
             return delta + self._emit(name, {**data, field: whole})
 
+        if kind in ("response.reasoning_summary_part.added", "response.reasoning_summary_part.done"):
+            part = data.get("part") or {}
+            if isinstance(part.get("text"), str):
+                return self._emit(name, {**data, "part": {**part, "text": restore_thought(part["text"], v, again)}})
+            return raw
         if kind in ("response.content_part.added", "response.content_part.done"):
             part = data.get("part") or {}
             if isinstance(part.get("text"), str):
@@ -222,6 +235,36 @@ class ResponsesStreamRestorer(StreamRestorer):
                     resp = {**resp, "output": out_items}
                 return self._emit(name, {**data, "response": resp})
         return raw
+
+
+    def _thinking(self, name, kind: str, data: dict) -> bytes:
+        """A piece of the model's thinking (a summary's text, an open model's reasoning text): restored
+        as output text is, the tail held back; at .done the whole, which the vault keeps as written."""
+        index = _THINKING[kind]
+        key = (data.get("item_id"), kind.rsplit(".", 1)[0], data.get(index))
+        if kind.endswith(".delta"):
+            text = self._text.get(key, "") + data.get("delta", "")
+            cut = _hold_from(text)
+            self._text[key] = text[cut:]
+            before = self._runs.get(key, "")
+            ready = restore_reply(text[:cut], self.vault, self.counts, before)
+            self._runs[key] = next_run(before, text[:cut])
+            return self._emit(name, {**data, "delta": ready}) if ready else b""
+        tail = self._text.pop(key, "")
+        delta = kind.replace(".done", ".delta")
+        flush = self._emit(name and delta, {
+            "type": delta, "item_id": key[0], index: key[2], "output_index": data.get("output_index"),
+            "delta": restore_reply(tail, self.vault, self.counts, self._runs.pop(key, "")),
+            "sequence_number": data.get("sequence_number")}) if tail else b""
+        self._runs.pop(key, None)
+        text = data.get("text")
+        return flush + self._emit(name, {**data, "text": restore_thought(text, self.vault, Counter())} if isinstance(text, str) else data)
+
+
+# The model's thinking in a stream, by event: the field that says which piece.
+_THINKING = {f"response.{kind}.{end}": index for kind, index in (("reasoning_summary_text", "summary_index"),
+                                                                  ("reasoning_text", "content_index"))
+             for end in ("delta", "done")}
 
 
 def _quiet(policy):

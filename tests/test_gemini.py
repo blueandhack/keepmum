@@ -40,8 +40,8 @@ def test_every_content_is_masked_and_protocol_fields_are_kept():
     out = r.redact_gemini_request(body, hint=True)
     sent = json.dumps(out)
     thought = out["contents"][1]["parts"][0]
-    # Only the thought, which goes back unchanged as the model wrote it, may still hold the value.
-    assert sent.count(canary) == 1 and thought == body["contents"][1]["parts"][0]
+    # A thought keepmum did not show goes with every value the vault knows masked; signature and flag kept.
+    assert canary not in sent and thought == {**body["contents"][1]["parts"][0], "text": f"thinking about {r.vault.placeholder('SECRET', canary)}"}
     call = out["contents"][1]["parts"][1]
     assert list(call["functionCall"]["args"]) == ["command"] and call["thoughtSignature"] == "sig2"
     assert out["contents"][0]["parts"][1] == body["contents"][0]["parts"][1]  # an image passes through
@@ -403,7 +403,7 @@ def test_gemini_results_without_ids_are_credited_in_order():
     assert (got[id(first)], got[id(second)], got[id(shell)]) == ("mcp__gmail__find", "mcp__slack__find", "run_command")
 
 
-def test_every_kind_of_part_is_restored_and_thoughts_are_left_alone():
+def test_every_kind_of_part_is_restored_and_a_thought_goes_back_as_written():
     r = redactor()
     ph, value = placeholder_for(r)
     body = {"candidates": [5, {"content": {"parts": [
@@ -414,7 +414,8 @@ def test_every_kind_of_part_is_restored_and_thoughts_are_left_alone():
         "not a part",
     ]}}, {"finishReason": "STOP"}]}
     parts = restore_gemini(body, r.vault)["candidates"][1]["content"]["parts"]
-    assert parts[0]["text"] == f"thinking {ph}"  # a thought is the model's own: as it came
+    assert parts[0]["text"] == f"thinking {value}"  # shown with its value; it goes back as the model wrote it
+    assert r.redact_gemini_request({"contents": [{"role": "model", "parts": [parts[0]]}]})["contents"][0]["parts"][0]["text"] == f"thinking {ph}"
     assert parts[1]["function_call"]["args"]["command"] == f"echo {value}"
     assert parts[2]["executableCode"]["code"] == f"print('{value}')" and parts[3]["codeExecutionResult"]["output"] == f"{value}\n"
     assert parts[4] == "not a part"

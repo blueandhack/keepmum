@@ -250,7 +250,7 @@ async def run(detector, verbose: bool = True) -> bool:
         parts = (doc.get("response", doc).get("candidates") or [{}])[0].get("content", {}).get("parts", [{}] * 4)
         check(f"{name}: forwarded (200)", r.status_code == 200)
         check(f"{name}: text restored", canary in parts[0].get("text", ""))
-        check(f"{name}: thought keeps the placeholder", canary not in parts[1].get("text", canary))
+        check(f"{name}: thought restored for the user", canary in parts[1].get("text", ""))
         check(f"{name}: function call restored", canary in json.dumps(parts[2].get("functionCall", {})))
         check(f"{name}: MCP call keeps the placeholder", canary not in json.dumps(parts[3].get("functionCall", {canary: 1})))
         r = await client.post(url + ":streamGenerateContent?alt=sse", json=req, headers=gkey)

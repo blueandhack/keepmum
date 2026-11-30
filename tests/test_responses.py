@@ -115,6 +115,37 @@ def test_stream_restores_split_text_and_buffered_tool_calls_and_counts_once():
     assert counts["SECRET"] == 2  # once in the text, once in the tool call
 
 
+def test_a_reasoning_summary_is_shown_with_its_values_and_goes_back_as_it_was_written():
+    canary = selftest.make_canary()
+    r = redactor()
+    ph = masked(r, canary)
+    summary = f"**Rotating** the token {ph} first"
+    item = {"type": "reasoning", "id": "rs1", "encrypted_content": "opaque", "summary": [{"type": "summary_text", "text": summary}]}
+    events = [
+        {"type": "response.output_item.added", "item": {**item, "summary": []}, "output_index": 0},
+        {"type": "response.reasoning_summary_part.added", "item_id": "rs1", "summary_index": 0, "part": {"type": "summary_text", "text": ""}},
+        {"type": "response.reasoning_summary_text.delta", "item_id": "rs1", "summary_index": 0, "delta": summary[:25]},
+        {"type": "response.reasoning_summary_text.delta", "item_id": "rs1", "summary_index": 0, "delta": summary[25:]},
+        {"type": "response.reasoning_summary_text.done", "item_id": "rs1", "summary_index": 0, "text": summary},
+        {"type": "response.reasoning_summary_part.done", "item_id": "rs1", "summary_index": 0, "part": {"type": "summary_text", "text": summary}},
+        {"type": "response.output_item.done", "item": item, "output_index": 0},
+        {"type": "response.completed", "response": {"output": [item]}},
+    ]
+    rs = ResponsesStreamRestorer(r.vault)
+    stream = sse(*events)
+    text = (b"".join(rs.feed(stream[i:i + 5]) for i in range(0, len(stream), 5)) + rs.close()).decode()
+    parsed = [json.loads(line[6:]) for line in text.splitlines() if line.startswith("data: ")]
+    shown = f"**Rotating** the token {canary} first"
+    assert ph not in text
+    assert "".join(e["delta"] for e in parsed if e["type"] == "response.reasoning_summary_text.delta") == shown
+    done = next(e for e in parsed if e["type"] == "response.output_item.done")["item"]
+    assert done["summary"][0]["text"] == shown and done["encrypted_content"] == "opaque"
+    # Codex sends the item back next turn: the summary goes as the model wrote it.
+    sent = r.redact_responses_request({"input": [done]})
+    assert sent["input"][-1] == item
+    assert restore_responses({"output": [item]}, r.vault)["output"][0]["summary"][0]["text"] == shown
+
+
 def test_network_tools_keep_placeholders():
     from keepmum.restore import take_tools
 

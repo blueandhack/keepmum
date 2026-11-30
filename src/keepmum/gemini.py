@@ -9,8 +9,8 @@ Two APIs carry the same GenerateContentResponse:
 
 In a chunk, each candidate's `content.parts` holds text in pieces (a tail buffer per candidate holds
 back anything that could still become a placeholder, as for Anthropic text deltas) and whole
-function calls (restored per the tool policy). Thought parts are signed model output: they keep
-their placeholders, like thinking blocks. A stream asked for without `alt=sse` is a JSON array of
+function calls (restored per the tool policy). Thought parts are restored part by part, for the
+user; signed model output, the vault keeps each as written and it goes back so (Vault.thought). A stream asked for without `alt=sse` is a JSON array of
 chunks, restored whole.
 """
 
@@ -26,14 +26,17 @@ from .restore import (
     next_run,
     restore_reply,
     restore_text,
+    restore_thought,
     restore_tool,
 )
 from .vault import Vault
 
 
 def _part(part, vault: Vault, policy: dict, counts: Counter):
-    if not isinstance(part, dict) or part.get("thought") is True:
+    if not isinstance(part, dict):
         return part
+    if part.get("thought") is True:  # restored for the user, kept as written (Vault.thought)
+        return {**part, "text": restore_thought(part["text"], vault, counts)} if isinstance(part.get("text"), str) else part
     out = dict(part)
     if isinstance(out.get("text"), str):
         out["text"] = restore_reply(out["text"], vault, counts)

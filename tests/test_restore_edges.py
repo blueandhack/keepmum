@@ -53,7 +53,8 @@ def test_a_reply_of_an_unexpected_shape_passes_as_it_came():
     vault, ph = setup()
     assert restore_response({"type": "error"}, vault) == {"type": "error"}
     out = restore_response({"content": ["odd", {"type": "text", "text": ph}, {"type": "thinking", "thinking": ph}]}, vault)
-    assert out["content"][0] == "odd" and out["content"][1]["text"] == TOKEN and out["content"][2]["thinking"] == ph
+    assert out["content"][0] == "odd" and out["content"][1]["text"] == TOKEN and out["content"][2]["thinking"] == TOKEN
+    assert vault.thought(TOKEN) == ph  # signed: it goes back as the provider wrote it
 
 
 def test_a_stream_event_keepmum_cannot_read_passes_as_it_came():

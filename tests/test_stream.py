@@ -128,7 +128,9 @@ def test_expected_restore_is_what_we_think(case):
     assert "KEEPMUM_SEC stays" in text["text"] and "KEEPMUM_SECRET_zz" in text["text"]
     assert write["input"]["content"] == 'TOKEN=Xk2"9f\\Lq8vPz\nOWNER=Ada Lovelace\n'
     assert p_short in fetch["input"]["url"]  # WebFetch keeps the placeholder
-    assert p_short in thinking["thinking"]  # signed thinking is untouched
+    # Thinking is shown with its values back; signed, it goes back as the provider wrote it.
+    assert thinking["thinking"] == 'the user wants Xk2"9f\\Lq8vPz rotated'
+    assert vault.thought(thinking["thinking"]) == f"the user wants {p_short} rotated"
 
 
 def test_every_single_byte_split(case):
@@ -152,6 +154,35 @@ def test_placeholders_split_across_deltas_at_every_offset(case):
     for i in range(len(tool) + 1):
         stream = build_stream(text, tool, fetch, thinking, json_cuts=[i])
         check(vault, stream, [], expected, assemble(stream)[1])
+
+
+def test_streamed_thinking_is_shown_with_its_values_and_goes_back_as_it_was_signed():
+    # The model's thinking named placeholders, and Claude Code shows thinking (data-01 on DeepSeek, Nov 30).
+    _, p_short, _, p_name = make_vault()
+    written = f"so {p_name} owns {p_short}; {p_short} goes in .env"
+    for i in range(len(written) + 1):
+        vault = make_vault()[0]
+        ev = [sse("content_block_start", {"type": "content_block_start", "index": 0, "content_block": {"type": "thinking", "thinking": ""}})]
+        ev += [sse("content_block_delta", {"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": piece}})
+               for piece in (written[:i], written[i:]) if piece]
+        ev += [sse("content_block_delta", {"type": "content_block_delta", "index": 0, "delta": {"type": "signature_delta", "signature": "c2ln"}}),
+               sse("content_block_stop", {"type": "content_block_stop", "index": 0})]
+        got, _ = assemble(restore_stream(vault, "".join(ev).encode(), [len(ev[0])]))
+        shown = got["content"][0]["thinking"]
+        assert shown == 'so Ada Lovelace owns Xk2"9f\\Lq8vPz; Xk2"9f\\Lq8vPz goes in .env'
+        assert got["content"][0]["signature"] == "c2ln"
+        # The agent sends it back on its next turn: the provider gets it as it signed it.
+        body = {"messages": [{"role": "assistant", "content": [{"type": "thinking", "thinking": shown, "signature": "c2ln"}]}]}
+        sent = Redactor(Pipeline(RulesDetector(), None), vault).redact_request(body)
+        assert sent["messages"][0]["content"][0] == {"type": "thinking", "thinking": written, "signature": "c2ln"}
+
+
+def test_thinking_keepmum_did_not_show_goes_with_every_known_value_masked():
+    # keepmum restarted: the vault forgot what it showed, but the values come back from the history.
+    vault, p_short, _, p_name = make_vault()
+    assert vault.thought('so Ada Lovelace owns Xk2"9f\\Lq8vPz') == f"so {p_name} owns {p_short}"
+    assert vault.thought("nothing to see here") == "nothing to see here"
+    assert Vault(SALT).thought("so Ada Lovelace owns it") == "so Ada Lovelace owns it"  # an empty vault
 
 
 def test_crlf_separators_and_unknown_events_pass_through():

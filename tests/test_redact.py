@@ -233,7 +233,9 @@ def test_request_walk_masks_content_and_keeps_protocol_fields():
     msgs = out["messages"]
     assert FAKE_TOKEN not in json.dumps(out["system"]) and FAKE_TOKEN not in json.dumps(msgs[0])
     assert out["tools"] == body["tools"]  # skipped
-    assert msgs[1]["content"][0] == body["messages"][1]["content"][0]  # signed thinking untouched
+    # Thinking keepmum did not show (it restarted): each value the vault knows masked again, the rest as it was.
+    ph = r.vault.placeholder("SECRET", FAKE_TOKEN)
+    assert msgs[1]["content"][0] == {**body["messages"][1]["content"][0], "thinking": f"signed {ph}"}
     tool = msgs[1]["content"][1]
     assert tool["id"] == "toolu_01" and tool["name"] == "Bash" and FAKE_TOKEN in tool["input"]  # key kept
     assert FAKE_TOKEN not in tool["input"]["command"]

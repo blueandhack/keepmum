@@ -572,8 +572,8 @@ def _tool_values(name: str, value, vault: Vault, counts: Counter | None, only: s
 def restore_response(body: dict, vault: Vault, policy: dict[str, str] = DEFAULT_POLICY, counts: Counter | None = None) -> dict:
     """A copy of a non-streaming /v1/messages response with placeholders restored.
 
-    Text is restored. Tool inputs follow the per-tool policy. Thinking blocks are signed and
-    must be resent unchanged, so they keep their placeholders.
+    Text is restored. Tool inputs follow the per-tool policy. Thinking is restored too, for the user
+    to read; it is signed, so the vault keeps it as written, and it goes back so (Vault.thought).
     """
     content = body.get("content")
     if not isinstance(content, list):
@@ -586,9 +586,18 @@ def restore_response(body: dict, vault: Vault, policy: dict[str, str] = DEFAULT_
             out.append({**block, "text": restore_reply(block.get("text", ""), vault, counts)})
         elif block.get("type") == "tool_use":
             out.append({**block, "input": restore_tool(block.get("name", ""), block.get("input"), vault, policy, counts)})
+        elif block.get("type") == "thinking" and isinstance(block.get("thinking"), str):
+            out.append({**block, "thinking": restore_thought(block["thinking"], vault, counts)})
         else:
             out.append(block)
     return {**body, "content": out}
+
+
+def restore_thought(written: str, vault: Vault, counts: Counter | None = None) -> str:
+    """The model's thinking with its values back, for the user; the vault keeps it as written."""
+    shown = restore_reply(written, vault, counts)
+    vault.note_thought(shown, written)
+    return shown
 
 
 # --- Streaming (server-sent events) -------------------------------------------------
@@ -629,9 +638,11 @@ class StreamRestorer:
     """Restores placeholders in a /v1/messages SSE stream, chunk by chunk.
 
     - text_delta: a tail buffer holds back anything that could still become a placeholder.
+    - thinking_delta: the same, and the vault keeps the block as written (Vault.note_thought): it
+      is signed, and goes back so. Held text goes out before the block's signature.
     - input_json_delta (tool_use): the whole input is held until content_block_stop, then
       parsed, restored per the tool policy, and sent as one delta, so values are JSON-escaped.
-    - Everything else (thinking and signatures, server tools, ping, message_*, error) passes
+    - Everything else (signatures, server tools, ping, message_*, error) passes
       through byte for byte, in order.
     """
 
@@ -684,7 +695,8 @@ class StreamRestorer:
         index = data.get("index")
         if kind == "content_block_start":
             block = data.get("content_block") or {}
-            self._blocks[index] = {"type": block.get("type"), "name": block.get("name", ""), "pending": "", "json": [], "run": ""}
+            self._blocks[index] = {"type": block.get("type"), "name": block.get("name", ""), "pending": "", "json": [], "run": "",
+                                   "written": [block.get("thinking") or ""], "shown": [block.get("thinking") or ""]}
             return raw
         state = self._blocks.get(index)
         if kind == "content_block_delta" and state:
@@ -699,6 +711,17 @@ class StreamRestorer:
             if delta.get("type") == "input_json_delta" and state["type"] == "tool_use":
                 state["json"].append(delta.get("partial_json", ""))
                 return b""
+            if delta.get("type") == "thinking_delta" and state["type"] == "thinking":
+                text = state["pending"] + delta.get("thinking", "")
+                cut = _hold_from(text)
+                state["pending"] = text[cut:]
+                ready = restore_reply(text[:cut], self.vault, self.counts, state["run"])
+                state["run"] = next_run(state["run"], text[:cut])
+                state["written"].append(text[:cut])
+                state["shown"].append(ready)
+                return self._emit(name, {**data, "delta": {**delta, "thinking": ready}}) if ready else b""
+            if delta.get("type") == "signature_delta" and state["type"] == "thinking":
+                return self._flush(index, state) + raw
             return raw
         if kind == "content_block_stop" and state:
             del self._blocks[index]
@@ -706,6 +729,17 @@ class StreamRestorer:
         return raw
 
     def _flush(self, index: int, state: dict) -> bytes:
+        if state["type"] == "thinking":
+            text = restore_reply(state["pending"], self.vault, self.counts, state["run"]) if state["pending"] else ""
+            state["written"].append(state["pending"])
+            state["shown"].append(text)
+            state["run"] = next_run(state["run"], state["pending"])
+            state["pending"] = ""
+            self.vault.note_thought("".join(state["shown"]), "".join(state["written"]))
+            if not text:
+                return b""
+            delta = {"type": "content_block_delta", "index": index, "delta": {"type": "thinking_delta", "thinking": text}}
+            return self._emit("content_block_delta", delta)
         if state["type"] == "text" and state["pending"]:
             text = restore_reply(state["pending"], self.vault, self.counts, state["run"])
             delta = {"type": "content_block_delta", "index": index, "delta": {"type": "text_delta", "text": text}}

@@ -23,6 +23,7 @@ import hmac
 import os
 import re
 import secrets
+import threading
 from collections import OrderedDict, deque
 from pathlib import Path
 
@@ -51,6 +52,9 @@ FIRST_LEVEL, LEVEL_GROWTH = 32, 8
 # The values learned most recently, in order: a text scanned before needs looking at only for those
 # learned since (Vault.learned_since). An agent resends its whole conversation every turn.
 LEARNED_LOG = 512
+# Thinking blocks shown with their values back, as the provider wrote them (Vault.thought): the last
+# turns of every conversation going, a few KB each.
+MAX_THOUGHTS = 1024
 _WORD = re.compile(r"[A-Za-z0-9]")
 
 
@@ -232,6 +236,10 @@ class _Known:
                 pos = m.start() + 1
 
 
+def _thought_key(text: str) -> bytes:
+    return hashlib.sha256(text.encode("utf-8", "surrogatepass")).digest()
+
+
 class Vault:
     def __init__(self, salt: bytes | None = None, max_values: int = MAX_VALUES):
         self._salt = salt if salt is not None else install_salt()
@@ -252,6 +260,10 @@ class Vault:
         self._known: _Known | None = None
         self._learned = 0  # values and forms learned so far: Vault.mark()
         self._log: deque[str] = deque(maxlen=LEARNED_LOG)  # the last of them, in order
+        # Thinking the agent was shown with its values put back (a thinking block, a reasoning summary),
+        # by its hash -> as the provider wrote it. It is signed: it goes back as it came (thought()).
+        self._thoughts: OrderedDict[bytes, str] = OrderedDict()
+        self._thoughts_lock = threading.Lock()  # streams note them while requests are masked
 
     def __repr__(self) -> str:  # never show values, even in a traceback
         return f"<Vault {len(self._values)} values>"
@@ -417,7 +429,33 @@ class Vault:
         """The tool servers that returned this value: they may have it back (tools.py)."""
         return self._origins.get(self._real(value), frozenset()) if value is not None else frozenset()
 
+    def note_thought(self, shown: str, written: str) -> None:
+        """The agent was shown `written`, the model's thinking, as `shown`: its values put back."""
+        if shown == written:
+            return
+        key = _thought_key(shown)
+        with self._thoughts_lock:
+            self._thoughts[key] = written
+            self._thoughts.move_to_end(key)
+            while len(self._thoughts) > MAX_THOUGHTS:
+                self._thoughts.popitem(last=False)
+
+    def thought(self, shown: str) -> str:
+        """Thinking the agent sends back, as the provider wrote it: signed, it must go back as it came,
+        and its values never go. One keepmum did not show (it restarted, or it was let go) gets each
+        value the vault knows masked again: the same placeholders, as the salt is the same."""
+        with self._thoughts_lock:
+            written = self._thoughts.get(_thought_key(shown))
+        if written is not None:
+            return written
+        known = self.known_values()
+        if known is None:
+            return shown
+        return known.sub(lambda m: self.placeholder(self.kind_of(m.group()), m.group()), shown)
+
     def clear(self) -> None:
+        with self._thoughts_lock:
+            self._thoughts.clear()
         self._values.clear()
         self._placeholders.clear()
         self._kinds.clear()
