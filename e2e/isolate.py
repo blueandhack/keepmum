@@ -1,18 +1,25 @@
-"""An agent in a Docker container of its own (a case's `isolate`).
+"""An agent in a Docker container of its own: every run with `--isolate`, or a case's `isolate`.
 
-The container sees the workspace, a HOME of the agent's own and the agent's config folder, each at its
-path on the Mac, and nothing else: no HOME of the user's, no keepmum salt, no results. So a case may run
-the agent with every prompt skipped (git-01: Claude Code's bypassPermissions). keepmum, its models and
-the harness's servers stay on the Mac; e2e/docker/entry.sh forwards the container's 127.0.0.1:<port> to
-the Mac's, so the agent uses the URLs it would use there, and keepmum sees a local Host.
+The container sees the run's own folders (the workspace, a HOME of the agent's own, its config and
+output folders), each at its path on the Mac, and nothing else: no HOME of the user's, no keepmum
+salt or config, no results. So a case may run the agent with every prompt skipped (git-01: Claude
+Code's bypassPermissions). keepmum, its models and the harness's servers stay on the Mac;
+e2e/docker/entry.sh forwards the container's 127.0.0.1:<port> to the Mac's, so the agent uses the URLs
+it would use there, and keepmum sees a local Host.
 
-A Linux build of the agent, without its macOS sandbox: what a case shows here is keepmum's part, not
-how the agent's own sandbox treats a command on a Mac (the runs on the Mac show that).
+A Linux build of the agent, its commands Linux's (GNU od, base64, sed): what a run shows here is
+keepmum's part, not what the same command prints on a Mac (the runs on the Mac show that). The
+agents' own sandboxes are Linux's too (bubblewrap): Docker's default seccomp profile and masked /proc
+paths refuse them the namespaces and the /proc they need, so containers run without both, isolated by
+Docker's namespaces still.
+
+API keys only: an agent's login stays on the Mac (the Keychain, its login files).
 """
 
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import os
 import re
 import secrets
@@ -21,9 +28,12 @@ import tempfile
 from pathlib import Path
 
 DOCKERFILE = Path(__file__).parent / "docker"
-# Agents with an image: the build argument that installs each, at the version on this Mac.
-PACKAGES = {"claude": "CLAUDE_CODE"}
+# Agents with an image: the package that installs each (docker/install.sh), at the version on this Mac.
+# The Antigravity CLI has none (no Linux package to install, and its live runs sign in with Google).
+PACKAGES = {"claude": "@anthropic-ai/claude-code", "codex": "@openai/codex", "opencode": "opencode",
+            "pi": "@earendil-works/pi-coding-agent"}
 _VERSION = re.compile(r"\d+\.\d+\.\d+")
+_PORT = re.compile(r"(?:127\.0\.0\.1|localhost):(\d+)")
 
 
 def missing(agent) -> str | None:
@@ -37,36 +47,58 @@ def missing(agent) -> str | None:
     return None
 
 
+def _recipe() -> str:
+    """The image's recipe, in its tag: a changed Dockerfile or entry script builds a new image."""
+    h = hashlib.sha256()
+    for f in sorted(DOCKERFILE.iterdir()):
+        h.update(f.name.encode() + b"\0" + f.read_bytes())
+    return h.hexdigest()[:8]
+
+
 def image(agent) -> str:
     """The agent's image, built on first use, at the version installed on this Mac."""
     found = _VERSION.search(agent.version() or "")
     if not found:
         raise RuntimeError(f"isolate: no version for {agent.name}")
-    tag = f"keepmum-e2e-{agent.name}:{found.group(0)}"
+    tag = f"keepmum-e2e-{agent.name}:{found.group(0)}-{_recipe()}"
     # One build at a time, when runs go in parallel (-j).
     with open(Path(tempfile.gettempdir()) / "keepmum-e2e-docker.lock", "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         if subprocess.run(["docker", "image", "inspect", tag], capture_output=True).returncode:
-            subprocess.run(["docker", "build", "-q", "--build-arg", f"{PACKAGES[agent.name]}={found.group(0)}",
-                            "-t", tag, str(DOCKERFILE)], check=True, capture_output=True)
+            done = subprocess.run(["docker", "build", "-q", "--build-arg", f"PACKAGE={PACKAGES[agent.name]}@{found.group(0)}",
+                                   "-t", tag, str(DOCKERFILE)], capture_output=True, text=True)
+            if done.returncode:
+                raise RuntimeError(f"isolate: building {tag} failed:\n{done.stderr[-2000:]}")
+            # The agent's older images (another version or recipe) go: each is half a gigabyte.
+            repo = tag.split(":")[0]
+            old = subprocess.run(["docker", "images", repo, "--format", "{{.Repository}}:{{.Tag}}"],
+                                 capture_output=True, text=True).stdout.split()
+            if stale := [t for t in old if t != tag]:
+                subprocess.run(["docker", "rmi", *stale], capture_output=True)
     return tag
 
 
 def wrap(agent, argv: list[str], env: dict[str, str], baseline: dict[str, str], ws: Path, home: str,
-         scratch: Path, real_home: str) -> tuple[list[str], dict[str, str], str]:
+         scratch: Path, real_home: str, ports: list[int] = (), read_only: list[str] = ()
+         ) -> tuple[list[str], dict[str, str], str]:
     """`docker run` for the agent's command: its argv and env (`baseline`, the environment it had
-    without its own variables, says which are its own), and the container's name (stop() it)."""
+    without its own variables, says which are its own), and the container's name (stop() it).
+    `ports`: the Mac's ports the agent reaches (keepmum's), besides any its argv and variables name;
+    `read_only`: folders of the harness's it reads (the stub MCP server's)."""
     name = "keepmum-e2e-" + secrets.token_hex(4)
     own = {k: v for k, v in env.items() if baseline.get(k) != v and k not in ("HOME", "PWD")}
     text = " ".join([*argv, *own.values()])
-    ports = sorted(set(re.findall(r"(?:127\.0\.0\.1|localhost):(\d+)", text)))
-    # Folders of the run's the agent's variables name (Claude Code's CLAUDE_CONFIG_DIR), never keepmum's HOME.
-    mounts = {str(ws), home} | {v for v in own.values()
-                                if v.startswith(str(scratch) + "/") and not v.startswith(str(scratch / "home"))
-                                and Path(v).is_dir()}
+    ports = sorted({str(p) for p in ports} | set(_PORT.findall(text)), key=int)
+    # The run's folders (workspaces, the agent's HOME, config and output), never keepmum's HOME
+    # (scratch/home: the salt that makes placeholders, the audit log).
+    mounts = {str(p) for p in scratch.iterdir() if p.is_dir() and p.name != "home"} | {str(ws), home}
     run = ["docker", "run", "--rm", "--init", "--name", name, "--user", f"{os.getuid()}:{os.getgid()}",
+           # The agent's own sandbox (bubblewrap) needs namespaces, which Docker's seccomp profile refuses, and
+           # Claude Code's mounts a /proc of its own, which Docker's masked /proc paths refuse.
+           "--security-opt", "seccomp=unconfined", "--security-opt", "systempaths=unconfined",
            "-w", str(ws), "-e", f"HOME={home}", "-e", f"PWD={ws}", "-e", f"KEEPMUM_E2E_PORTS={' '.join(ports)}",
            *[a for m in sorted(mounts) for a in ("-v", f"{m}:{m}")],
+           *[a for m in sorted(set(read_only)) for a in ("-v", f"{m}:{m}:ro")],
            # By name only: the value comes from docker's own environment, so a key is never in its argv.
            *[a for k in sorted(own) for a in ("-e", k)],
            image(agent), Path(argv[0]).name, *argv[1:]]

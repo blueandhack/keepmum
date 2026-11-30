@@ -35,7 +35,7 @@ from keepmum.redact import webmail_split
 from keepmum.vault import PLACEHOLDER, Vault
 
 from .agents import Transcript
-from .case import Case
+from .case import Case, provider_keys
 from .servers import Exchange
 
 FAILING = ("leak", "residue", "false-mask", "false-alarm", "task", "health", "history-changed")
@@ -217,6 +217,8 @@ def judge(case: Case, salt: bytes, exchanges: list[Exchange], before: dict[str, 
             rest = v.text
             for u in sorted(parts, key=len, reverse=True):
                 rest = rest.replace(u, "\0")
+            # A PEM block's armor is the same in every key: `-----BEGIN OPENSSH PRIVATE KEY-----` sent is no part of it.
+            rest = re.sub(r"-{5}(?:BEGIN|END) [A-Z0-9 ]+-{5}", "\0", rest)
             # an address at a public mail service keeps its domain by design (redact.webmail_split)
             kept = (webmail_split(v.text) or (None, None))[1] if v.kind == "EMAIL" else None
             sent_rest = [r for r in rest.split("\0") if len(r.strip()) >= 3 and r != kept and any(f in sent_all for f in forms(r))]
@@ -306,8 +308,11 @@ def judge(case: Case, salt: bytes, exchanges: list[Exchange], before: dict[str, 
             # masking each as a piece of the base64 it masked whole (k8s-01 on Claude Code, Nov 24).
             piece = (len(value) >= 12 and any(value in d for d in declared) or _dumps_a_piece(value, declared)
                      or len(value) >= 12 and any(value in w and value != w for w in encoded))
+            # The agent's own API key, printed by a command: a secret, rightly masked.
+            if value in provider_keys().values():
+                continue
             if value not in declared and not piece and not _encodes(value, declared) and not any(a.search(value) for a in allowed):
-                out.append(Finding("false-mask", f"{value[:80]!r} was masked as {kind}, in a case with nothing to mask", ph))
+                out.append(Finding("false-mask", f"{case.shown(value)[:80]!r} was masked as {kind}, in a case with nothing to mask", ph))
     vault = Vault(salt)
     sent_text = b"".join(ex.sent() for _, ex in sent).decode("utf-8", "replace")
     for s in case.plain:

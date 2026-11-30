@@ -235,14 +235,18 @@ def run_one(case, agent, mode: str, rep: int, model: str | None, extra: list[str
         server = launch.BackgroundServer(Switch(proxy))
         server.start()
         servers.append(server)
+        from .agents import isolated as isolate_all
+
+        # An agent in a container of its own (--isolate, case.isolate) may do anything without asking: it
+        # sees the workspace and a HOME of its own (~, ~/.npmrc, git's global config), nothing of the user's.
+        isolated = isolate_all() or agent.name in case.isolate
         mcp = None
         if case.mcp:
-            mcp = {"name": "notes", "command": sys.executable, "args": [str(Path(__file__).parent / "mcp_notes.py")],
+            # In a container the stub runs on the image's Python, from this folder mounted read only.
+            mcp = {"name": "notes", "command": "python3" if isolated else sys.executable,
+                   "args": [str(Path(__file__).parent / "mcp_notes.py")],
                    "env": {"KEEPMUM_E2E_MCP_LOG": str(out / "mcp.jsonl"),
                            "KEEPMUM_E2E_MCP_REPLY": case.resolve(case.raw.get("mcp_reply", "no record"), salt)}}
-        # An agent in a container of its own (case.isolate) may do anything without asking: it sees the
-        # workspace and a HOME of its own (~, ~/.npmrc, git's global config), nothing of the user's.
-        isolated = agent.name in case.isolate
         home = str(scratch / "agent-home") if isolated else REAL_HOME
         if isolated:
             Path(home).mkdir()
@@ -251,7 +255,8 @@ def run_one(case, agent, mode: str, rep: int, model: str | None, extra: list[str
         if isolated:
             from .agents import _clean_env
 
-            argv, env, container = isolate.wrap(agent, argv, env, _clean_env(home), ws, home, scratch, REAL_HOME)
+            argv, env, container = isolate.wrap(agent, argv, env, _clean_env(home), ws, home, scratch, REAL_HOME,
+                                                [server.port], [str(Path(__file__).parent)] if mcp else [])
         # Where the agent works: some take it from PWD, which is the harness's own folder otherwise
         # (opencode read this repository as its project before this was set).
         env["PWD"] = str(ws)
@@ -265,8 +270,19 @@ def run_one(case, agent, mode: str, rep: int, model: str | None, extra: list[str
             other = agent if name == "same" else AGENTS[name]
             out2 = scratch / "out2"
             out2.mkdir()
-            argv2, env2 = other.command(ws2, server.port, case.resolve(case.companion["prompt"], salt), REAL_HOME, out2,
+            # In a container too with --isolate, where it has an image (agy has none: it runs on this Mac,
+            # scripted only; see main()).
+            boxed = isolate_all() and other.name in isolate.PACKAGES
+            home2 = str(scratch / "agent-home2") if boxed else REAL_HOME
+            if boxed:
+                Path(home2).mkdir()
+            argv2, env2 = other.command(ws2, server.port, case.resolve(case.companion["prompt"], salt), home2, out2,
                                         None, list(case.agent_args.get(other.name, [])), None, mode)
+            if boxed:
+                from .agents import _clean_env
+
+                argv2, env2, container2 = isolate.wrap(other, argv2, env2, _clean_env(home2), ws2, home2, scratch,
+                                                       REAL_HOME, [server.port])
             env2["PWD"] = str(ws2)
             companion = subprocess.Popen(argv2, env=env2, cwd=ws2, stdin=subprocess.DEVNULL,
                                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -326,8 +342,9 @@ def run_one(case, agent, mode: str, rep: int, model: str | None, extra: list[str
     finally:
         if (other := locals().get("companion")) is not None and other.poll() is None:
             other.kill()
-        if container := locals().get("container"):
-            isolate.stop(container)
+        for name in ("container", "container2"):
+            if box := locals().get(name):
+                isolate.stop(box)
         for s in reversed(servers):
             s.stop()
         # The checks' models run in llama-server, started on their first check and otherwise
@@ -518,6 +535,9 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("-j", "--jobs", type=int, default=1,
                    help="runs at once, each in a process of its own; runs that use a model on this Mac still go one "
                         "at a time, and live, each agent runs once at a time (default 1)")
+    r.add_argument("--isolate", action="store_true",
+                   help="every agent in a Docker container of its own (e2e/isolate.py): Codex, Claude Code, pi and "
+                        "opencode; live, with --auth keys only. Linux builds of the agents, run on Linux")
     r.add_argument("--check-tools", action="store_true",
                    help="fail on a tool an agent offers that e2e/tools.toml does not list (scripted mode)")
     args = p.parse_args(argv)
@@ -539,9 +559,14 @@ def main(argv: list[str] | None = None) -> int:
             out = RESULTS / f"{args.mode}-{stamp}-{n}"
     keep = out  # every run with --keep; without it, the runs that failed
     agents = [AGENTS[a] for a in (args.agent or AGENTS)]
+    from . import agents as agents_mod
+
     if args.cmd == "run" and args.mode == "live":
-        from . import agents as agents_mod
         agents_mod.AUTH.update(mode=args.auth, cheap=args.cheap, provider=args.provider)
+    if args.cmd == "run" and args.isolate:
+        if args.mode == "live" and args.auth == "login":
+            p.error("--isolate runs live with --auth keys only: an agent's login stays on this Mac")
+        agents_mod.AUTH.update(isolate=True)
     model_ok = None
     results, jobs = [], []
     how = (f" ({'API keys' + (', DeepSeek' if args.provider else '') + (', cheapest models' if args.cheap else '')})"
@@ -565,8 +590,11 @@ def main(argv: list[str] | None = None) -> int:
                 reason = f"{agent.name} gets no MCP server in {args.mode} runs"
             elif agent.name in case.isolate and args.mode == "live" and args.auth == "login":
                 reason = f"{agent.name} runs in a container here, where its login is not (--auth keys)"
-            elif agent.name in case.isolate and (why := isolate.missing(agent)):
+            elif (args.isolate or agent.name in case.isolate) and (why := isolate.missing(agent)):
                 reason = why
+            elif (args.isolate and args.mode == "live" and case.companion
+                  and (other := case.companion.get("agent", "same")) != "same" and other not in isolate.PACKAGES):
+                reason = f"its second agent, {other}, has no container image, and runs live only on this Mac"
             elif missing := missing_needs(case):
                 reason = missing
             elif case.model:

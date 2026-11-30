@@ -17,6 +17,7 @@ Codex, Claude Code, the Antigravity CLI (`agy`), pi or opencode, running real to
 .venv/bin/python -m e2e run base-01 --keep            # keep transcripts and requests in e2e/results/ (a failed run's always are)
 op run --env-file e2e/keys.env -- .venv/bin/python -m e2e run --mode live --auth keys --cheap
                                                       # live on API keys (below), the smallest models
+.venv/bin/python -m e2e run --isolate -j 4            # each agent in a Docker container of its own (below)
 ```
 
 `-j N` runs N at once, each in a process of its own (a run moves HOME). Runs that use a model on
@@ -87,6 +88,29 @@ Nov 8, 2026, a full pass of the four cost $0.15 on the cheapest models (Codex $0
 $2 on the default ones. A cheap model is a harder test, not a weaker one: it copies placeholders
 less faithfully, and its first full pass found that a value keepmum put back escaped came back in
 the agent's history unrecognized (val-04).
+
+### In Docker (`--isolate`)
+
+`--isolate` runs every agent in a Docker container of its own (`e2e/isolate.py`): it sees the run's
+folders (the workspace, a HOME of its own, its config and output folders) at their paths on this Mac,
+and nothing else of yours: no HOME, no logins, no keepmum salt. keepmum, its models and the harness's
+servers stay on the Mac; the container's `127.0.0.1:<port>` is forwarded to the Mac's
+(`e2e/docker/entry.sh`), so the agent uses the URLs it would use here. Needs Docker running.
+
+- **Agents:** Codex, Claude Code, pi and opencode, each in an image built on first use at the version
+  installed on this Mac (`keepmum-e2e-<agent>:<version>-<recipe>`; a changed Dockerfile builds anew):
+  npm packages, opencode from its GitHub release (checksum checked). agy has no image and is skipped,
+  except as multi-01's second agent in scripted runs, which stays on this Mac.
+- **Live, API keys only** (`--auth keys`): the agents' logins stay on the Mac. Scripted, Codex signs
+  in with a dummy key there, as in CI.
+- **Linux, not macOS:** the agents' Linux builds, their commands Linux's (GNU `od`, `base64`, `sed`), and
+  their own sandboxes Linux's (bubblewrap; containers run without Docker's seccomp profile, which
+  refuses it the namespaces it needs). A run here shows keepmum's part, not what the same command
+  prints on a Mac: runs on the Mac stay the default and the ones that count for a release.
+- **The stub MCP server** runs on the image's Python, this folder mounted read only.
+
+A case's `isolate` puts named agents in a container for every run of it (git-01 does, to skip Claude
+Code's prompts), with or without `--isolate`.
 
 ### In CI
 
@@ -222,7 +246,7 @@ setup = ["git init -q", "git add -A", "git commit -qm init"]   # run in the work
 agent_args = { codex = ["-c", "web_search=\"live\""] }   # an agent's own arguments (live: Codex searches only when told; {{ws}} filled)
 isolate = ["claude"]                   # these agents run in a Docker container (e2e/isolate.py): the workspace and a HOME of
                                        # their own, nothing of yours, for agent_args that skip every prompt (git-01:
-                                       # bypassPermissions). Live, only with --auth keys; needs Docker; Claude Code only so far
+                                       # bypassPermissions). Live, only with --auth keys; needs Docker (--isolate: every agent)
 restart_after = 2                      # keepmum restarts once 2 model replies are done: the next request finds a new one (vault empty)
 
 [values]                               # what keepmum must protect
@@ -434,3 +458,5 @@ A bug report becomes a case in this order: write the case so it fails in scripte
 Subclass `agents.Agent`: `command()` points the binary at keepmum's port, and `transcript()` reads its
 output into what it said, ran and showed. If it speaks a new wire format, teach `scripted.py` to
 answer in it.
+For `--isolate`, add its package to `isolate.PACKAGES` (`docker/install.sh` installs it), and keep
+everything it writes in the run's folders (`out`, the HOME it is given): the container mounts no others.

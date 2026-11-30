@@ -192,10 +192,23 @@ class Case:
         return Vault(salt).placeholder(v.kind, v.text)
 
     def shown(self, text: str) -> str:
-        """text with every real value replaced by its template name: safe to write to a result."""
+        """text with every real value replaced by its template name, and the run's API keys by
+        theirs: safe to write to a result. An agent may print its own key (Codex passes it to its
+        commands, and `NODE_DEBUG=child_process` printed the environment: fe-01 on DeepSeek, Nov 30)."""
         for v in sorted(self.values.values(), key=lambda v: len(v.text), reverse=True):
             text = text.replace(v.text, f"{{{{v:{v.name}}}}}")
+        for name, key in provider_keys().items():
+            text = text.replace(key, f"{{{{key:{name}}}}}")
         return text
+
+
+def provider_keys() -> dict[str, str]:
+    """The API keys this run has (`--auth keys`, under `op run`), by variable name."""
+    import os
+
+    from .agents import KEY_VARS
+
+    return {n: v for n in KEY_VARS.values() if len(v := os.environ.get(n, "")) >= 16}
 
 
 def load_case(path: Path) -> Case:

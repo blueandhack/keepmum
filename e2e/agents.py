@@ -33,7 +33,7 @@ class Transcript:
 # run's environment under these names, as `op run --env-file e2e/keys.env` puts them there (copy
 # e2e/keys.env.example). Codex, opencode and pi use the OpenAI key, Claude Code the Anthropic one. Each
 # agent gets only the key it uses, under the name it reads; no key is written to disk.
-AUTH = {"mode": "login", "cheap": False, "provider": None}
+AUTH = {"mode": "login", "cheap": False, "provider": None, "isolate": False}
 KEY_VARS = {"openai": "KEEPMUM_OPENAI_API_KEY", "anthropic": "KEEPMUM_CLAUDE_API_KEY",
             "deepseek": "KEEPMUM_DEEPSEEK_API_KEY"}
 # `--provider deepseek`: DeepSeek through keepmum, as a gateway in front of its Anthropic-format
@@ -48,6 +48,11 @@ _PROVIDER_KEYS = ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
 
 def keys() -> bool:
     return AUTH["mode"] == "keys"
+
+
+def isolated() -> bool:
+    """--isolate: every agent in a Docker container of its own (e2e/isolate.py), where no login is."""
+    return bool(AUTH.get("isolate"))
 
 
 def deepseek() -> bool:
@@ -116,7 +121,7 @@ class Codex(Agent):
     def api(self) -> str:
         from keepmum.clients import codex_auth_mode
 
-        return "openai" if keys() or codex_auth_mode() == "apikey" else "chatgpt"
+        return "openai" if keys() or isolated() or codex_auth_mode() == "apikey" else "chatgpt"
 
     KEY_MODELS = ("gpt-6.1-sol", "gpt-6-luna")  # --auth keys: (default, --cheap)
     deepseek = True
@@ -131,7 +136,13 @@ class Codex(Agent):
             servers = ["-c", f"{key}.command={json.dumps(mcp['command'])}", "-c", f"{key}.args={json.dumps(mcp['args'])}",
                        "-c", f"{key}.env={{{env}}}", "-c", f'{key}.default_tools_approval_mode="approve"']
         env, provider = _clean_env(real_home), None
-        if mode == "live" and keys():
+        if mode == "scripted" and isolated():
+            # In a container the user's Codex login is not there: a dummy key, as CI signs in (ci.sh).
+            provider = {"name": "keepmum", "base_url": f"http://127.0.0.1:{port}/openai/v1", "wire_api": "responses",
+                        "env_key": "OPENAI_API_KEY", "supports_websockets": False,
+                        "http_headers": {"x-keepmum-client": "codex"}}
+            env["OPENAI_API_KEY"] = DUMMY_OPENAI_KEY
+        elif mode == "live" and keys():
             # keepmum's provider as `keepmum protect` writes it for an API key, the key read from
             # the environment (env_key) so it is never written to Codex's auth file.
             provider = {"name": "keepmum", "base_url": f"http://127.0.0.1:{port}/openai/v1", "wire_api": "responses",
@@ -347,6 +358,7 @@ class Antigravity(Agent):
 
 
 DUMMY_ANTHROPIC_KEY = "sk-ant-api03-e2e-dummy-not-a-key-" + "0" * 60 + "AA"
+DUMMY_OPENAI_KEY = "sk-e2e-dummy-not-a-key-0000000000000000"  # as e2e/ci.sh signs Codex in
 
 
 # A command that reads a page: curl or wget, or a script's fetch of a URL (pi used Python's urllib, Nov 19).
