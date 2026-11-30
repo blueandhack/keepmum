@@ -113,6 +113,22 @@ servers stay on the Mac; the container's `127.0.0.1:<port>` is forwarded to the 
 A case's `isolate` puts named agents in a container for every run of it (git-01 does, to skip Claude
 Code's prompts), with or without `--isolate`.
 
+When an agent fails in a container and its message does not say why, two options show the system
+calls underneath:
+
+- `--trace [CALLS]` runs the agent under strace (`e2e/docker/entry.sh`): every call that failed, in
+  the agent and all it starts, with its error, in `strace.txt` with the run (`--keep` keeps passing
+  runs too); Codex's debug log goes to `stderr.txt`. CALLS is strace's `-e trace=` (default
+  `%file,%process`). strace stops the agent at each traced call, so it hides a race.
+- `--watch` runs bpftrace in a privileged container on Docker's VM (`e2e/docker-trace`): every mkdir
+  and rmdir, and the creating, removing and mount calls that failed, with each process's mount
+  namespace, in `watch.log` next to `summary.md`. It never stops a process.
+
+`--watch` found why Codex sometimes fails a file write here ("Failed to create parent directories"):
+each command it runs gets a sandbox that makes empty `.git`, `.agents`, `.codex` and `.aws` folders
+in the workspace to mount over, and removes them when it ends. Made again milliseconds later on the
+Mac's folder that Docker shares (virtiofs), the next sandbox's mount fails, and so does its mkdir.
+
 ### In CI
 
 The `agents` job in `.github/workflows/ci.yml` runs the scripted suite on every change, on a Linux

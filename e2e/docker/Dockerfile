@@ -5,10 +5,11 @@
 ARG NODE=22
 FROM node:${NODE}-bookworm-slim
 # What models reach for in a command: Python (and the e2e stub MCP server), jq, hex dumps (xxd,
-# hexdump), pdftotext, unzip, ssh-keygen; bubblewrap for the agents' own Linux sandboxes.
+# hexdump), pdftotext, unzip, ssh-keygen; bubblewrap for the agents' own Linux sandboxes; strace for
+# --trace.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends bash ca-certificates curl git ripgrep socat python3 jq xxd \
-      bsdextrautils poppler-utils unzip file procps less bubblewrap openssh-client \
+      bsdextrautils poppler-utils unzip file procps less bubblewrap openssh-client strace \
  && rm -rf /var/lib/apt/lists/*
 COPY install.sh /usr/local/bin/keepmum-e2e-install
 ARG PACKAGE

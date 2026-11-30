@@ -33,7 +33,7 @@ class Transcript:
 # run's environment under these names, as `op run --env-file e2e/keys.env` puts them there (copy
 # e2e/keys.env.example). Codex, opencode and pi use the OpenAI key, Claude Code the Anthropic one. Each
 # agent gets only the key it uses, under the name it reads; no key is written to disk.
-AUTH = {"mode": "login", "cheap": False, "provider": None, "isolate": False}
+AUTH = {"mode": "login", "cheap": False, "provider": None, "isolate": False, "trace": False}
 KEY_VARS = {"openai": "KEEPMUM_OPENAI_API_KEY", "anthropic": "KEEPMUM_CLAUDE_API_KEY",
             "deepseek": "KEEPMUM_DEEPSEEK_API_KEY"}
 # `--provider deepseek`: DeepSeek through keepmum, as a gateway in front of its Anthropic-format

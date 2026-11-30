@@ -25,6 +25,7 @@ import re
 import secrets
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 DOCKERFILE = Path(__file__).parent / "docker"
@@ -90,12 +91,14 @@ def image(agent) -> str:
 
 
 def wrap(agent, argv: list[str], env: dict[str, str], baseline: dict[str, str], ws: Path, home: str,
-         scratch: Path, real_home: str, ports: list[int] = (), read_only: list[str] = ()
-         ) -> tuple[list[str], dict[str, str], str]:
+         scratch: Path, real_home: str, ports: list[int] = (), read_only: list[str] = (), trace: str | None = None,
+         trace_calls: str = "%file,%process") -> tuple[list[str], dict[str, str], str]:
     """`docker run` for the agent's command: its argv and env (`baseline`, the environment it had
     without its own variables, says which are its own), and the container's name (stop() it).
     `ports`: the Mac's ports the agent reaches (keepmum's), besides any its argv and variables name;
-    `read_only`: folders of the harness's it reads (the stub MCP server's)."""
+    `read_only`: folders of the harness's it reads (the stub MCP server's); `trace`: a file in a mounted
+    folder for the system calls that failed (entry.sh, `--trace`), and the agents' debug logs on;
+    `trace_calls`: which calls (strace's -e trace=): fewer stop the agent less often."""
     name = "keepmum-e2e-" + secrets.token_hex(4)
     own = {k: v for k, v in env.items() if baseline.get(k) != v and k not in ("HOME", "PWD")}
     text = " ".join([*argv, *own.values()])
@@ -110,11 +113,58 @@ def wrap(agent, argv: list[str], env: dict[str, str], baseline: dict[str, str], 
            "-w", str(ws), "-e", f"HOME={home}", "-e", f"PWD={ws}", "-e", f"KEEPMUM_E2E_PORTS={' '.join(ports)}",
            *[a for m in sorted(mounts) for a in ("-v", f"{m}:{m}")],
            *[a for m in sorted(set(read_only)) for a in ("-v", f"{m}:{m}:ro")],
+           # strace follows the agent into its own sandbox; RUST_LOG is Codex's debug log, on its stderr.
+           *(["--cap-add", "SYS_PTRACE", "-e", f"KEEPMUM_E2E_TRACE={trace}", "-e", f"KEEPMUM_E2E_TRACE_CALLS={trace_calls}",
+              "-e", "RUST_LOG=debug"] if trace else []),
            # By name only: the value comes from docker's own environment, so a key is never in its argv.
            *[a for k in sorted(own) for a in ("-e", k)],
            image(agent), Path(argv[0]).name, *argv[1:]]
     # docker itself runs as the user does: its config and context are in the real HOME.
     return run, {**os.environ, "HOME": real_home, **own}, name
+
+
+WATCH = Path(__file__).parent / "docker-trace"
+_NOISE = re.compile(r"^\S+ \d+ (?:dockerd|containerd\S*|runc\S*) ")
+
+
+def watch_start() -> str:
+    """`--watch`: a privileged container that logs, with bpftrace, the file system calls of every
+    container on Docker's VM (docker-trace/failed.bt): every mkdir and rmdir, and the creating,
+    renaming, removing and mount calls that failed, each with its process and mount namespace. It
+    never stops a process, unlike strace (`--trace`), so a race strace hides still happens: Codex's
+    sandbox mounting over a folder Codex had just removed and made again, on the Mac's files that
+    Docker shares (base-01, Nov 30). Returns the container's name, for watch_stop()."""
+    h = hashlib.sha256()
+    for f in sorted(WATCH.iterdir()):
+        h.update(f.name.encode() + b"\0" + f.read_bytes())
+    tag = f"keepmum-e2e-bpftrace:{h.hexdigest()[:8]}"
+    if subprocess.run(["docker", "image", "inspect", tag], capture_output=True).returncode:
+        done = subprocess.run(["docker", "build", "-q", "-t", tag, str(WATCH)], capture_output=True, text=True)
+        if done.returncode:
+            raise RuntimeError(f"watch: building {tag} failed:\n{done.stderr[-2000:]}")
+    name = "keepmum-e2e-watch-" + secrets.token_hex(4)
+    subprocess.run(["docker", "run", "-d", "--name", name, "--privileged", "--pid=host", "-v", f"{WATCH}:/t:ro", tag,
+                    "sh", "-c", "mount -t tracefs nodev /sys/kernel/tracing 2>/dev/null; exec bpftrace /t/failed.bt"],
+                   check=True, capture_output=True)
+    for _ in range(60):  # bpftrace says so once its probes are on
+        logs = subprocess.run(["docker", "logs", name], capture_output=True, text=True)
+        if "Attaching" in logs.stdout + logs.stderr:
+            return name
+        if "ERROR" in logs.stderr:
+            stop(name)
+            raise RuntimeError(f"watch: bpftrace did not start:\n{logs.stderr[-2000:]}")
+        time.sleep(0.5)
+    stop(name)
+    raise RuntimeError("watch: bpftrace did not start in 30 s")
+
+
+def watch_stop(name: str, dest: Path, scrub=lambda text: text) -> None:
+    """Stop the watcher and write what it logged to dest, without Docker's own calls; `scrub`: the
+    run's values out of the paths (Case.shown)."""
+    logs = subprocess.run(["docker", "logs", name], capture_output=True, text=True).stdout
+    stop(name)
+    dest.write_text(scrub("".join(line for line in logs.splitlines(keepends=True)
+                                  if line[:1].isdigit() and not _NOISE.match(line))))
 
 
 def stop(name: str) -> None:

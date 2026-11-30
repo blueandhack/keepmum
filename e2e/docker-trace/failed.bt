@@ -1,0 +1,18 @@
+// File system calls on Docker's VM: every mkdirat and rmdir, and creating, renaming, removing or
+// mount calls that failed. Time, pid, program, mount namespace (a sandbox has its own), call, result (-errno), path.
+tracepoint:syscalls:sys_enter_mkdirat { @path[tid] = str(args->pathname); @call[tid] = "mkdirat"; @all[tid] = 1; }
+tracepoint:syscalls:sys_enter_openat /args->flags & 0x40/ { @path[tid] = str(args->filename); @call[tid] = "openat(O_CREAT)"; }
+tracepoint:syscalls:sys_enter_renameat2 { @path[tid] = str(args->newname); @call[tid] = "renameat2"; }
+tracepoint:syscalls:sys_enter_unlinkat /args->flag & 0x200/ { @path[tid] = str(args->pathname); @call[tid] = "rmdir"; @all[tid] = 1; }
+tracepoint:syscalls:sys_enter_mount { @path[tid] = str(args->dir_name); @call[tid] = "mount"; }
+
+tracepoint:syscalls:sys_exit_mkdirat, tracepoint:syscalls:sys_exit_openat,
+tracepoint:syscalls:sys_exit_renameat2, tracepoint:syscalls:sys_exit_unlinkat, tracepoint:syscalls:sys_exit_mount
+/@call[tid] != ""/
+{
+  if (args->ret < 0 || @all[tid]) {
+    printf("%s %d %s mnt:%u %s = %d %s\n", strftime("%H:%M:%S.%f", nsecs), pid, comm,
+           curtask->nsproxy->mnt_ns->ns.inum, @call[tid], args->ret, @path[tid]);
+  }
+  delete(@path[tid]); delete(@call[tid]); if (@all[tid]) { delete(@all[tid]); }
+}

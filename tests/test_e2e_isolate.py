@@ -55,3 +55,18 @@ def test_the_runs_api_keys_never_reach_a_result(monkeypatch):
     monkeypatch.setenv("KEEPMUM_DEEPSEEK_API_KEY", key)
     case = load_case(Path(__file__).parent.parent / "e2e" / "cases" / "base-01-env-copy.toml")
     assert case.shown(f"'DEEPSEEK_API_KEY={key}',") == "'DEEPSEEK_API_KEY={{key:KEEPMUM_DEEPSEEK_API_KEY}}',"
+
+
+def test_trace_runs_the_agent_under_strace_with_ptrace_allowed(tmp_path, monkeypatch):
+    scratch = tmp_path / "scratch"
+    for d in ("home", "w/ws", "out", "agent-home", "trace"):
+        (scratch / d).mkdir(parents=True)
+    monkeypatch.setattr(isolate, "image", lambda agent: "keepmum-e2e-codex:test")
+    baseline = {"PATH": "/usr/bin", "HOME": str(scratch / "agent-home")}
+    run, _, _ = isolate.wrap(Agent(), ["/x/codex", "exec"], baseline, baseline, scratch / "w" / "ws",
+                             str(scratch / "agent-home"), scratch, "/Users/x", trace=str(scratch / "trace" / "s.txt"),
+                             trace_calls="mkdirat")
+    assert run[run.index("--cap-add") + 1] == "SYS_PTRACE"
+    assert f"KEEPMUM_E2E_TRACE={scratch / 'trace' / 's.txt'}" in run and "KEEPMUM_E2E_TRACE_CALLS=mkdirat" in run
+    _, plain = wrapped(tmp_path / "b", monkeypatch, {})[:2]
+    assert "--cap-add" not in plain and not any(a.startswith("KEEPMUM_E2E_TRACE") for a in plain)

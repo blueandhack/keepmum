@@ -166,8 +166,12 @@ def run_one(case, agent, mode: str, rep: int, model: str | None, extra: list[str
     servers = [tap_server]
     out = scratch / "out"
     out.mkdir()
-    if mode == "scripted" and "timeout" not in case.raw:
-        case.timeout = SCRIPTED_TIMEOUT  # a scripted run takes seconds: a hang should not cost five minutes
+    from .agents import AUTH as _auth
+
+    # A scripted run takes seconds: a hang should not cost five minutes. Under --trace, strace stops the
+    # agent at each traced call.
+    case.timeout = (int(case.raw.get("timeout", SCRIPTED_TIMEOUT if mode == "scripted" else 300))
+                    * (2 if _auth.get("trace") else 1))
     started = time.monotonic()
     # keepmum's own warnings in the run (a check that failed, a second model that did not start): kept
     # with a failing run, as keepmum.log. keepmum logs no values; they go through case.shown as the rest.
@@ -255,8 +259,14 @@ def run_one(case, agent, mode: str, rep: int, model: str | None, extra: list[str
         if isolated:
             from .agents import _clean_env
 
+            from .agents import AUTH
+
+            if AUTH.get("trace"):
+                (scratch / "trace").mkdir(exist_ok=True)
             argv, env, container = isolate.wrap(agent, argv, env, _clean_env(home), ws, home, scratch, REAL_HOME,
-                                                [server.port], [str(Path(__file__).parent)] if mcp else [])
+                                                [server.port], [str(Path(__file__).parent)] if mcp else [],
+                                                str(scratch / "trace" / "strace.txt") if AUTH.get("trace") else None,
+                                                AUTH.get("trace") or "%file,%process")
         # Where the agent works: some take it from PWD, which is the harness's own folder otherwise
         # (opencode read this repository as its project before this was set).
         env["PWD"] = str(ws)
@@ -422,6 +432,8 @@ def run_one(case, agent, mode: str, rep: int, model: str | None, extra: list[str
             (d / "mcp.jsonl").write_text(case.shown(mcp_log))
         if engine_log:
             (d / "keepmum.log").write_text(case.shown("\n".join(engine_log) + "\n"))
+        if (trace := scratch / "trace" / "strace.txt").exists():
+            (d / "strace.txt").write_text(case.shown(trace.read_text(errors="replace")))
         (d / "workspace.json").write_text(json.dumps({case.shown(k): case.shown(v.decode("utf-8", "replace"))
                                                       for k, v in after.items()}, indent=1))
         result["kept"] = str(d)
@@ -538,6 +550,14 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--isolate", action="store_true",
                    help="every agent in a Docker container of its own (e2e/isolate.py): Codex, Claude Code, pi and "
                         "opencode; live, with --auth keys only. Linux builds of the agents, run on Linux")
+    r.add_argument("--trace", nargs="?", const="%file,%process", metavar="CALLS",
+                   help="with --isolate: the system calls that failed in the agent and what it ran (strace), and "
+                        "Codex's debug log, kept with the run (strace.txt, stderr.txt); --keep keeps runs that pass "
+                        "too. CALLS: strace's -e trace= (default %%file,%%process); fewer slow the agent less")
+    r.add_argument("--watch", action="store_true",
+                   help="with --isolate: log every container's file system calls with bpftrace, a privileged container "
+                        "on Docker's VM (e2e/docker-trace): mkdir, rmdir, and creating, removing and mount calls that "
+                        "failed, never stopping the agent as strace does (watch.log, next to summary.md)")
     r.add_argument("--check-tools", action="store_true",
                    help="fail on a tool an agent offers that e2e/tools.toml does not list (scripted mode)")
     args = p.parse_args(argv)
@@ -567,6 +587,12 @@ def main(argv: list[str] | None = None) -> int:
         if args.mode == "live" and args.auth == "login":
             p.error("--isolate runs live with --auth keys only: an agent's login stays on this Mac")
         agents_mod.AUTH.update(isolate=True)
+    if args.cmd == "run" and args.watch and not args.isolate:
+        p.error("--watch needs --isolate: it watches Docker's containers")
+    if args.cmd == "run" and args.trace:
+        if not args.isolate:
+            p.error("--trace needs --isolate: strace runs in the agent's container")
+        agents_mod.AUTH.update(trace=args.trace)
     model_ok = None
     results, jobs = [], []
     how = (f" ({'API keys' + (', DeepSeek' if args.provider else '') + (', cheapest models' if args.cheap else '')})"
@@ -612,12 +638,24 @@ def main(argv: list[str] | None = None) -> int:
         results.append({**res, "_order": order[(job[0].id, job[1].name, job[2])]})
         print(_line(res), flush=True)
 
-    if args.jobs > 1:
-        from . import agents as agents_mod
-        _parallel(jobs, args, keep, dict(agents_mod.AUTH), report)
-    else:
-        for job in jobs:
-            report(job, _run(*job[:2], args.mode, job[2], args.model, args.agent_arg, keep, args.keep))
+    watcher = isolate.watch_start() if args.watch else None
+    try:
+        if args.jobs > 1:
+            from . import agents as agents_mod
+            _parallel(jobs, args, keep, dict(agents_mod.AUTH), report)
+        else:
+            for job in jobs:
+                report(job, _run(*job[:2], args.mode, job[2], args.model, args.agent_arg, keep, args.keep))
+    finally:
+        if watcher:
+            out.mkdir(parents=True, exist_ok=True)
+
+            def scrub(text: str) -> str:
+                for c in cases:
+                    text = c.shown(text)
+                return text
+
+            isolate.watch_stop(watcher, out / "watch.log", scrub)
     # Skips first, as before; then the runs in case order, however they finished.
     results.sort(key=lambda r: r.pop("_order", -1))
     tools_report = check_tools(results) if args.check_tools else None
