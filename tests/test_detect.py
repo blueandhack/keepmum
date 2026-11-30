@@ -246,6 +246,17 @@ def test_a_search_tool_s_grounding_link_is_not_a_secret_but_a_webhook_is(rules):
         assert (got == []) if url == link else any(piece in g or g in piece for g in got)
 
 
+def test_a_link_s_path_is_judged_piece_by_piece_by_the_entropy_check(rules):
+    # python.org's page links the Windows Store: `com/detail/9NQ7512CXL7T` was masked whole (wf-03 on DeepSeek, Nov 30).
+    assert rules.detect("from [the Windows Store](https://apps.microsoft.com/detail/9NQ7512CXL7T) or") == []
+    assert rules.detect("https://github.com/python/cpython/blob/main/Lib/asyncio/base_events.py") == []
+    # A long random piece of a path is still one; a query's value and a key outside a link go whole.
+    key = "Xq7Lp2Vz9Kd4Rt8Wm3Ny6Bh1Jc5Fg0Ts"
+    for text in (f"https://example.com/share/{key}/view", "https://x.io/a?sig=Ab3/dEf9+Gh2/Kl5mNo8pQr1sTu4vWx7",
+                 "aws_secret wJalrXUtnFEMI/K7MDENG/bPxRfiCYq8Zt2Lm4Vn"):
+        assert rules.detect(text), text
+
+
 @pytest.mark.parametrize("text, piece, kept", [
     # What the model took for secrets in wf-01 live (Nov 18): macOS's temp folder, an agent's own folder.
     ("Active Workspaces:\\n- /private/var/folders/ng/f6k2b2nj0k92xndsgmh6bqrh0000gn/T/keepmum-e2e-9l1ld436/w/ws\\n",
@@ -831,6 +842,21 @@ def test_the_model_reads_names_in_file_names_as_words():
     ("Ask Mary-Jane O'Neil.", "Mary-Jane O'Neil", "Mary-Jane O'Neil"),
 ])
 def test_a_name_found_in_a_file_name_is_only_the_name(text, found, name):
+    start = text.index(found)
+    span = Pipeline.trim_pii(text, Span(start, start + len(found), "PERSON", 0.9, "pf-serve"))
+    assert text[span.start:span.end] == name
+
+
+@pytest.mark.parametrize("found, name", [
+    ("closed Dev Patel", "Dev Patel"),          # a status column, then the name (data-01 on DeepSeek, Nov 30)
+    ("open Margaret Thornbury opened", "Margaret Thornbury"),
+    ("closed Vincent van Gogh", "Vincent van Gogh"),
+    ("Maria de la Cruz", "Maria de la Cruz"),
+    ("danah boyd", "danah boyd"),               # no capital: left as found
+    ("张伟 closed", "张伟"),
+])
+def test_a_name_is_cut_from_the_lowercase_words_the_model_ran_it_over(found, name):
+    text = f"T-1002 {found} dev.patel@acme-corp.com"
     start = text.index(found)
     span = Pipeline.trim_pii(text, Span(start, start + len(found), "PERSON", 0.9, "pf-serve"))
     assert text[span.start:span.end] == name

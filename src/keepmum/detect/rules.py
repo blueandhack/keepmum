@@ -511,6 +511,30 @@ _PROSE_WORD = re.compile(r"[a-z]+")
 # (`secret = directory / 'secret.yaml'`, k8s-01 on Codex, Nov 18).
 _PROSE_NEXT = re.compile(r" (?:[a-z]|[-+*/%|&] )")
 _ENTROPY_CANDIDATE = re.compile(r"[A-Za-z0-9+/_-]{20,}={0,2}")
+_URL_TOKEN_START = re.compile(r"[\s\"'`(<\[]")
+_PIECE = re.compile(r"[^/]+={0,2}")
+
+
+def _entropy_candidates(text: str):
+    """The entropy check's candidates. In a link's path each piece is one: `apps.microsoft.com/detail/
+    9NQ7512CXL7T` is a host's end, a word and a store id, none a secret, though together they look
+    random (wf-03 on DeepSeek, Nov 30). Its query and anything outside a link go whole: a signature
+    in base64 holds slashes."""
+    for m in _ENTROPY_CANDIDATE.finditer(text):
+        if "/" in m.group() and _in_url_path(text, m.start()):
+            yield from _PIECE.finditer(text, m.start(), m.end())
+        else:
+            yield m
+
+
+def _in_url_path(text: str, start: int) -> bool:
+    """text at `start` is in a link's host or path: `scheme://` opens its token, no `?` or `#` yet."""
+    begin = max((x.end() for x in _URL_TOKEN_START.finditer(text, max(0, start - 2048), start)), default=max(0, start - 2048))
+    before = text[begin:start]
+    scheme = before.find("://")
+    return scheme > 0 and "?" not in before[scheme:] and "#" not in before[scheme:]
+
+
 _DIGEST_PREFIX = re.compile(r"(?i)(?:sha(?:1|224|256|384|512)|md5|nonce)[-:]")  # CSP: 'sha256-…', 'nonce-…'
 _HEX = re.compile(r"[0-9a-fA-F]+")
 _HEX_ONLY = _HEX
@@ -711,7 +735,7 @@ class RulesDetector:
             public += [m.span() for m in _ISSUED_LINK.finditer(text)]
         if _FILE_MAGIC_HINT.search(text):
             public += [m.span() for m in _ENCODED_FILE.finditer(text)]
-        for m in _ENTROPY_CANDIDATE.finditer(text):
+        for m in _entropy_candidates(text):
             if any(a <= m.start() < b for a, b in public):
                 continue
             value = m.group().strip("=-_")

@@ -464,6 +464,8 @@ class Pipeline:
             b = cut
             while b > a and text[b - 1] in _PII_EDGE + " ":
                 b -= 1
+        if span.type == "PERSON" and a < b:
+            a, b = _name_only(text, a, b)
         return Span(a, b, span.type, span.confidence, span.source) if a < b else None
 
     @staticmethod
@@ -500,6 +502,32 @@ class Pipeline:
         if span.type == "ADDRESS":
             return _plausible_address(value)
         return True
+
+
+# Lowercase words that are part of a name: van Gogh, de la Cruz, bin Salman.
+_NAME_PARTICLES = frozenset("van von vom de da di du del della der den des la le lo bin ibn al el dos das do "
+                            "ten ter zu y e".split())
+
+
+def _name_only(text: str, a: int, b: int) -> tuple[int, int]:
+    """A name without the lowercase words the model ran it over: `closed Dev Patel`, a ticket's status
+    and then its customer, printed with spaces (data-01 on DeepSeek, Nov 30). A particle (van, de) is
+    part of the name; a span with no capital or script without case (张伟) is left as it is (a name
+    may be written in lowercase)."""
+    words = list(re.finditer(r"\S+", text[a:b]))
+    if not any(w.group()[:1].isupper() or not w.group().isascii() for w in words):
+        return a, b
+
+    def stray(w: re.Match) -> bool:
+        word = w.group()
+        return word.isascii() and word.isalpha() and word.islower() and word not in _NAME_PARTICLES
+
+    i, j = 0, len(words)
+    while i < j and stray(words[i]):
+        i += 1
+    while j > i and stray(words[j - 1]):
+        j -= 1
+    return (a + words[i].start(), a + words[j - 1].end()) if i < j else (a, b)
 
 
 class ModelUnavailable(RuntimeError):
