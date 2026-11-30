@@ -512,7 +512,8 @@ class Pipeline:
                         or value.isascii() and any(c.isdigit() for c in value) and not any(c.isupper() for c in value)
                         # A file's owner and group in `ls -l`: `nobody nogroup`, what Claude Code's Linux sandbox
                         # shows for each file it hides (data-01 on DeepSeek, in Docker, Nov 30); `root wheel`.
-                        or all(w in _UNIX_ACCOUNTS for w in value.split()))
+                        or all(w in _UNIX_ACCOUNTS for w in value.split())
+                        or _line_label(text, span.start, span.end))
         if span.type == "ADDRESS":
             # A file's size, date and name in `ls -l`: `290 Nov 29 20:33 en` (i18n-01 on DeepSeek, Nov 30).
             return _plausible_address(value) and not _LISTING_DATE.search(value)
@@ -530,6 +531,18 @@ _NAME_PARTICLES = frozenset("van von vom de da di du del della der den des la le
                             "ten ter zu y e".split())
 
 
+def _line_label(text: str, a: int, b: int) -> bool:
+    """text[a:b] is a line's label in capitals that starts other lines too: `CUST Dev Patel`, a
+    script's `print "CUST", name` (data-01 on DeepSeek, Nov 30). A surname written in capitals
+    (`MOREAU Lucas`) starts no other line."""
+    word = text[a:b]
+    if not (word.isascii() and word.isalpha() and word.isupper() and len(word) >= 2):
+        return False
+    if text[text.rfind("\n", 0, a) + 1:a].strip():
+        return False
+    return len(re.findall(rf"(?m)^[ \t]*{word}[ \t]", text)) >= 3
+
+
 def _name_only(text: str, a: int, b: int) -> tuple[int, int]:
     """A name without the lowercase words the model ran it over: `closed Dev Patel`, a ticket's status
     and then its customer, printed with spaces (data-01 on DeepSeek, Nov 30). A particle (van, de) is
@@ -544,7 +557,7 @@ def _name_only(text: str, a: int, b: int) -> tuple[int, int]:
         return word.isascii() and word.isalpha() and word.islower() and word not in _NAME_PARTICLES
 
     i, j = 0, len(words)
-    while i < j and stray(words[i]):
+    while i < j and (stray(words[i]) or i == 0 and _line_label(text, a + words[i].start(), a + words[i].end())):
         i += 1
     while j > i and stray(words[j - 1]):
         j -= 1

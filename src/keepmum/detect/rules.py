@@ -305,9 +305,15 @@ def is_constant_name(value: str) -> bool:
 # Go's module hashes (`h1:…`). The model took them for secrets (lock-01, Nov 18).
 _LABELED_DIGEST = re.compile(r"(?:sha(?:1|256|384|512)-|h1:)[A-Za-z0-9+/]+={0,2}")
 # An object's id, made to be shown and quoted: Stripe's and its imitators' prefixed ids (ord_7Hc2:
-# debug-01). Never a key's prefix (sk_, rk_, whsec_), which their own rules mask.
+# debug-01). Never a key's prefix (sk_, rk_, whsec_), which their own rules mask. A model's tool call
+# too: `call_00_KLE4FTmTDYkkaIIxOkFS2956` (DeepSeek's, in Codex's CODEX_TOOL_CALL_ID: fe-01, Nov 30),
+# OpenAI's `call_…`, Anthropic's `toolu_…`.
 _OBJECT_ID = re.compile(r"(?:ord|cus|ch|pi|pm|in|il|ii|sub|si|prod|price|evt|req|acct|txn|re|po|src|card|seti|"
-                        r"cs|usr|org|prj|inv|item|sku|cart|ship)_[A-Za-z0-9]{2,32}")
+                        r"cs|usr|org|prj|inv|item|sku|cart|ship)_[A-Za-z0-9]{2,32}|(?:call(?:_\d{2})?|toolu)_[A-Za-z0-9]{8,40}")
+# An environment variable that names a terminal's or an agent's session, not a login: TERM_SESSION_ID
+# (macOS Terminal), XDG_SESSION_ID, CODEX_SESSION_ID (fe-01 on DeepSeek, Nov 30: `env` of a command
+# Codex ran). A bare SESSION_ID, or a cookie (`sessionid=`), is still masked.
+_SESSION_ID_VAR = re.compile(r"(?<![\w.-])[A-Z][A-Z0-9]*_SESSION_ID['\"]?[ \t]*[=:][ \t]*['\"]?\Z")
 
 
 # A host's name, with its port: an RDS endpoint or an EKS server has a random-looking label, which the
@@ -829,6 +835,8 @@ class RulesDetector:
                 if rule.min_classes and char_classes(value) < rule.min_classes:
                     continue
                 if rule.id == "kubernetes-secret-data" and not secret_data(value):
+                    continue
+                if rule.id == "session-cookie" and _SESSION_ID_VAR.search(text, max(0, start - 64), start):
                     continue
                 spans.append(Span(start, end, rule.type, rule.confidence, f"user:{rule.id}" if rule.user else f"{SOURCE}:{rule.id}"))
         if self.entropy.get("enabled") and "entropy" not in self.off:

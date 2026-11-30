@@ -886,6 +886,34 @@ def test_a_name_is_cut_from_the_lowercase_words_the_model_ran_it_over(found, nam
     assert text[span.start:span.end] == name
 
 
+_LABELED = ("DOMAIN gmail.com 6\nCUST Lucas Moreau|lucas.moreau@outlook.com 1\n"
+            "CUST Sofia Marchetti|sofia.marchetti@outlook.com 2\nCUST Dev Patel|dev.patel@acme-corp.com 2\nOPEN 6\n")
+
+
+@pytest.mark.parametrize("text, found, name", [
+    # A script's label on every line (data-01 on pi and opencode, DeepSeek, Nov 30): a copy of the
+    # placeholder restored `CUST` with the name.
+    (_LABELED, "CUST Sofia Marchetti", "Sofia Marchetti"),
+    (_LABELED, "CUST Lucas Moreau", "Lucas Moreau"),
+    # A surname in capitals, first: one line, or lines that each start with another.
+    ("MOREAU Lucas, lucas.moreau@outlook.com\n", "MOREAU Lucas", "MOREAU Lucas"),
+    ("MOREAU Lucas\nMARCHETTI Sofia\nPATEL Dev\n", "MARCHETTI Sofia", "MARCHETTI Sofia"),
+    # Capitals that start other lines, but not this one's.
+    ("CUST a\nCUST b\nCUST c\nto: CUST Dev Patel\n", "CUST Dev Patel", "CUST Dev Patel"),
+])
+def test_a_label_that_starts_every_line_is_no_part_of_the_name(text, found, name):
+    start = text.index(found)
+    span = Pipeline.trim_pii(text, Span(start, start + len(found), "PERSON", 0.9, "pf-serve"))
+    assert text[span.start:span.end] == name
+
+
+def test_a_label_that_starts_every_line_is_no_person(rules):
+    # The model also took the label alone for a name (data-01's output, Nov 30).
+    start = _LABELED.index("CUST Dev")
+    pf = _FakePF([Span(start, start + 4, "PERSON", 0.9, "pf-serve")])
+    assert "CUST" not in values(_LABELED, Pipeline(rules, pf, pii=True).detect(_LABELED))
+
+
 @pytest.mark.parametrize("found, number", [
     ("1 +33 1 5550 2020", "+33 1 5550 2020"),   # `uniq -c`: a count, then the number (data-01 on DeepSeek, Nov 30)
     ("+33 1 5550 2020", "+33 1 5550 2020"),
@@ -1044,3 +1072,23 @@ def test_a_deployment_next_to_a_secret_keeps_its_words(rules):
     got = values(text, Pipeline(rules, None).detect(text))
     assert "eWxTaXFPOXVwQjU0" in got and "aGVsbG93b3JsZHRva2Vu" in got
     assert "IfNotPresent" not in got and "RollingUpdate" not in got
+
+
+@pytest.mark.parametrize("text", [
+    # `env` of a command Codex ran (fe-01 on DeepSeek, Nov 30), and macOS Terminal's own.
+    "'CODEX_SESSION_ID=01a22bd1-c573-7910-9769-08536d9bd0d1',\n",
+    "TERM_SESSION_ID=w0t0p0:8A1D2C3E-4F5A-6B7C-8D9E-0F1A2B3C4D5E\n",
+    "'CODEX_TOOL_CALL_ID=call_00_KLE4FTmTDYkkaIIxOkFS2956',\n",
+    "tool_call_id: toolu_01XFDUDYJgAACzvnptvVoYEL\n",
+])
+def test_an_agents_session_and_tool_call_ids_are_no_secrets(rules, text):
+    assert values(text, Pipeline(rules, None).detect(text)) == []
+
+
+@pytest.mark.parametrize("text, value", [
+    ("Cookie: sessionid=4f2a9c0e7b1d4e8fa3c6b9d2e5f8a1c4\n", "4f2a9c0e7b1d4e8fa3c6b9d2e5f8a1c4"),
+    ("SESSION_ID=4f2a9c0e7b1d4e8fa3c6b9d2e5f8a1c4\n", "4f2a9c0e7b1d4e8fa3c6b9d2e5f8a1c4"),
+    ("curl -b 'PHPSESSID=9b2c4d6e8f0a1b3c5d7e9f1a3b5c7d9e' https://shop.example\n", "9b2c4d6e8f0a1b3c5d7e9f1a3b5c7d9e"),
+])
+def test_a_login_sessions_id_is_still_masked(rules, text, value):
+    assert value in values(text, Pipeline(rules, None).detect(text))
