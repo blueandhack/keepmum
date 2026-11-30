@@ -102,3 +102,19 @@ def test_a_piece_of_a_masked_encoded_value_is_no_false_mask():
     found, _ = run(c, masked=masked)
     flagged = {w for cls, w in found if cls == "false-mask"}
     assert len(flagged) == 1 and "kind=Secret" in next(iter(flagged))
+
+
+def test_a_value_masked_as_cat_v_shows_it_is_judged_by_its_text():
+    """`cat -A` of a customer list (i18n-01 on Claude Code, Nov 30): a declared name escaped is that
+    name; an address escaped is one `may_mask` allows; a city escaped is still a false mask."""
+    def cat_v(t):
+        return "".join(f"M-{chr(b - 128)}" if 160 <= b < 255 else f"M-^{chr(b - 64)}" for b in t.encode())
+
+    c = case(values={"p1": Value("p1", "张伟", "PERSON", must_mask=False)},
+             expect={"masked_none": True, "may_mask": ["[市区路街号]"]})
+    masked = {"KEEPMUM_PERSON_00000001": ("PERSON", cat_v("张伟")),
+              "KEEPMUM_ADDRESS_00000002": ("ADDRESS", cat_v("北京市朝阳区建国路") + "88" + cat_v("号")),
+              "KEEPMUM_PERSON_00000003": ("PERSON", cat_v("北京"))}
+    found, _ = run(c, masked=masked)
+    flagged = [w for cls, w in found if cls == "false-mask"]
+    assert len(flagged) == 1 and "PERSON" in flagged[0] and "00000001" not in flagged[0]

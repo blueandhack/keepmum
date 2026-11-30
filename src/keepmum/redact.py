@@ -427,9 +427,12 @@ class Redactor:
     def _key(text: str) -> bytes:
         return hashlib.sha256(text.encode("utf-8", "surrogatepass")).digest()
 
-    def _detect(self, text: str, key: bytes | None = None) -> tuple[tuple[Span, ...], bool]:
+    def _detect(self, text: str, key: bytes | None = None, seen_as=False) -> tuple[tuple[Span, ...], bool]:
         """Detector spans, cached per text: the conversation history is resent every turn.
-        Also says whether the text was seen before."""
+        Also says whether the text was seen before. In text with escapes (`seen_as`, decoded.view;
+        False: not looked for yet), the detectors read it decoded, and each span is mapped back to
+        the escapes it covers: a key or a name escaped is found as itself, and the model never reads
+        escapes, which it took for names (`cat -A` of a Chinese customer list: i18n-01, Nov 30)."""
         generation = getattr(self.detector, "generation", 0)
         if generation != self._generation:  # the settings changed: detect again
             self._cache.clear()
@@ -440,7 +443,15 @@ class Redactor:
         if hit is not None:
             self._cache.move_to_end(key)
             return hit, True
-        spans = tuple(self.detector.detect(text))
+        if seen_as is False:
+            from .decoded import view
+
+            seen_as = view(text)
+        if seen_as is None:
+            spans = tuple(self.detector.detect(text))
+        else:
+            spans = tuple(Span(*seen_as.place(s.start, s.end), s.type, s.confidence, s.source)
+                          for s in self.detector.detect(seen_as.text))
         self._cache[key] = spans
         if len(self._cache) > self._cache_size:
             self._cache.popitem(last=False)
@@ -462,26 +473,33 @@ class Redactor:
           masked now it would change that message, and the prompt cache with it (debug-01, rotate-01).
         """
         key = self._key(text)
-        found, seen = self._detect(text, key)
         derived = self._derived.get(key)
         blocks = None
         if derived is None:
-            from .decoded import encoded
+            from .decoded import encoded, view
 
             blocks = encoded(text)
-            derived = self._derived[key] = [bool(blocks), -1, []]
+            # [has encoded blocks, the vault's mark at the known pass, its finds, the text's escapes
+            # decoded (decoded.view)]
+            derived = self._derived[key] = [bool(blocks), -1, [], view(text)]
             if len(self._derived) > self._cache_size:
                 self._derived.popitem(last=False)
         else:
             self._derived.move_to_end(key)
             if not derived[0]:
                 blocks = []
+        found, seen = self._detect(text, key, derived[3])
         spans = list(found)
         known = self.vault.known_values()
         if known is not None:
             passed = getattr(self.detector, "pass_types", frozenset())
             released = getattr(self.detector, "lets_through", None)
-            spans += [Span(a, b, kind, 1.0, "known") for a, b, value in self._known_in(text, derived, known)
+            finds = self._known_in(text, derived, known)
+            if (seen_as := derived[3]) is not None:
+                # Escaped (`cat -A`, json.dumps, git's file names): found decoded, masked as it was written.
+                finds += [(*place, m.group()) for m in known.finditer(seen_as.text)
+                          if (place := seen_as.place(m.start(), m.end())) and any(a < place[1] and place[0] < b for a, b, _ in seen_as.runs)]
+            spans += [Span(a, b, kind, 1.0, "known") for a, b, value in finds
                       if (kind := self.vault.kind_of(value)) not in passed
                       and not (released and released(value, self.vault.sources_of(value), kind))]
         spans += self._encoded(text, spans, known, blocks)
@@ -583,7 +601,8 @@ class Redactor:
 
     def _encoded(self, text: str, spans: list[Span], known, blocks=None) -> list[Span]:
         """Blocks a command printed encoded (a hex dump, `od -c`, plain hex, base64) whose decoded
-        text holds a secret, or a value masked before: each is masked whole (decoded.py). `blocks`:
+        text holds a secret, a value masked before or one masked elsewhere in this text: each is
+        masked whole (decoded.py). `blocks`:
         decoded.encoded(text), when it was found before."""
         from .decoded import encoded
         from .detect import PRIORITY
@@ -601,6 +620,9 @@ class Redactor:
             kinds = [s.type for s in rules.detect(decoded) if s.source not in GUESSES]
             if known is not None:
                 kinds += [self.vault.kind_of(m.group()) for m in known.finditer(decoded)]
+            # A value masked in this text itself, shown again encoded: `xxd` of a file, then the file.
+            kinds += [s.type for s in spans if s.source != "decoded" and not (s.start < end and start < s.end)
+                      and len(v := text[s.start:s.end].strip()) >= 2 and v in decoded]
             if not kinds and self._holds_a_piece(decoded):
                 kinds = ["SECRET"]
             if kinds:

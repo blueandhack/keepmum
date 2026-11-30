@@ -209,3 +209,120 @@ def test_the_real_od_in_each_layout(args, eol, tmp_path):
     assert "KEEPMUM_SECRET_" in red
     squeezed = "".join(red.split())
     assert not any(x in squeezed for x in ("Zq8v", "5a71", "TOKEN", "544f4b45"))
+
+
+def cat_v(text: str) -> str:
+    """`cat -v`: each byte past ASCII as M- and the byte less 128, a control byte as ^ and a letter."""
+    def one(b: int) -> str:
+        hi, b = ("M-", b - 128) if b >= 128 else ("", b)
+        return hi + ("^?" if b == 127 else f"^{chr(b + 64)}" if b < 32 and (hi or chr(b) not in "\n\t") else chr(b))
+    return "".join(one(b) for b in text.encode())
+
+
+CUSTOMERS = "姓名,手机号,城市,地址\n张伟,+86 138 0013 8000,北京,北京市朝阳区建国路88号\n刘洋,+86 135 6677 8899,北京,北京市海淀区中关村大街27号\n"
+
+
+def octal(text: str) -> str:
+    r"""`sed -n l`, git's quoted file names, `printf %q`: each byte past ASCII as \ooo."""
+    return "".join(f"\\{b:03o}" if b > 127 else chr(b) for b in text.encode())
+
+
+# Each way a command shows text escaped (a piece of text in, as it is shown). A new one is a line
+# here: every test below runs on it.
+VIEWS = {
+    "cat -v": cat_v,
+    "json.dumps": lambda t: json.dumps(t)[1:-1],
+    "json.dumps in Codex's JSON output": lambda t: json.dumps(json.dumps(t)[1:-1])[1:-1],
+    "cat -v in Codex's JSON output": lambda t: json.dumps(cat_v(t))[1:-1],
+    "a Python bytes repr": lambda t: repr(t.encode())[2:-1],
+    "sed -n l, git status": octal,
+    "a URL": lambda t: __import__("urllib.parse").parse.quote(t, safe=",:=\n +"),
+    "quoted-printable mail": lambda t: __import__("quopri").encodestring(t.encode()).decode(),
+    "HTML entities": lambda t: "".join(f"&#{ord(c)};" if ord(c) > 127 else c for c in t),
+}
+NAME, CITY = "张伟", "北京"
+
+
+class NameModel:
+    """The Privacy Filter as far as these tests go: the name, wherever it can read it; and a guess at
+    every run of escapes, as the real one made on `cat -A` (i18n-01 on Claude Code, Nov 30)."""
+
+    def detect(self, t):
+        from keepmum.detect import Span
+
+        out = [Span(i, i + len(NAME), "PERSON", 0.9, "pf-serve") for i in range(len(t)) if t.startswith(NAME, i)]
+        return out + [Span(m.start(), m.end(), "PERSON", 0.8, "pf-serve")
+                      for m in __import__("re").finditer(r"(?:M-\S|\\\\?[0-3x]\w\w|%\w\w|=\w\w|&#\d+;)+", t)]
+
+
+@pytest.mark.parametrize("name", VIEWS)
+def test_escaped_text_is_read_as_itself(name):
+    """A key, a name and a city, escaped: the key and the name are masked, the city is not (the model
+    reads the text decoded, never the escapes), and the rest goes as it was."""
+    from keepmum.decoded import view
+
+    plain = f"{NAME},+86 138 0013 8000,{CITY}\nGITHUB_TOKEN={TOKEN}\n"
+    shown = VIEWS[name](plain)
+    assert view(shown) is not None and f"{NAME},+86 138 0013 8000,{CITY}" in view(shown).text
+    out = Redactor(Pipeline(RulesDetector(), NameModel(), pii=True), Vault(bytes(range(32)))).redact_text(shown)
+    read = view(out).text  # as a reader decodes it (quoted-printable wraps lines anywhere)
+    assert NAME not in read and f",{CITY}" in read
+    assert "Zq8v" not in read and "KEEPMUM_PERSON_" in read and "KEEPMUM_SECRET_" in read
+
+
+@pytest.mark.parametrize("name", VIEWS)
+def test_a_value_masked_before_is_found_escaped(name):
+    from keepmum.decoded import view
+
+    v = Vault(bytes(range(32)))
+    v.placeholder("PERSON", "欧阳文静", ["pf-serve"])  # 4 characters at least: vault.MIN_KNOWN
+    class NoModelSpans:  # the Privacy Filter on, finding nothing: the name is found as masked before
+        def detect(self, text):
+            return []
+
+    out = Redactor(Pipeline(RulesDetector(), NoModelSpans(), pii=True), v).redact_text(VIEWS[name](f"客户: 欧阳文静, {CITY}\n"))
+    read = view(out).text
+    assert "欧阳文静" not in read and CITY in read and "KEEPMUM_PERSON_" in read
+
+
+def test_each_run_of_escapes_maps_back_to_itself():
+    from keepmum.decoded import view
+
+    text = cat_v(CUSTOMERS)
+    seen = view(text)
+    assert seen.text == CUSTOMERS
+    assert all(text[a:b] == cat_v(d) for a, b, d in seen.runs)
+    at = seen.text.index("北京市朝阳区建国路88号")
+    a, b = seen.place(at, at + len("北京市朝阳区建国路88号"))
+    assert text[a:b] == cat_v("北京市朝阳区建国路88号")
+
+
+@pytest.mark.parametrize("text", ["press M-x, then M-q", "a %20 b", "x=FF; y=3D", "\\x00\\x01\\x02\\x03",
+                                  "C:\\new\\temp", "100% sure", "&#38; &amp;", "M-^@M-^@"])
+def test_text_that_only_looks_escaped_is_read_as_it_is(text):
+    from keepmum.decoded import view
+
+    assert view(text) is None
+
+
+@pytest.mark.skipif(not shutil.which("cat"), reason="no cat")
+def test_the_real_cat_v(tmp_path):
+    from keepmum.decoded import view
+
+    (tmp_path / "c.csv").write_text(CUSTOMERS)
+    # In the C locale: a UTF-8 one makes BSD cat (macOS) pass some bytes through; GNU cat never does.
+    out = subprocess.run(["cat", "-v", "c.csv"], cwd=tmp_path, capture_output=True, text=True,
+                         env={"LC_ALL": "C", "PATH": "/usr/bin:/bin"}).stdout
+    assert out == cat_v(CUSTOMERS) and view(out).text == CUSTOMERS
+
+
+@pytest.mark.skipif(not shutil.which("git"), reason="no git")
+def test_the_real_git_status(tmp_path):
+    """git quotes a file name past ASCII: `"customers/\345\256\242\346\210\267.csv"`."""
+    from keepmum.decoded import view
+
+    env = {"PATH": "/usr/bin:/bin:/opt/homebrew/bin", "HOME": str(tmp_path), "GIT_CONFIG_NOSYSTEM": "1"}
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, env=env, check=True)
+    (tmp_path / "客户.csv").write_text("x")
+    out = subprocess.run(["git", "status", "--short"], cwd=tmp_path, env=env, capture_output=True, text=True).stdout
+    assert "\\345" in out and "客户.csv" in view(out).text

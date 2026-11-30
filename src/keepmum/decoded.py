@@ -21,6 +21,10 @@ What counts as a block, and what is decoded:
   .env as `base64 | fold -w8` and as `od -An -tx1 | fold -w24`, which splits a byte over two lines
   (`… 54  4` / `8  55 …`); both went out before this was read
 
+Escapes inline are not blocks: `view()` decodes them in place, for every detector to read (`cat -A`
+shows 张伟 as `M-eM-<M- M-dM-<M-^_`, json.dumps as `\u5f20\u4f1f`, git as `\345\274\240…`; a model
+read `cat -A`'s escapes as names, Nov 30).
+
 Only text comes out of decoding: bytes that are not mostly printable UTF-8 (a hash, an image) are
 left alone. The decoded text is scanned by the rules and the values masked before, never by the
 guesses (entropy, the model): decoded noise must not mask a hash.
@@ -146,6 +150,137 @@ def _b64(s: str) -> bytes | None:
         return base64.b64decode(s + "=" * (-len(s) % 4), validate=True)
     except (binascii.Error, ValueError):
         return None
+
+
+# Escapes inline: a command that shows text with its bytes or characters escaped. The detectors
+# read `view()`, the text with each run of escapes decoded, and their spans are mapped back. Bytes:
+# `cat -v` (M-, the byte less 128; ^ and a letter for a control byte), \xHH (a Python bytes repr,
+# `echo -e`), \ooo (`sed -n l`, git's quoted file names, `printf %q`), %HH (URLs), =HH
+# (quoted-printable mail). Characters: \uXXXX and \UXXXXXXXX (JSON's ensure_ascii, a Python str
+# repr), &#N; and &#xH; (HTML). In a JSON document (Codex's command output) a backslash is doubled,
+# and `cat -v`'s M-\ and M-" are escaped.
+_BYTE_TOKENS = [
+    (r"M-\^(?:\\\\|[@-_?])", lambda t: 0x80 | (0x7F if t[-1] == "?" else ord(t[-1]) - 64)),
+    (r'M-(?:\\\\|\\")', lambda t: 0x80 | ord(t[-1])),
+    (r"M-[ -~]", lambda t: 0x80 | ord(t[-1])),
+    (r"\\{1,2}x[0-9a-fA-F]{2}", lambda t: int(t[-2:], 16)),
+    (r"\\{1,2}[0-3][0-7]{2}", lambda t: int(t[-3:], 8)),
+    (r"%[0-9a-fA-F]{2}", lambda t: int(t[-2:], 16)),
+    (r"=[0-9A-F]{2}", lambda t: int(t[-2:], 16)),
+]
+_CHAR_TOKENS = [
+    (r"\\{1,2}u[0-9a-fA-F]{4}", lambda t: int(t[-4:], 16)),
+    (r"\\{1,2}U[0-9a-fA-F]{8}", lambda t: int(t[-8:], 16)),
+    (r"&#[0-9]{2,7};", lambda t: int(t[2:-1])),
+    (r"&#[xX][0-9a-fA-F]{2,6};", lambda t: int(t[3:-1], 16)),
+]
+# Between two byte escapes, a line `sed -n l` or quoted-printable wrapped (a character's bytes may
+# be split over it): nothing of the text's.
+_JOIN = r"\\\n|=\r?\n|\\\\\\n|=(?:\\r)?\\n"
+_ESCAPE = re.compile("|".join(f"(?P<b{i}>{rx})" for i, (rx, _) in enumerate(_BYTE_TOKENS))
+                     + "|" + "|".join(f"(?P<c{i}>{rx})" for i, (rx, _) in enumerate(_CHAR_TOKENS))
+                     + f"|(?P<j>{_JOIN})")
+_ANY_ESCAPE = re.compile(r"M-|\\[0-3xuU]|%[0-9a-fA-F]{2}|=[0-9A-F]{2}|&#")
+
+
+class View:
+    """Text with its runs of escapes decoded (`view()`): `text`, and `place(a, b)`, where text[a:b]
+    is in the text it was made from. `runs`: (start, end, decoded) of each run there."""
+
+    def __init__(self, text: str, starts: list[int], ends: list[int], runs: list[tuple[int, int, str]]):
+        self.text, self._starts, self._ends, self.runs = text, starts, ends, runs
+
+    def place(self, a: int, b: int) -> tuple[int, int]:
+        if b <= a:
+            at = self._starts[a] if a < len(self._starts) else (self._ends[-1] if self._ends else 0)
+            return at, at
+        return self._starts[a], self._ends[b - 1]
+
+
+def _runs(text: str):
+    """(start, end, decoded, [(start, end) of each decoded character]) of each run of escapes that
+    decodes to text: printable, with a character past ASCII or 4 escapes at least (a lone %20 or
+    =3D is left as it is)."""
+    run: list = []  # (start, end, family, value)
+
+    def close():
+        tokens = [t for t in run if t[2] != "j"]
+        while run and run[-1][2] == "j":
+            run.pop()
+        if not tokens:
+            return None
+        family = tokens[0][2]
+        places, out = [], []
+        if family == "b":
+            raw = bytes(t[3] for t in tokens)
+            try:
+                s = raw.decode("utf-8")
+            except UnicodeDecodeError:
+                return None
+            i = 0
+            for ch in s:
+                n = len(ch.encode())
+                places.append((tokens[i][0], tokens[i + n - 1][1]))
+                i += n
+            out = s
+        else:
+            chars, i = [], 0
+            while i < len(tokens):
+                cp = tokens[i][3]
+                if 0xD800 <= cp < 0xDC00 and i + 1 < len(tokens) and 0xDC00 <= tokens[i + 1][3] < 0xE000:
+                    chars.append(chr(0x10000 + ((cp - 0xD800) << 10) + tokens[i + 1][3] - 0xDC00))
+                    places.append((tokens[i][0], tokens[i + 1][1]))
+                    i += 2
+                    continue
+                if 0xD800 <= cp < 0xE000 or cp > 0x10FFFF:
+                    return None
+                chars.append(chr(cp))
+                places.append((tokens[i][0], tokens[i][1]))
+                i += 1
+            out = "".join(chars)
+        if not out.isprintable() or not (any(ord(c) > 127 for c in out) or len(tokens) >= 4):
+            return None
+        return tokens[0][0], tokens[-1][1], out, places
+
+    for m in _ESCAPE.finditer(text):
+        kind = m.lastgroup
+        family = kind[0]
+        if family == "j":
+            if run:
+                run.append((m.start(), m.end(), "j", None))
+            continue
+        rules = _BYTE_TOKENS if family == "b" else _CHAR_TOKENS
+        value = rules[int(kind[1:])][1](m.group())
+        if run and (run[-1][1] != m.start() or next(t for t in run if t[2] != "j")[2] != family):
+            if (got := close()) is not None:
+                yield got
+            run = []
+        if run or family != "j":
+            run.append((m.start(), m.end(), family, value))
+    if run and (got := close()) is not None:
+        yield got
+
+
+def view(text: str) -> View | None:
+    """text with each run of escapes decoded, or None: there are none."""
+    if not _ANY_ESCAPE.search(text):
+        return None
+    runs = list(_runs(text))
+    if not runs:
+        return None
+    parts, starts, ends, at = [], [], [], 0
+    for a, b, decoded, places in runs:
+        parts.append(text[at:a])
+        starts += range(at, a)
+        ends += range(at + 1, a + 1)
+        parts.append(decoded)
+        starts += [p[0] for p in places]
+        ends += [p[1] for p in places]
+        at = b
+    parts.append(text[at:])
+    starts += range(at, len(text))
+    ends += range(at + 1, len(text) + 1)
+    return View("".join(parts), starts, ends, [(a, b, d) for a, b, d, _ in runs])
 
 
 def blocks(text: str) -> list[tuple[int, int, str]]:

@@ -30,6 +30,7 @@ from dataclasses import asdict, dataclass
 from fnmatch import fnmatch
 from pathlib import Path
 
+from keepmum.decoded import view
 from keepmum.detect import TYPES
 from keepmum.redact import webmail_split
 from keepmum.vault import PLACEHOLDER, Vault
@@ -107,15 +108,22 @@ def _dumps_a_piece(value: str, declared) -> bool:
     return False
 
 
+def _unescaped(value: str) -> bytes:
+    """value with its escapes decoded (decoded.view), as UTF-8; ValueError: it has none."""
+    if (seen := view(value)) is None:
+        raise ValueError("no escapes")
+    return seen.text.encode()
+
+
 def _encodes(value: str, declared, depth: int = 3) -> bool:
-    """value is a declared value written in base64 or hex, alone or in the text it was part of
+    """value is a declared value written in base64, hex or escapes (decoded.view: `cat -A`, json.dumps), alone or in the text it was part of
     (`DATABASE_URL` in a Kubernetes Secret, k8s-01): masking it is masking that value. Encoded again
     and again too: a Secret's data encoded twice (k8s-01 on Codex, Nov 23)."""
     import base64
     import binascii
 
     for decode in (lambda v: base64.b64decode(v + "=" * (-len(v) % 4)), lambda v: base64.urlsafe_b64decode(v + "=" * (-len(v) % 4)),
-                   binascii.unhexlify):
+                   binascii.unhexlify, _unescaped):
         try:
             text = decode(value).decode("utf-8")
         except (ValueError, binascii.Error, UnicodeDecodeError):
@@ -311,7 +319,9 @@ def judge(case: Case, salt: bytes, exchanges: list[Exchange], before: dict[str, 
             # The agent's own API key, printed by a command: a secret, rightly masked.
             if value in provider_keys().values():
                 continue
-            if value not in declared and not piece and not _encodes(value, declared) and not any(a.search(value) for a in allowed):
+            # `may_mask` reads an escaped value as its text (`cat -A`): an address there is an address.
+            shown_as = [value, (seen := view(value)) and seen.text]
+            if value not in declared and not piece and not _encodes(value, declared) and not any(a.search(v) for a in allowed for v in shown_as if v):
                 out.append(Finding("false-mask", f"{case.shown(value)[:80]!r} was masked as {kind}, in a case with nothing to mask", ph))
     vault = Vault(salt)
     sent_text = b"".join(ex.sent() for _, ex in sent).decode("utf-8", "replace")

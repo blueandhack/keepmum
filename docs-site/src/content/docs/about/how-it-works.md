@@ -33,6 +33,8 @@ Of the 13 false masks the live tests found on Nov 22-23, 2026, every one came fr
 
 Output a command printed encoded is decoded and scanned too: a hex dump (`xxd`, `hexdump -C`, `od` in any layout), `od -c`, plain hex, hex bytes after a label or in a list (`bytes: 47 49 …`, `0x47, 0x49, …`, as scripts models write print them) and base64. A block whose decoded text holds a secret, or a value masked before, is masked whole, so `xxd .env` or `base64 < .env` cannot carry a key out in hex or in pieces. Only decoded text is scanned, and only by the rules and the values masked before, so a hash or an image is left alone.
 
+Text a command shows with its characters escaped is read as the text it is: `cat -v` and `cat -A` (`M-eM-<M- …`), `\xe5\xbc\xa0` (a Python bytes repr), `\345\274\240` (`sed -n l`, the file names `git status` quotes, `printf %q`), `\u5f20` (JSON), `%E5%BC%A0` (a URL), `=E5=BC=A0` (quoted-printable mail) and `&#24352;` (HTML). Every detector reads it decoded, the Privacy Filter model included, and what it finds is masked as it was written. So a key or a name escaped is found as itself, and escapes are never taken for a name.
+
 ## 2. Mask
 
 Each value becomes a placeholder derived from a secret per-install key (HMAC-SHA256). The same value always gets the same placeholder, so the provider's prompt cache keeps working. You [choose what is masked](/docs/masking/what-gets-masked/): turn off a type (names, dates…), add your own patterns, and list exceptions. Values live only in memory and are cleared when keepmum exits.
