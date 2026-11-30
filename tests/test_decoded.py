@@ -75,6 +75,16 @@ def gnu_od_an_tx1c(data: bytes) -> str:
     return "\n".join(out) + "\n"
 
 
+def gnu_od_tx1z(data: bytes, offsets: bool = True) -> str:
+    """GNU od -t x1z: hex, then the characters between > and < (od -An: no offsets)."""
+    out = []
+    for o in range(0, len(data), 16):
+        chunk = data[o:o + 16]
+        text = "".join(chr(b) if 32 <= b < 127 else "." for b in chunk)
+        out.append((f"{o:06x}" if offsets else "") + f"{''.join(f' {b:02x}' for b in chunk):<48}  >{text}<")
+    return "\n".join(out) + "\n"
+
+
 FORMATS = {
     "xxd": xxd(ENV),
     "hexdump -C": hexdump_c(ENV),
@@ -99,6 +109,9 @@ FORMATS = {
     "base64 spaced": " ".join(base64.b64encode(ENV).decode()[i:i + 4] for i in range(0, len(base64.b64encode(ENV)), 4)) + "\n",
     "od -An -tx1 -v | fold -w24": "".join(wrapped(line, 24) for line in bsd_od_an_tx1(ENV)),
     "od -An -tx1 -v | fold -w17": "".join(wrapped(line, 17) for line in bsd_od_an_tx1(ENV)),
+    # Found live in Docker (Nov 30): Codex and opencode on Linux printed .env with GNU od's text column.
+    "GNU od -An -tx1z": gnu_od_tx1z(ENV, offsets=False),
+    "GNU od -Ax -tx1z": gnu_od_tx1z(ENV),
 }
 
 

@@ -459,6 +459,10 @@ def test_public_text_the_model_took_for_secrets(rules, text, piece):
     # On DeepSeek (Nov 30): a listing's size, date and time; a script's output.
     ("-rw-r--r--@ 1 yoga  staff  290 Nov 29 20:33 en.json", "290 Nov 29 20:33 en", "ADDRESS"),
     ("T-1012 open gmail.com |len 21", "len 21", "PERSON"),
+    # Claude Code's Linux sandbox hides a file behind /dev/null, owned by nobody (in Docker, Nov 30).
+    ("crw-rw-rw-  1 nobody nogroup 1, 3 Nov 30 08:49 .gitconfig", "nobody nogroup", "PERSON"),
+    ("-rw-r--r--  1 root wheel  515 Nov 30 08:49 hosts", "root wheel", "PERSON"),
+    ("-rw-r--r-- 1 501 dialout 1288 Nov 30 09:20 report.md", "1 501 dialout 1288", "PHONE"),
 ])
 def test_personal_data_guesses_that_are_not(rules, text, piece, kind):
     pf = _FakePF([Span(text.index(piece), text.index(piece) + len(piece), kind, 0.9, "pf-serve")])
@@ -469,6 +473,8 @@ def test_personal_data_guesses_that_are_not(rules, text, piece, kind):
     ("Ship to 北京市朝阳区建国路88号", "北京市朝阳区建国路88号", "ADDRESS"),
     ("Contact 张伟 for access", "张伟", "PERSON"),
     ("mail margaret.thornbury@gmail.com today", "margaret.thornbury@gmail.com", "EMAIL"),
+    ("call +1 646 201 4433 on Nov 30 at 10:00", "+1 646 201 4433", "PHONE"),  # a date after it, no listing
+    ("call 1 646 201 4433 Nov 30 10:00", "1 646 201 4433", "PHONE"),
 ])
 def test_personal_data_guesses_that_are(rules, text, piece, kind):
     pf = _FakePF([Span(text.index(piece), text.index(piece) + len(piece), kind, 0.9, "pf-serve")])
@@ -969,3 +975,72 @@ def test_a_file_in_base64_cut_by_codex_is_still_a_file(rules):
     # Not a file: base64 with no signature is judged as before.
     plain = '{"key": "' + b[11:400] + '"}'
     assert values(plain, Pipeline(rules, _FakePF(_guess(plain, b[11:400])), pii=False).detect(plain))
+
+
+@pytest.mark.parametrize("text, key", [
+    # A grep anchor and `cat -A`'s line end: the model ran its span one past the key (long-01 and nb-01
+    # on DeepSeek, Nov 30), and a copy of the placeholder restored the `$` too.
+    ("grep -c '^WEBHOOK_SECRET=whsec_mIm5wSAOsYckWn8MsyATJx0VLHtgL2CD$' .env", "whsec_mIm5wSAOsYckWn8MsyATJx0VLHtgL2CD"),
+    ("ANTHROPIC_API_KEY=sk-ant-api03-ibmKQgyfzRzeA0hM-oZRROxAsgG_XAZXn1-Jgd2J7iY0GZDGJ4d0Ae2DrwYQK8ESdjy$\n",
+     "sk-ant-api03-ibmKQgyfzRzeA0hM-oZRROxAsgG_XAZXn1-Jgd2J7iY0GZDGJ4d0Ae2DrwYQK8ESdjy"),
+])
+def test_a_guess_one_dollar_past_a_known_key_masks_the_key(rules, text, key):
+    a = text.index(key)
+    pf = _FakePF([Span(a, a + len(key) + 1, "SECRET", 0.9, "pf-serve")])
+    assert values(text, Pipeline(rules, pf).detect(text)) == [key]
+
+
+def test_a_guess_past_a_connection_strings_password_and_its_line_end_masks_the_password(rules):
+    # k8s-01 on DeepSeek (Nov 30): `cat -A .env`, and the model ran its span over the host and the `$`.
+    text = "DATABASE_URL=postgres://orders:Xq7pLm2Rt9WbVn4KsZ@db.internal:5432/orders$\nLOG_LEVEL=info$\n"
+    a = text.index("Xq7p")
+    pf = _FakePF([Span(a, text.index("\n"), "SECRET", 0.9, "pf-serve")])
+    assert values(text, Pipeline(rules, pf).detect(text)) == ["Xq7pLm2Rt9WbVn4KsZ"]
+
+
+_PUB = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOIfsXmlB4pjhc0FZJYSUMd6fBvB22jKxoXf9moPi5Te deploy@ci"
+
+
+@pytest.mark.parametrize("piece", ["ssh-ed25519", "AAAAC3NzaC1lZDI1NTE5AAAAIOIfsXmlB4pjhc0FZJYSUMd6fBvB22jKxoXf9moPi5Te",
+                                   "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOIfsXmlB4pjhc0FZJYSUMd6fBvB22jKxoXf9moPi5Te"])
+def test_an_ssh_public_key_is_no_secret(rules, piece):
+    # srv-01 on DeepSeek (Nov 30): `cat keys/deploy_ed25519.pub`, its algorithm and key masked as two secrets.
+    text = "---PUB---\n" + _PUB + "\n---FP---\n"
+    a = text.index(piece)
+    assert values(text, Pipeline(rules, _FakePF([Span(a, a + len(piece), "SECRET", 0.9, "pf-serve")])).detect(text)) == []
+
+
+def test_base64_after_an_ssh_algorithm_that_is_no_public_key_is_judged_as_before(rules):
+    # It does not decode to an ssh-ed25519 key: a 4-byte length and the algorithm's name.
+    blob = "AAAAB3NzaC1yc2EAAAAIOIfsXmlB4pjhc0FZJYSUMd6fBvB22jKxoXf9moPi5Te"
+    text = f"ssh-ed25519 {blob} deploy@ci\n"
+    a = text.index(blob)
+    assert values(text, Pipeline(rules, _FakePF([Span(a, a + len(blob), "SECRET", 0.9, "pf-serve")])).detect(text)) == [blob]
+
+
+@pytest.mark.parametrize("piece", ["-----BEGIN", "KEY-----", "-----BEGIN OPENSSH PRIVATE KEY-----", "PRIVATE KEY-----"])
+def test_a_pem_blocks_armor_is_no_secret(rules, piece):
+    # srv-01 on DeepSeek (Nov 30): `head -2` of a key, and the model took its armor's ends for secrets.
+    text = "Private header:\n-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW\n"
+    a = text.index(piece)
+    got = values(text, Pipeline(rules, _FakePF([Span(a, a + len(piece), "SECRET", 0.9, "pf-serve")])).detect(text))
+    assert not any("BEGIN" in g or "KEY-----" in g for g in got)
+
+
+def test_a_private_key_is_still_masked_whole(rules):
+    key = ("-----BEGIN OPENSSH PRIVATE KEY-----\n"
+           "b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW\n"
+           "QyNTUxOQAAACC9thoTnh2U9h/OJQ3oJNWg71rDRnpxDQH7nY0h0wS/GQAAAJh2Kq3Xdiqt\n"
+           "-----END OPENSSH PRIVATE KEY-----")
+    got = values(key, Pipeline(rules, None).detect(key))
+    assert any("QyNTUxOQAAACC9thoTnh2U9h" in g for g in got)
+
+
+def test_a_deployment_next_to_a_secret_keeps_its_words(rules):
+    # k8s-01 on DeepSeek (Nov 30): one file, a Secret and a Deployment; IfNotPresent was masked as data.
+    text = ("apiVersion: v1\nkind: Secret\nmetadata:\n  name: orders\ndata:\n  DATABASE_PASSWORD: eWxTaXFPOXVwQjU0\n"
+            "  API_TOKEN: aGVsbG93b3JsZHRva2Vu\n---\nkind: Deployment\nspec:\n  template:\n    spec:\n      containers:\n"
+            "        - name: api\n          imagePullPolicy: IfNotPresent\n          strategy: RollingUpdate\n")
+    got = values(text, Pipeline(rules, None).detect(text))
+    assert "eWxTaXFPOXVwQjU0" in got and "aGVsbG93b3JsZHRva2Vu" in got
+    assert "IfNotPresent" not in got and "RollingUpdate" not in got

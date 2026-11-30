@@ -52,7 +52,10 @@ def narrow(spans: list[Span], text: str) -> list[Span]:
 # Also `s/` of a sed expression (rotate-01), and a string literal's prefix: `b'sk_live_…'` in a Python
 # script (rotate-01 on opencode, Nov 23).
 _BEFORE = re.compile(r"(?:[\w.+%-]*:|s?[/|#]|[bBrRuUfF]{0,2}['\"]|=)?")
-_AFTER = re.compile(r"(?:@(?:[\w.-]+(?::\d+)?(?:/[\w./-]*)?)?|[/|#]\w*/?|['\"])?")  # the @ alone too (git-01), a sed's /…/
+# A line's `$` after it too, a grep anchor's or `cat -A`'s (`^WEBHOOK_SECRET=whsec_…$`: the model ran its span one
+# past the key, long-01 and nb-01 on DeepSeek, Nov 30).
+# `cat -A` of a connection string puts both after its password: `…@db.internal:5432/orders$` (k8s-01 on DeepSeek, Nov 30).
+_AFTER = re.compile(r"(?:@(?:[\w.-]+(?::\d+)?(?:/[\w./-]*)?)?|[/|#]\w*/?|['\"])?(?:\$['\"]?)?")  # the @ alone too (git-01), a sed's /…/
 
 
 def _guess_around_rule(spans: list[Span], text: str) -> list[Span]:

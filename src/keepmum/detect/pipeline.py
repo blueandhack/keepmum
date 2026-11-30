@@ -496,7 +496,12 @@ class Pipeline:
                 return False
             return not (_RESERVED_EMAIL.search(value) or _ROLE_EMAIL.match(value))
         if span.type == "PHONE":
-            return not _FICTIONAL_PHONE.search(value)
+            # A file's links, owner, group and size in `ls -l`, before its date: `1 501 dialout 1288 Nov 30`
+            # (an owner with no name in a container: data-01 on DeepSeek, in Docker, Nov 30).
+            gap = len(text[span.end:]) - len(text[span.end:].lstrip(" \t"))
+            listing = (gap and _LISTING_DATE.match(text, span.end + gap)
+                       and _LISTING_MODE.search(text[max(0, span.start - 40):span.start]))
+            return not (_FICTIONAL_PHONE.search(value) or listing)
         if span.type == "PERSON":
             # A name has a capital or a space; it is no dot-file (.git, .codex in a listing), no
             # handle or path, and no city (北京 in a table of cities: i18n-01, Nov 18).
@@ -504,13 +509,21 @@ class Pipeline:
                         or value.rstrip("市") in _PLACES or value.strip().lower() in _AGENT_NAMES
                         or value.isascii() and " " not in value.strip() and not any(c.isupper() for c in value)  # n-rw-r--r
                         # A word and a number, no capital: `len 21`, a script's output (data-01 on DeepSeek, Nov 30).
-                        or value.isascii() and any(c.isdigit() for c in value) and not any(c.isupper() for c in value))
+                        or value.isascii() and any(c.isdigit() for c in value) and not any(c.isupper() for c in value)
+                        # A file's owner and group in `ls -l`: `nobody nogroup`, what Claude Code's Linux sandbox
+                        # shows for each file it hides (data-01 on DeepSeek, in Docker, Nov 30); `root wheel`.
+                        or all(w in _UNIX_ACCOUNTS for w in value.split()))
         if span.type == "ADDRESS":
             # A file's size, date and name in `ls -l`: `290 Nov 29 20:33 en` (i18n-01 on DeepSeek, Nov 30).
             return _plausible_address(value) and not _LISTING_DATE.search(value)
         return True
 
 
+# Unix accounts and groups every system has, as `ls -l` and `ps` print them: never a person.
+_UNIX_ACCOUNTS = frozenset("nobody nogroup nfsnobody root wheel staff admin daemon bin sys adm users "
+                           "dialout www-data everyone".split())
+# A file's type and permissions in `ls -l` (-rw-r--r--@), maybe its link count, before the guess.
+_LISTING_MODE = re.compile(r"[-dlcbps][rwxsStT-]{9}[@+.]?(?:[ \t]+\d+)?[ \t]*$")
 _LISTING_DATE = re.compile(r"\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) {1,2}\d{1,2} +(?:\d{1,2}:\d{2}|\d{4})\b")
 # Lowercase words that are part of a name: van Gogh, de la Cruz, bin Salman.
 _NAME_PARTICLES = frozenset("van von vom de da di du del della der den des la le lo bin ibn al el dos das do "

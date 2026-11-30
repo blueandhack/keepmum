@@ -62,17 +62,21 @@ def _lines(text: str):
 
 
 _BARE_HEX = re.compile(r"[ \t]*(?:(?:[0-9a-fA-F]{2}){1,2}[ \t]+){3,}(?:[0-9a-fA-F]{2}){1,2}[ \t]*")
+# GNU od's text column (`-t x1z`): the line's characters between > and <, after its hex fields.
+_OD_Z_TEXT = re.compile(r"[ \t]{2,}>[^\n]{1,16}<[ \t]*$")
 
 
 def _dump_bytes(line: str) -> bytes | None:
     """The bytes a hex-dump line shows, or None: not one. With an offset (`xxd`, `hexdump -C`,
     `od -t x1`), hex fields up to the text column; without one (`od -An -t x1`), a line of at least
-    4 hex fields of one width and nothing else."""
+    4 hex fields of one width and nothing else but GNU od's `>text<` column (`od -An -t x1z`: Codex
+    and opencode in Linux, Nov 30)."""
     m = _OFFSET.search(line)
+    bare = _OD_Z_TEXT.sub("", line)
     if m and m.start() <= 40:
         rest = line[m.end():]
-    elif _BARE_HEX.fullmatch(line) and len({len(t) for t in line.split()}) == 1:
-        rest = line
+    elif _BARE_HEX.fullmatch(bare) and len({len(t) for t in bare.split()}) == 1:
+        rest = bare
     else:
         return None
     out = bytearray()

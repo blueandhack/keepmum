@@ -429,7 +429,7 @@ def public_shape(text: str, start: int, end: int) -> bool:
     """A guess (entropy, the model) at text[start:end] is not a secret: it is a file name or path, a
     link a provider's search tool issued, a path on this Mac, a pin by hash, a commit or digest
     not named a secret, a package or plugin id, a constant's name, a labeled
-    checksum, an object's id, a lowercase word, a file in base64, or a page's nonce. A token
+    checksum, an object's id, a lowercase word, a file in base64, an SSH public key, or a page's nonce. A token
     rule that knows a key's format still masks it wherever it is."""
     value = text[start:end]
     return (is_file_name(text, start, end) or is_path(value) or in_issued_link(text, start, end)
@@ -437,7 +437,8 @@ def public_shape(text: str, start: int, end: int) -> bool:
             or is_constant_name(value) or is_labeled_digest(value) or is_object_id(value) or is_hostname(value)
             or in_labeled_digest(text, start, end) or in_hostname(text, start, end) or is_regex(value)
             or is_reference(value) or is_markup(value) or in_path_token(text, start, end) or is_dotfile(value)
-            or is_time(value) or is_process_tag(value) or is_escaped_text(value)
+            or is_time(value) or is_process_tag(value) or is_escaped_text(value) or is_pem_armor(value)
+            or in_ssh_public_key(text, start, end)
             # A word: `contexts`, a YAML key; `HttpOnly` (cloud-01, debug-01). Not a token made of letters,
             # which has capitals all through it.
             or value.isalpha() and len(value) <= 16 and sum(c.isupper() for c in value) <= 2
@@ -450,6 +451,62 @@ _TIME = re.compile(r"T?\d{1,2}:\d{2}:\d{2}(?:[.,]\d{1,9})?(?:Z|[+-]\d{2}:?\d{2})
 # (design-01 on DeepSeek, Nov 30), syslog's `sshd[812]`.
 _PROCESS_TAG = re.compile(r"[\w.-]*\[\d+(?::\d+)*\]?:?")
 _BYTE_ESCAPE = re.compile(r"\\*x([0-9a-fA-F]{2})")
+
+
+# A PEM block's armor, or a piece of it: `-----BEGIN OPENSSH PRIVATE KEY-----`, the same in every key
+# (srv-01 on DeepSeek, Nov 30: the model masked `-----BEGIN` and `KEY-----` of a key's first lines).
+_PEM_ARMOR = re.compile(r"-{5}(?:BEGIN|END)(?: [A-Z0-9]+)*(?:-{5})?|(?:[A-Z0-9]+ )*[A-Z0-9]+-{5}")
+
+
+def is_pem_armor(value: str) -> bool:
+    """value is a PEM block's armor line or a piece of it (_PEM_ARMOR)."""
+    return bool(_PEM_ARMOR.fullmatch(value))
+
+
+# An OpenSSH public key, as a .pub file or authorized_keys holds it: `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI… deploy@ci`.
+# Public by design (srv-01 on DeepSeek, Nov 30: `cat keys/deploy_ed25519.pub`, and the model masked its
+# algorithm and its key as two secrets). A private key's base64 starts `b3BlbnNzaC1rZXkt` (openssh-key-v1).
+_SSH_ALG = r"(?:sk-)?(?:ssh-(?:ed25519|rsa|dss)|ecdsa-sha2-nistp\d+)(?:@openssh\.com)?"
+_SSH_PUBLIC = re.compile(rf"\b({_SSH_ALG})[ \t]+(AAAA[A-Za-z0-9+/]+={{0,2}})(?![A-Za-z0-9+/=])")
+
+
+def _ssh_blob(alg: str, blob: str) -> bool:
+    """blob is base64 of an SSH public key of algorithm alg: a 4-byte length, then alg's name."""
+    import base64
+    import struct
+
+    try:
+        raw = base64.b64decode(blob, validate=True)
+    except ValueError:
+        return False
+    n = len(alg)
+    return len(raw) > 4 + n and struct.unpack(">I", raw[:4])[0] == n and raw[4:4 + n] == alg.encode()
+
+
+def in_ssh_public_key(text: str, start: int, end: int) -> bool:
+    """text[start:end] is an OpenSSH public key line's algorithm, its key, or both (_SSH_PUBLIC)."""
+    if re.fullmatch(_SSH_ALG, text[start:end]):
+        return True
+    for m in _SSH_PUBLIC.finditer(text, max(0, start - 64), min(len(text), end + 2048)):
+        if m.start() <= start and end <= m.end() and _ssh_blob(m.group(1), m.group(2)):
+            return True
+    return False
+
+
+def secret_data(value: str) -> bool:
+    """value, under a key in a file that holds a `kind: Secret`, may be a Secret's base64 data: it has
+    a digit, `+`, `/` or `=` (random bytes encoded nearly always do), or decodes to text (a password, a
+    URL). Letters alone that decode to no text are a word: `imagePullPolicy: IfNotPresent` in the
+    Deployment next to the Secret (k8s-01 on DeepSeek, Nov 30)."""
+    if not value.isalpha():
+        return True
+    import base64
+
+    try:
+        text = base64.b64decode(value + "=" * (-len(value) % 4), validate=True).decode("utf-8")
+    except (ValueError, UnicodeDecodeError):
+        return False
+    return all(c.isprintable() or c in "\n\t\r" for c in text)
 
 
 def is_time(value: str) -> bool:
@@ -770,6 +827,8 @@ class RulesDetector:
                 if rule.prose_guard and _PROSE_WORD.fullmatch(value) and _PROSE_NEXT.match(text, end):
                     continue
                 if rule.min_classes and char_classes(value) < rule.min_classes:
+                    continue
+                if rule.id == "kubernetes-secret-data" and not secret_data(value):
                     continue
                 spans.append(Span(start, end, rule.type, rule.confidence, f"user:{rule.id}" if rule.user else f"{SOURCE}:{rule.id}"))
         if self.entropy.get("enabled") and "entropy" not in self.off:
