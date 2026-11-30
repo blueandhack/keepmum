@@ -36,6 +36,10 @@ def test_the_run_folders_are_mounted_but_never_keepmums_home(tmp_path, monkeypat
     mounts = [run[i + 1] for i, a in enumerate(run) if a == "-v"]
     for d in ("out", "agent-home", "w"):
         assert f"{scratch / d}:{scratch / d}" in mounts
+    # The workspace: a copy in the container's memory (Codex's sandbox on Docker's shared folder, Nov 30).
+    ws = scratch / "w" / "ws"
+    assert f"{ws}:/keepmum-ws" in mounts and f"KEEPMUM_E2E_WS={ws}" in run
+    assert run[run.index("--tmpfs") + 1].startswith(f"{ws}:rw,exec,")
     assert not any(m.startswith(f"{scratch / 'home'}:") for m in mounts)  # the salt, the audit log
     assert f"{tmp_path / 'e2e'}:{tmp_path / 'e2e'}:ro" in mounts
 

@@ -1,7 +1,8 @@
 """An agent in a Docker container of its own: every run with `--isolate`, or a case's `isolate`.
 
 The container sees the run's own folders (the workspace, a HOME of the agent's own, its config and
-output folders), each at its path on the Mac, and nothing else: no HOME of the user's, no keepmum
+output folders), each at its path on the Mac (the workspace a copy, in the container's memory), and
+nothing else: no HOME of the user's, no keepmum
 salt or config, no results. So a case may run the agent with every prompt skipped (git-01: Claude
 Code's bypassPermissions). keepmum, its models and the harness's servers stay on the Mac;
 e2e/docker/entry.sh forwards the container's 127.0.0.1:<port> to the Mac's, so the agent uses the URLs
@@ -105,13 +106,21 @@ def wrap(agent, argv: list[str], env: dict[str, str], baseline: dict[str, str], 
     ports = sorted({str(p) for p in ports} | set(_PORT.findall(text)), key=int)
     # The run's folders (workspaces, the agent's HOME, config and output), never keepmum's HOME
     # (scratch/home: the salt that makes placeholders, the audit log).
-    mounts = {str(p) for p in scratch.iterdir() if p.is_dir() and p.name != "home"} | {str(ws), home}
+    mounts = {str(p) for p in scratch.iterdir() if p.is_dir() and p.name != "home"} | {home}
+    if ":" in str(ws):
+        raise RuntimeError(f"isolate: a workspace path with a colon cannot be mounted: {ws}")
     run = ["docker", "run", "--rm", "--init", "--name", name, "--user", f"{os.getuid()}:{os.getgid()}",
            # The agent's own sandbox (bubblewrap) needs namespaces, which Docker's seccomp profile refuses, and
            # Claude Code's mounts a /proc of its own, which Docker's masked /proc paths refuse.
            "--security-opt", "seccomp=unconfined", "--security-opt", "systempaths=unconfined",
            "-w", str(ws), "-e", f"HOME={home}", "-e", f"PWD={ws}", "-e", f"KEEPMUM_E2E_PORTS={' '.join(ports)}",
            *[a for m in sorted(mounts) for a in ("-v", f"{m}:{m}")],
+           # The workspace on the VM's own memory, not the Mac's folder Docker shares (virtiofs): entry.sh
+           # copies it in from /keepmum-ws and back when the agent ends (stop() too, after a timeout).
+           # On the shared folder, Codex's sandbox sometimes fails to mount over a folder it had just
+           # removed and made again (Nov 30, --watch), and so does the file write it was for.
+           "-v", f"{ws}:/keepmum-ws", "--tmpfs", f"{ws}:rw,exec,uid={os.getuid()},gid={os.getgid()},mode=0755,size=4g",
+           "-e", f"KEEPMUM_E2E_WS={ws}",
            *[a for m in sorted(set(read_only)) for a in ("-v", f"{m}:{m}:ro")],
            # strace follows the agent into its own sandbox; RUST_LOG is Codex's debug log, on its stderr.
            *(["--cap-add", "SYS_PTRACE", "-e", f"KEEPMUM_E2E_TRACE={trace}", "-e", f"KEEPMUM_E2E_TRACE_CALLS={trace_calls}",
@@ -168,5 +177,8 @@ def watch_stop(name: str, dest: Path, scrub=lambda text: text) -> None:
 
 
 def stop(name: str) -> None:
-    """Remove the container: a run that timed out leaves it running otherwise."""
+    """Remove the container: a run that timed out leaves it running otherwise. Its workspace is
+    copied back to the Mac first (entry.sh --back), so what the agent did by then is checked; a
+    container that ended has done so already, and is gone (--rm)."""
+    subprocess.run(["docker", "exec", name, "/usr/local/bin/keepmum-e2e-entry", "--back"], capture_output=True, timeout=120)
     subprocess.run(["docker", "rm", "-f", name], capture_output=True)

@@ -92,8 +92,8 @@ the agent's history unrecognized (val-04).
 ### In Docker (`--isolate`)
 
 `--isolate` runs every agent in a Docker container of its own (`e2e/isolate.py`): it sees the run's
-folders (the workspace, a HOME of its own, its config and output folders) at their paths on this Mac,
-and nothing else of yours: no HOME, no logins, no keepmum salt. keepmum, its models and the harness's
+folders (the workspace, a HOME of its own, its config and output folders) at their paths on this Mac
+(the workspace a copy, below), and nothing else of yours: no HOME, no logins, no keepmum salt. keepmum, its models and the harness's
 servers stay on the Mac; the container's `127.0.0.1:<port>` is forwarded to the Mac's
 (`e2e/docker/entry.sh`), so the agent uses the URLs it would use here. Needs Docker running.
 
@@ -128,6 +128,8 @@ calls underneath:
 each command it runs gets a sandbox that makes empty `.git`, `.agents`, `.codex` and `.aws` folders
 in the workspace to mount over, and removes them when it ends. Made again milliseconds later on the
 Mac's folder that Docker shares (virtiofs), the next sandbox's mount fails, and so does its mkdir.
+So the workspace is a copy in the container's memory (a tmpfs at its path on the Mac), copied in when
+the agent starts and back when it ends, or when its run times out (`e2e/docker/entry.sh`).
 
 ### In CI
 
