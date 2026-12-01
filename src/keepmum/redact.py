@@ -157,6 +157,40 @@ def _strings(value):
             yield from _strings(v)
 
 
+# keepmum's own placeholders, however spelled, and a piece of one (`KEEPMUM_PERSON`, its hex gone).
+_OWN_MARK = re.compile(r"(?i)keepmum[_-][a-z]+(?:[_-][0-9a-f]{8,12}(?![0-9a-f]))*")
+
+
+def _outside_placeholders(text: str, spans: list[Span]) -> list[Span]:
+    """No span covers any of keepmum's own placeholders: Claude Code's web search passed one on in its
+    query, the model had once taken `KEEPMUM_PERSON` for a name, and the known pass then masked it in
+    each placeholder: `KEEPMUM_PERSON_17b42a4e_ef679865`, which the model copied (web-01, Nov 30). A
+    span inside one goes; one past it keeps its longest part outside, if that is a value still."""
+    marks = [m.span() for m in _OWN_MARK.finditer(text)]
+    if not marks:
+        return spans
+    out = []
+    for s in spans:
+        if not any(a < s.end and s.start < b for a, b in marks):
+            out.append(s)
+            continue
+        pieces, at = [], s.start
+        for a, b in marks:
+            if b <= s.start or a >= s.end:
+                continue
+            pieces.append((at, max(at, a)))
+            at = max(at, b)
+        pieces.append((at, s.end))
+        a, b = max(pieces, key=lambda p: p[1] - p[0])
+        while a < b and not text[a].isalnum():
+            a += 1
+        while b > a and not text[b - 1].isalnum():
+            b -= 1
+        if b - a >= MIN_KNOWN:
+            out.append(Span(a, b, s.type, s.confidence, s.source))
+    return out
+
+
 def _said_key(text: str) -> bytes:
     return hashlib.sha256(" ".join(text.split()).encode("utf-8", "surrogatepass")).digest()[:16]
 
@@ -530,6 +564,8 @@ class Redactor:
                                                               or self._provider_has(_b64_text(v))))]
         if self._checksums:
             spans = [s for s in spans if not (set(s.source.split("|")) <= _GUESSED and self._a_checksum(text[s.start:s.end]))]
+        if "eepmum" in text or "EEPMUM" in text:
+            spans = _outside_placeholders(text, spans)
         return spans, seen
 
     def _a_checksum(self, value: str) -> bool:

@@ -821,3 +821,28 @@ def test_base64_of_an_agents_own_id_encodes_nothing():
     user = "srt.Y2FsbF8wMF9PZXNacXF5QTBJZEk4TTN2U2dZdDc5Mjg="
     assert encodes_nothing(user) and encodes_nothing(user.replace("=", "%3D")) and encodes_nothing(user[:-1])
     assert not encodes_nothing("srt.Z2hwX1pxOHZYMm1ONHBMN2tSOXRZM3dCNmNGMWhKNWRHMHNBZTdRdw==")  # a token's base64
+
+
+def test_nothing_is_masked_inside_keepmums_own_placeholders():
+    """web-01 on Claude Code (Nov 30): its web search passed a placeholder on in its query; the model had
+    once taken `KEEPMUM_PERSON` for a name, so the known pass masked it in every placeholder after
+    (`KEEPMUM_PERSON_17b42a4e_ef679865`), which the model copied."""
+    from keepmum.detect.rules import RulesDetector
+    from keepmum.redact import Redactor
+    from keepmum.vault import Vault
+
+    v = Vault(bytes(range(32)))
+    ph = v.placeholder("PERSON", "Margaret Thornbury", ["pf-serve"])
+    v.placeholder("PERSON", "KEEPMUM_PERSON", ["pf-serve"])
+
+    class Model:  # a guess over the placeholder and the word after it, and one at its kind alone
+        def detect(self, t):
+            i = t.find(ph)
+            return [Span(i, i + len(ph) + 12, "PERSON", 0.8, "pf-serve"), Span(i, i + 14, "PERSON", 0.8, "pf-serve")] if i >= 0 else []
+
+    r = Redactor(Pipeline(RulesDetector(), Model(), pii=True), v)
+    import re
+
+    for shown in (ph, ph.lower().replace("_", "-")):
+        out = r.redact_text(f"Perform a web search for the query: {shown} Thornburyish profile")
+        assert shown in out and not re.search(r"(?i)keepmum[_-][a-z]+[_-][0-9a-f]{8}[_-][0-9a-f]{8}", out)
