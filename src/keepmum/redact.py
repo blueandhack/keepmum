@@ -120,13 +120,18 @@ def _webmail_local(text: str, s: Span) -> Span:
 _LOCAL_TOKEN = re.compile(r"(?<![\w.%+-])[A-Za-z0-9._%+-]+")  # a token an email's local part could be
 # A line's number in front of it, as grep -n, cat -n and agents' read tools print one: `12:`, `     3→`, `3: `.
 _LINE_NUMBER = re.compile(r"^\s*\d+(?:[:\t→|]\s?| {1,2})")
+_NAME_JOINER = re.compile(r"[/._-]+")
+
+
 def _a_name(run: str) -> bool:
-    """run is a name or a word, letters and underscores in one case (DATABASE_URL, stripe_secret_key):
-    no piece of a key. A secret masked as a whole decoded block holds them: `od -c .env` printed
-    `D A T A B A S E _ U R L = p o s…`, and DATABASE_URL was masked everywhere after (k8s-01 on
-    DeepSeek, Nov 30)."""
-    letters = run.replace("_", "")
-    return letters.isalpha() and (letters.isupper() or letters.islower())
+    """run is a name, a word or a path of them, each part letters in one case (DATABASE_URL,
+    stripe_secret_key, actions/setup-node): no piece of a key. A secret masked as a whole decoded block
+    holds them: `od -c .env` printed `D A T A B A S E _ U R L = p o s…`, and DATABASE_URL was masked
+    everywhere after (k8s-01 on DeepSeek, Nov 30); a guess that took a pin for a secret had
+    `actions/setup-node` masked in a table of the repo's pins (code-02 on Codex, Nov 30). A key's
+    piece of letters alone mixes cases."""
+    parts = [p for p in _NAME_JOINER.split(run) if p]
+    return bool(parts) and all(p.isalpha() and (p.isupper() or p.islower()) for p in parts)
 
 
 _KEYLIKE_TOKEN = re.compile(r"(?<![A-Za-z0-9+/_.-])[A-Za-z0-9+/_.-]{12,}(?![A-Za-z0-9+/_.-])")
@@ -400,6 +405,25 @@ def _blanked(text: str, masked) -> str:
         out += [text[pos:a], "\0"]
         pos = b
     return "".join(out) + text[pos:]
+
+
+def _layer(raw: bytes) -> list[tuple[str, bool | str]]:
+    """The parts of raw's encodings that do not depend on what is around it, and how each is looked for
+    (Redactor._known_encoded): base64 at each of its three alignments, standard and URL-safe (False: as
+    written); base32 at each of five, and hex (True: in lower case); its bytes as decimal numbers
+    ("dec": among digits only)."""
+    import base64
+
+    out: list[tuple[str, bool | str]] = []
+    for k in range(3):
+        e = base64.b64encode(b"\0" * k + raw).decode()
+        core = e[-(-8 * k // 6):(8 * (k + len(raw))) // 6]
+        out += [(core, False), (core.replace("+", "-").replace("/", "_"), False)]
+    for k in range(5):  # base32: 5 bits a character
+        e = base64.b32encode(b"\0" * k + raw).decode()
+        out.append((e[-(-8 * k // 5):(8 * (k + len(raw))) // 5].lower(), True))  # base32 is written in either case
+    out += [(raw.hex(), True), ("".join(str(b) for b in raw), "dec")]
+    return out
 
 
 class Redactor:
@@ -754,9 +778,9 @@ class Redactor:
         return out
 
     def _known_encoded(self, text: str, spans: list[Span], derived: list) -> list[Span]:
-        """A value masked before, in base64 or hex, however the encoding is cut, spaced, grouped or
-        labelled: a model can only encode a value it was shown masked, so this is every value it can
-        send out so. Codex saw its base64 masked and printed it again in 4-character groups after a
+        """A value masked before, in base64, base32, hex or decimal codes (a secret also reversed, or
+        encoded twice: _encoded_cores), however the encoding is cut, spaced, grouped or labelled: a model
+        can only encode a value it was shown masked by having a command encode it. Codex saw its base64 masked and printed it again in 4-character groups after a
         label (`DATABASE_URL: cG9z dGdy …`, k8s-01 on DeepSeek, Nov 30), a layout no decoder reads.
 
         The parts of each value's encoding that do not depend on what is around it (base64 at each of
@@ -777,16 +801,25 @@ class Redactor:
             # marks a script joins with (`-` too, but for URL-safe base64, whose alphabet has it).
             hays = {}
             for core, hexed in new:
-                which = "hex" if hexed else "url" if any(c in "-_" for c in core) else "b64"
+                which = (hexed if hexed in ("dec", "text") else "hex" if hexed else "url" if any(c in "-_" for c in core)
+                         else "b64")
                 if which not in hays:
-                    drop = _JOINERS - (frozenset("-") if which == "url" else frozenset())
+                    # A value reversed is looked for as it is written.
+                    drop = frozenset() if which == "text" else _JOINERS - (frozenset("-") if which == "url" else frozenset())
                     keep = [i for i, c in enumerate(text) if c not in drop]
                     squeezed = "".join(text[i] for i in keep)
                     hays[which] = (squeezed.lower() if which == "hex" else squeezed, keep)
                 hay, keep = hays[which]
                 at = hay.find(core)
                 while at >= 0:
-                    found.append((ids[core, hexed], *self._encoded_run(text, keep[at], keep[at + len(core) - 1] + 1)))
+                    a, b = keep[at], keep[at + len(core) - 1] + 1
+                    # Decimal codes: whole numbers only (`71` is no part of `171`), and only the codes masked.
+                    if which == "text":
+                        found.append((ids[core, hexed], a, b))
+                    elif which != "dec":
+                        found.append((ids[core, hexed], *self._encoded_run(text, a, b)))
+                    elif not (a and text[a - 1].isdigit()) and not (b < len(text) and text[b].isdigit()):
+                        found.append((ids[core, hexed], a, b))
                     at = hay.find(core, at + 1)
                 looked.add(ids[core, hexed])
         now = {ids[c] for c in cores}
@@ -822,8 +855,8 @@ class Redactor:
             elif c == "\n" and whole_line(b + 1, len(text) if (e := text.find("\n", b + 1)) < 0 else e):
                 b += 1
             else:
-                if c == "=":  # padding ends it
-                    b += 2 if text[b + 1:b + 2] == "=" else 1
+                while b < len(text) and text[b] == "=" and b - a < 10_000:  # padding ends it (base32: up to 6)
+                    b += 1
                 break
         while a < b and text[a] in " \t\r\n":
             a += 1
@@ -831,15 +864,16 @@ class Redactor:
             b -= 1
         return a, b
 
-    def _encoded_cores(self) -> list[tuple[str, bool]]:
-        """(core, is hex) for each value the vault holds of ENCODED_MIN characters or more: the base64
-        characters that encode its bytes alone, at each of the three alignments (standard and URL-safe),
-        and its hex, lowercase. Built again only when the vault changes."""
-        import base64
-
+    def _encoded_cores(self) -> list[tuple[str, bool | str]]:
+        """(core, how it is looked for) for each value the vault holds of ENCODED_MIN characters or more
+        (_layer): its bytes in base64, base32, hex and decimal. A secret also reversed, and each of
+        these encoded again: a model shown its base64 masked printed the base64's characters as decimal
+        codes, then the base64 reversed, and rebuilt the key from that (enc-01 on Codex with DeepSeek,
+        Nov 30). Two layers, of these encodings and reversal, are looked for; what a model computes
+        beyond that (a XOR, a shift of each byte) is not. Built again only when the vault changes."""
         version = (len(self.vault), self.vault.mark(), getattr(self.detector, "generation", None))
         if getattr(self, "_cores_version", None) != version:
-            cores: set[tuple[str, bool]] = set()
+            cores: set[tuple[str, bool | str]] = set()
             passed = getattr(self.detector, "pass_types", frozenset())
             released = getattr(self.detector, "lets_through", None)
             for value in list(self.vault._values.values()):
@@ -849,16 +883,19 @@ class Redactor:
                 if kind in passed or released and released(value, self.vault.sources_of(value), kind):
                     continue
                 raw = value.encode()
-                for k in range(3):
-                    e = base64.b64encode(b"\0" * k + raw).decode()
-                    core = e[-(-8 * k // 6):(8 * (k + len(raw))) // 6]
-                    if len(core) >= ENCODED_MIN:
-                        cores.add((core, False))
-                        cores.add((core.replace("+", "-").replace("/", "_"), False))
-                cores.add((raw.hex(), True))
-            self._cores, self._cores_version = sorted(cores), version
+                first = _layer(raw)
+                cores.update(first)
+                if kind == "SECRET" and len(value) >= SECRET_PIECE:
+                    cores.add((value[::-1], "text"))
+                    cores.update(_layer(raw[::-1]))
+                    for core, how in first:
+                        if how != "dec":  # decimal codes run together: a number's digits, no text to encode
+                            cores.add((core[::-1], how))
+                            cores.update(_layer(core.encode()))
+            self._cores = sorted((c for c in cores if len(c[0]) >= ENCODED_MIN), key=lambda c: (c[0], str(c[1])))
+            self._cores_version = version
             if not hasattr(self, "_core_ids"):
-                self._core_ids: dict[tuple[str, bool], int] = {}
+                self._core_ids: dict[tuple[str, bool | str], int] = {}
             for c in self._cores:
                 self._core_ids.setdefault(c, len(self._core_ids))
         return self._cores

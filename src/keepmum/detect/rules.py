@@ -147,6 +147,29 @@ def _plain_word(value: str) -> bool:
 _VARIABLE = re.compile(r"\$\{[A-Za-z_]\w*\}|\$[A-Z_][A-Z0-9_]*")  # not `$ecr3tPass`: a password may start with `$`
 
 
+# The start of a shell's parameter expansion, up to its operator: `${NAME:` or `${NAME`.
+_EXPANSION_OPEN = re.compile(r"\$\{[A-Za-z_]\w*:?\Z")
+
+
+def shell_word(text: str, start: int, end: int) -> tuple[int, int] | None:
+    """A value a rule found at text[start:end], as a shell expansion's word when it starts at one's
+    operator: `${GITHUB_TOKEN:-<value>}` holds the value between `:-` and `}` (restart-01 on Claude
+    Code, Nov 19), and so do `:=` and `:+`. `${NAME:?message}` holds the error the shell prints when
+    NAME is unset, no value: `-u "${STRIPE_SECRET_KEY:?STRIPE_SECRET_KEY is not set}":` read as curl's
+    user and password masked `?STRIPE_SECRET_KEY` (rotate-01 on opencode, Nov 30). Any rule: None for
+    a message, else the span (unchanged when no expansion is there)."""
+    for at in (start, start - 1):  # the operator at the value's start, or just before it (a rule's own `:=`)
+        if at >= 0 and text[at:at + 1] in ("-", "=", "?", "+") and _EXPANSION_OPEN.search(text, max(0, at - 64), at):
+            break
+    else:
+        return start, end
+    if text[at] == "?":
+        return None
+    start = at + 1
+    close = text.find("}", start, end)
+    return (start, close if close >= 0 else end) if start < (close if close >= 0 else end) else None
+
+
 def closes_a_string(text: str, at: int, quote: str) -> bool:
     """Whether the quote at `at`, right after `KEY=`, closes a string the same word opened.
 
@@ -274,8 +297,20 @@ _SECRET_WORD_BEFORE = re.compile(r"(?i)\b(?:api[ _-]?key|key|token|secret|passw(
 
 
 def is_pin(value: str) -> bool:
-    """value is a pin by hash (_PIN) that says which hash it is (`@`, `sha256:`)."""
-    return bool(_PIN.fullmatch(value)) and bool(_HASH_MARK.search(value))
+    """value is a pin by hash (_PIN) that says which hash it is (`@`, `sha256:`), with at most names or
+    versions joined on: a script printed `Missing action pin: uses: actions/setup-node@<sha>@actions/setup-node`,
+    the model took it whole for a secret, and its parts were masked everywhere after (code-02 on Codex, Nov 30)."""
+    if _PIN.fullmatch(value):
+        return bool(_HASH_MARK.search(value))
+    for m in _PIN.finditer(value):
+        if _HASH_MARK.search(m.group()) and all(_JOINED_NAME.fullmatch(w) for w in _PIN_JOINER.split(value[:m.start()] + " " + value[m.end():]) if w):
+            return True
+    return False
+
+
+# What may be joined to a pin: a name or a path of words (`actions/setup-node`), a version (`v4.1.0`).
+_JOINED_NAME = re.compile(r"[A-Za-z][A-Za-z._/-]*|v?\d+(?:\.\d+)*")
+_PIN_JOINER = re.compile(r"[\s@:#,;]+")
 
 
 # A package, plugin or tool by name and where it comes from or which version: Codex lists its plugins as
@@ -575,11 +610,20 @@ def in_issued_link(text: str, start: int, end: int) -> bool:
     return any(m.start() <= start and end <= m.end() for m in _ISSUED_LINK.finditer(text))
 
 
+def encoded_files(text: str) -> list[tuple[int, int]]:
+    """Where text holds a file from its own signature on: in base64 (_ENCODED_FILE), or its bytes printed
+    as escapes in a string (_ESCAPED_FILE)."""
+    out = []
+    if _FILE_MAGIC_HINT.search(text):
+        out += [m.span() for m in _ENCODED_FILE.finditer(text)]
+    if _BYTES_MAGIC_HINT.search(text):
+        out += [m.span() for m in _ESCAPED_FILE.finditer(text)]
+    return out
+
+
 def in_encoded_file(text: str, start: int, end: int) -> bool:
-    """text[start:end] lies inside a file in base64 that starts with the file's own signature (_ENCODED_FILE)."""
-    if not _FILE_MAGIC_HINT.search(text):
-        return False
-    return any(m.start() <= start and end <= m.end() for m in _ENCODED_FILE.finditer(text))
+    """text[start:end] lies inside a file printed from its own signature on (encoded_files)."""
+    return any(a <= start and end <= b for a, b in encoded_files(text))
 
 
 def is_file_name(text: str, start: int, end: int) -> bool:
@@ -673,6 +717,14 @@ _FILE_MAGIC_HINT = re.compile(_FILE_MAGIC)
 # (a notebook's chart, nb-01 on Codex, Nov 23: the model flagged the run on each side of the cut).
 _CUT = r"…\d+ tokens truncated…"
 _ENCODED_FILE = re.compile(r"(?<![A-Za-z0-9+/])" + _FILE_MAGIC + r"(?:[A-Za-z0-9+/]|\\{1,3}[nr]|\r?\n|" + _CUT + r")*={0,2}")  # padding ends it
+# The same files' bytes printed as escapes, in a string from its first byte: Python's `b'RIFF\xa6M\x02\x00WEBPVP8 …'`
+# for a WebP's head, where the model flagged three runs of the image's bytes (wf-01 on pi, Nov 30). Escapes
+# doubled in JSON text too. A key's own bytes printed so start with no file's signature and stay masked.
+_ESC = r"\\{1,3}"
+_BYTES_MAGIC = (rf"(?:{_ESC}x89PNG|{_ESC}xff{_ESC}xd8{_ESC}xff|GIF8[79]a|RIFF|%PDF-|PK{_ESC}x03{_ESC}x04|{_ESC}x7fELF"
+                rf"|{_ESC}x1f{_ESC}x8b)")
+_BYTES_MAGIC_HINT = re.compile(r"\\x(?:89PNG|ff|7fELF|1f)|GIF8|RIFF|%PDF-|PK\\")
+_ESCAPED_FILE = re.compile(r"(?<![\w])b?(?P<q>\\{0,3}['\"])" + _BYTES_MAGIC + r"(?:(?!(?P=q))[^\n])*")
 _ISSUED_LINK = re.compile(r"https?://vertexaisearch\.cloud\.google\.com/grounding-api-redirect/[A-Za-z0-9_=-]+")
 _CARD = re.compile(r"(?<![\d-])\d(?:[ -]?\d){12,18}(?![\d-])")
 # Issuer prefixes for Visa, Mastercard, Amex, Discover; cuts Luhn-valid noise like timestamps.
@@ -812,20 +864,19 @@ class RulesDetector:
                     start, opening = m.end(), m.group("open") or ""
                     if opening and closes_a_string(text, start - len(opening), opening):
                         continue
-                    # A shell default, `${GITHUB_TOKEN:-<value>}`: the value is between `:-` and `}`
-                    # (restart-01 on Claude Code, Nov 19).
-                    shell_default = text[max(0, m.start("key") - 2):m.start("key")] == "${" and text[start:start + 1] in ("-", "=", "?", "+")
-                    if shell_default:
-                        start += 1
                     end = assignment_value(text, start, opening, m.group("key"))
-                    if end is not None and shell_default and "}" in text[start:end]:
-                        end = text.index("}", start, end)
-                    if end is None or end - start < 6:
+                    if end is None:
                         continue
                 else:
                     start, end = m.span(rule.group)
                 if start < 0 or start == end:
                     continue
+                # Inside a shell's `${NAME:-word}`: the word, or nothing (shell_word).
+                if (word := shell_word(text, start, end)) is None:
+                    continue
+                if (rule.scan == "assignment" or word != (start, end)) and word[1] - word[0] < 6:
+                    continue  # `${USER:-bob}`: a default as short is no secret
+                start, end = word
                 value = text[start:end]
                 # Code closes calls after a value (`flag=False))`): judge the value without them.
                 if self.looks_like_placeholder(value.rstrip(")]}>"), rule.filters):
@@ -853,8 +904,7 @@ class RulesDetector:
         public = [m.span() for m in _PUBLIC_PEM.finditer(text)] if "-----BEGIN" in text else []
         if "grounding-api-redirect/" in text:
             public += [m.span() for m in _ISSUED_LINK.finditer(text)]
-        if _FILE_MAGIC_HINT.search(text):
-            public += [m.span() for m in _ENCODED_FILE.finditer(text)]
+        public += encoded_files(text)
         for m in _entropy_candidates(text):
             if any(a <= m.start() < b for a, b in public):
                 continue

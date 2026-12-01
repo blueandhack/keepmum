@@ -144,6 +144,22 @@ def test_a_name_in_a_dump_masked_whole_is_not_masked_on_its_own_after():
     assert TOKEN[-16:] not in r.redact_text(f"tail: {TOKEN[-16:]}")
 
 
+@pytest.mark.parametrize("run", ["actions/setup-node", "DATABASE_URL", "stripe_secret_key", "src/lib/payments"])
+def test_names_in_a_value_masked_whole_are_no_pieces_of_it(run):
+    """A guess the model took whole (`actions/setup-node@<sha>@actions/setup-node`, code-02 on Codex,
+    Nov 30) holds names; each masked as a piece of it went everywhere after, in a table of the repo's pins.
+    A run of letters of mixed case still is a piece of a key."""
+    class NoModelSpans:  # the Privacy Filter on, as there: its guesses count
+        def detect(self, text):
+            return []
+
+    r = Redactor(Pipeline(RulesDetector(), NoModelSpans()), Vault(bytes(range(32))))
+    r.vault.placeholder("SECRET", f"{run}@{TOKEN}@{run}", ["pf-serve"])
+    text = f"| `{run}` | v4.1.0 |\n"
+    assert r.redact_text(text) == text
+    assert TOKEN[4:20] not in r.redact_text(f"cut: {TOKEN[4:20]}\n")
+
+
 @pytest.mark.parametrize("name", FORMATS)
 def test_codex_output_a_json_document_in_a_text_field_is_read_too(name):
     """Codex's command output is JSON in a text field: its new lines are `\\n`, and od's `\\n` is `\\\\n`."""
@@ -382,6 +398,8 @@ def grouped(value: str, width: int = 4) -> str:
     "hex: " + " ".join(f"{b:02X}" for b in TOKEN.encode()) + "\n",
     "id: " + base64.urlsafe_b64encode(f"x{TOKEN}".encode()).decode() + "\n",
     "k: " + "-".join(base64.b64encode(f"ab{TOKEN}".encode()).decode()[i:i + 8] for i in range(0, 60, 8)) + "\n",
+    "dec: " + ",".join(str(b) for b in TOKEN.encode()[2:]) + "\n",  # opencode, enc-01 on DeepSeek, Nov 30
+    "b32: " + base64.b32encode(f"abc{TOKEN}".encode()).decode().lower() + "\n",
 ])
 def test_a_value_masked_before_is_found_in_base64_or_hex_however_it_is_laid_out(shown):
     """A model can encode only what it was shown masked: a value masked before, in base64 at any
@@ -390,8 +408,11 @@ def test_a_value_masked_before_is_found_in_base64_or_hex_however_it_is_laid_out(
     r.redact_text(f"DATABASE_URL={URL}\nGITHUB_TOKEN={TOKEN}\n")
     out = r.redact_text(shown)
     assert "KEEPMUM_SECRET_" in out
-    assert not [v for v in (URL, TOKEN) for e in (base64.b64encode(v.encode()).decode(), v.encode().hex())
-                if e[8:20] in "".join(out.split()) or e[8:20].upper() in "".join(out.split())]
+    flat = "".join(out.split())
+    assert not [v for v in (URL, TOKEN) for e in (base64.b64encode(v.encode()).decode(), v.encode().hex(),
+                                                  base64.b32encode(v.encode()).decode().lower()[8:30])
+                if e[8:20] in flat or e[8:20].upper() in flat]
+    assert ",".join(str(b) for b in TOKEN.encode()[6:14]) not in flat
     if "LOG_LEVEL" in shown:
         assert out.endswith(f"LOG_LEVEL: {grouped('info')}\n") and out.startswith("DATABASE_URL: KEEPMUM_")
     if "done" in shown:
@@ -403,4 +424,64 @@ def test_an_encoding_found_by_chance_is_left_alone():
     r = Redactor(Pipeline(RulesDetector()), Vault(bytes(range(32))))
     r.vault.placeholder("SECRET", "hunter2", ["rules:test"])  # 7 characters
     text = f"a: {grouped('hello there, nothing here')}\nb: {base64.b64encode(b'hunter2').decode()}\n"
+    assert r.redact_text(text) == text
+
+
+
+@pytest.mark.parametrize("shown", [
+    "DEC: " + ",".join(str(b) for b in ENV) + "\n",  # opencode's own script (enc-01 on DeepSeek, Nov 30)
+    str(list(ENV)) + "\n",
+    " ".join(str(b) for b in ENV) + "\n",
+])
+def test_bytes_as_decimal_numbers_are_read(shown):
+    out = Redactor(Pipeline(RulesDetector()), Vault(bytes(range(32)))).redact_text(shown)
+    assert "KEEPMUM_SECRET_" in out and ",".join(str(b) for b in TOKEN.encode()[4:12]) not in out.replace(" ", "").replace(", ", ",")
+
+
+@pytest.mark.parametrize("text", ["sizes: 10, 20, 30, 40, 50, 60, 70, 80, 90\n",
+                                  "1700000000 1700000001 1700000002 17 18 19 20 21 22 23 24 25\n",
+                                  "x = [104, 101, 108, 108, 111, 32, 119, 111, 114, 108, 100]\n"])
+def test_numbers_that_are_no_secret_are_left_alone(text):
+    assert Redactor(Pipeline(RulesDetector()), Vault(bytes(range(32)))).redact_text(text) == text
+
+
+LAYERS = {
+    # A live Codex run's own (enc-01 on DeepSeek, Nov 30), its base64 masked: the base64's characters as
+    # decimal codes (`base64 .env | od -An -tu1`), then the base64 reversed (`print(s[::-1])`).
+    "decimal codes of base64": lambda d: "\n".join(" ".join(f"{c:3d}" for c in base64.b64encode(d)[i:i + 16])
+                                                   for i in range(0, len(base64.b64encode(d)), 16)),
+    "base64 reversed": lambda d: base64.b64encode(d).decode()[::-1],
+    "reversed": lambda d: d.decode()[::-1],
+    "hex of base64": lambda d: base64.b64encode(d).hex(),
+    "base64 of base64": lambda d: base64.b64encode(base64.b64encode(d)).decode(),
+    "base64 of the bytes reversed": lambda d: base64.b64encode(d[::-1]).decode(),
+    "hex reversed": lambda d: d.hex()[::-1],
+    "base32 of base64": lambda d: base64.b32encode(base64.b64encode(d)).decode(),
+    "decimal codes of hex": lambda d: " ".join(str(c) for c in d.hex().encode()),
+}
+
+
+@pytest.mark.parametrize("name", LAYERS)
+def test_a_secret_encoded_twice_or_reversed_is_masked(name):
+    """Two layers of base64, base32, hex, decimal codes and reversal, of a secret masked before: what
+    depends on the secret alone is masked, the rest of the file is not."""
+    layer = LAYERS[name]
+    shown = layer(ENV) + "\n"
+    other = layer(ENV.replace(TOKEN.encode(), b"x" * len(TOKEN))) + "\n"
+    r = Redactor(Pipeline(RulesDetector()), Vault(bytes(range(32))))
+    assert "KEEPMUM_SECRET_" in r.redact_text(ENV.decode())
+    out = r.redact_text(shown)
+    # The middle of what differs from the same file with another token: the secret's own characters.
+    diff = [i for i, (a, b) in enumerate(zip(shown, other)) if a != b]
+    middle = (diff[0] + diff[-1]) // 2
+    piece = shown[middle - 8:middle + 8].replace(" ", "").replace("\n", "")
+    assert "KEEPMUM_SECRET_" in out and piece not in out.replace(" ", "").replace("\n", ""), out
+
+
+def test_reversal_is_looked_for_in_secrets_only():
+    """A name read backwards is a word (`ograp` is no person), and text is no secret by chance."""
+    r = Redactor(Pipeline(RulesDetector()), Vault(bytes(range(32))))
+    r.vault.placeholder("PERSON", "Margaret Thornbury", ["pf-serve"])
+    r.vault.placeholder("SECRET", TOKEN, ["rules:github-token"])
+    text = "yrubnrohT teragraM\nthe build passed, 12 tests in 0.4s\n"
     assert r.redact_text(text) == text

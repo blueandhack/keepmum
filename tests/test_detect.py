@@ -321,6 +321,12 @@ def test_a_csp_nonce_is_not_a_secret_but_an_assigned_key_is(rules):
     ("brew install node@20", "node@20", False),
     # Not one: a token after a name.
     ("deploy with ci@Zq3bX8mL2vT9wR4kY7nP1sD6", "ci@Zq3bX8mL2vT9wR4kY7nP1sD6", True),
+    # A pin with names or a version joined on, by a script (code-02 on Codex, Nov 30); not with a token.
+    ("Missing action pin: uses: actions/setup-node@16d7db0cade58ea39e455f285a3fdc3d0b9bdb73@actions/setup-node",
+     "actions/setup-node@16d7db0cade58ea39e455f285a3fdc3d0b9bdb73@actions/setup-node", False),
+    ("pinned: node:22-slim@sha256:5c61aa478f72d0d294b2d19525bf5a7fe0b0b979a539fbaa66b9bff3d8c8c3bc:v4.1.0",
+     "node:22-slim@sha256:5c61aa478f72d0d294b2d19525bf5a7fe0b0b979a539fbaa66b9bff3d8c8c3bc:v4.1.0", False),
+    ("x@16d7db0cade58ea39e455f285a3fdc3d0b9bdb73@Zq3bX8mL2vT9wR4kY7nP1sD6", "x@16d7db0cade58ea39e455f285a3fdc3d0b9bdb73@Zq3bX8mL2vT9wR4kY7nP1sD6", True),
 ])
 def test_a_pin_by_hash_or_a_nonce_is_not_a_secret(rules, text, piece, kept):
     pf = _FakePF([Span(text.index(piece), text.index(piece) + len(piece), "SECRET", 0.9, "pf-serve")])
@@ -550,6 +556,14 @@ def test_a_model_span_is_cut_at_a_name_and_at_escaped_breaks(rules, text, piece,
     ("2026-11-29 20:24:05.274 chrome-headless-shell[97663:15803283] Error received", "-headless-shell[97663:15803283", "SECRET"),
     ("bytes: 571\nb'\\xe5\\xa7\\x93\\xe5\\x90\\x8d,\\xe6\\x89\\x8b'", "b'\\xe5\\xa7\\x93\\xe5\\x90\\x8d,\\xe6\\x89\\x8b", "SECRET"),
     ("\\xe5\\x8c\\x97\\xe4\\xba\\xac,", "xe5\\x8c\\x97\\xe4\\xba\\xac", "SECRET"),
+    # A file's bytes printed as escapes, from its signature on: a WebP's head (wf-01 on pi, Nov 30), a PNG's,
+    # a JPEG's in JSON text, a PDF's.
+    ("--- webp head: b'RIFF\\xa6M\\x02\\x00WEBPVP8 \\x9aM\\x02\\x00\\x10\\xed\\t\\x9d\\x01*`\\t\\x18\\x06>a.\\x94H$\"\"!\\xa1\\xf39`\\x80\\x0c\\tin\\xff\\xdde'",
+     "!\\xa1\\xf39`\\x80\\x0c", "SECRET"),
+    ("head: b'\\x89PNG\\r\\n\\x1a\\n\\x00\\x00\\x00\\rIHDR\\x00\\x00\\x04\\xb0\\x8f\\xa2\\x13\\x99\\xc4'",
+     "\\x8f\\xa2\\x13\\x99\\xc4", "SECRET"),
+    ('{"output": "b\'\\\\xff\\\\xd8\\\\xff\\\\xe0\\\\x00\\\\x10JFIF\\\\x8f\\\\xa2\\\\x13\\\\x99\\\\xc4\'"}',
+     "\\\\x8f\\\\xa2\\\\x13\\\\x99\\\\xc4", "SECRET"),
 ])
 def test_more_public_text_the_model_took_for_secrets(rules, text, piece, kind):
     pf = _FakePF([Span(text.index(piece), text.index(piece) + len(piece), kind, 0.9, "pf-serve")])
@@ -615,6 +629,21 @@ def test_a_command_after_a_secret_word_is_not_its_value(rules, text, masked):
 def test_stand_ins_list_expressions_and_shell_defaults(rules, text, kept):
     got = values(text, Pipeline(rules, None, pii=False).detect(text))
     assert got == ([kept] if kept else [])
+
+
+@pytest.mark.parametrize("text, kept", [
+    # A shell expansion in any rule's value: `:?` holds the error the shell prints, no value (rotate-01 on
+    # opencode, Nov 30: read as curl's user and password); `:-`, `:=` and `:+` hold one, too short or not.
+    ('curl -s https://api.stripe.com/v1/customers -u "${STRIPE_SECRET_KEY:?STRIPE_SECRET_KEY is not set}": -d x', None),
+    ('TOKEN=${API_TOKEN:?set API_TOKEN first please}', None),
+    ('curl -u "${STRIPE_KEY:-Kq7vX2mLp9RtW4zB8nQ}": https://api.stripe.com/v1/charges', "Kq7vX2mLp9RtW4zB8nQ"),
+    ('curl -u "${U:-bob}:${P:-x}" https://example.com', None),
+    ('DB_PASSWORD=${DB_PASSWORD:=Kq7vX2mLp9RtW4zB8n}', "Kq7vX2mLp9RtW4zB8n"),
+    ("curl -u admin:Kq7vX2mLp9RtW4zB8n https://example.com", "Kq7vX2mLp9RtW4zB8n"),
+])
+def test_a_shell_expansion_in_any_rule(rules, text, kept):
+    got = set(values(text, Pipeline(rules, None, pii=False).detect(text)))
+    assert got == ({kept} if kept else set())
 
 
 def test_a_path_after_a_tag_end_is_a_path_on_this_mac(rules):
