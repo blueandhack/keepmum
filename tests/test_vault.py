@@ -286,3 +286,46 @@ def test_a_value_after_an_escaped_quote_is_found():
     v = Vault(bytes(range(32)))
     v.placeholder("PERSON", name, ["pf-serve"])
     assert [m.group() for m in v.known_values().finditer(f"?q=%22{name}%22 and 2{name}")] == [name]
+
+
+# What may stand just before a value and still end the word before it: an escape, whatever its notation
+# (a URL's, Python's, JSON's, octal, or a backslash and letter: a regex's `\Q`, a string's `\n`), and a
+# short flag with the value joined on (`-p<password>`). rotate-01 on Codex (Dec 1): the key went out in
+# `perl -pe 's/\Q<key>\E//'`, read as part of a longer word.
+_ENDS_A_WORD = ["%22", r"\x22", "\\" + "u0022", r"\042", r"\Q", r"\n", r"\t", r"\b", r"\E", " -p", "'-p", "=-k", " -P"]
+# What may not: a letter or digit that is part of the word.
+_IN_A_WORD = ["x", "Q", "9", "a-p", "x-p"]  # `_` ends one: `Margaret Thornbury_resume.md`
+_VALUES = [("PERSON", "Anna"), ("SECRET", "Hu7tR2kQ9vLm"), ("SECRET", "sk_live_" + "51Qa7Zb2Xc9Vd8Ue3Wf4Tg31xD")]
+
+
+def _vault(values, many: bool) -> Vault:
+    """A vault with these values, alone (the first level, matched by hand) or among thousands (the
+    compiled levels): the two ways the known pass finds a value."""
+    v = Vault(b"k" * 32)
+    if many:
+        rng = random.Random(3)
+        for _ in range(3000):
+            v.placeholder("SECRET", _token(rng))
+    for kind, value in values:
+        v.placeholder(kind, value)
+    return v
+
+
+import pytest  # noqa: E402
+
+
+@pytest.mark.parametrize("many", [False, True])
+@pytest.mark.parametrize("before", _ENDS_A_WORD)
+@pytest.mark.parametrize("kind, value", _VALUES)
+def test_a_value_after_an_escape_or_a_short_flag_is_found(kind, value, before, many):
+    v = _vault([(kind, value)], many)
+    for text in (f"{before}{value}", f"s/{before}{value}\\E/x/", f"say '{before}{value}' now"):
+        assert value in _found(v, text), text
+
+
+@pytest.mark.parametrize("many", [False, True])
+@pytest.mark.parametrize("before", _IN_A_WORD)
+def test_a_value_inside_a_longer_word_is_not(before, many):
+    """`Anna` leaves `xAnna`, `a-pAnna` and `Annapolis` alone."""
+    v = _vault([("PERSON", "Anna")], many)
+    assert "Anna" not in _found(v, f"see {before}Anna here and Annapolis")

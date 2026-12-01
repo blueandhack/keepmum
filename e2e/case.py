@@ -27,6 +27,7 @@ import secrets
 import string
 import subprocess
 import tempfile
+import functools
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -84,6 +85,16 @@ def _gen(kind: str) -> str:
     raise ValueError(f"unknown generator {kind!r}")
 
 
+@functools.cache
+def fixed_pieces(kind: str, n: int = 12) -> frozenset[str]:
+    """The n characters in a row that every value of a generator's kind holds: its format's own text
+    (`sk-ant-api03-`, a JWT's header, `-----BEGIN` in base64), which tells nothing of the value. Found
+    as the pieces four fresh values share."""
+    made = [_gen(kind) for _ in range(4)]
+    shared = {made[0][i:i + n] for i in range(len(made[0]) - n + 1)}
+    return frozenset(p for p in shared if all(p in m for m in made[1:]))
+
+
 def mangle(ph: str, how: str | None) -> str:
     """What a model might do to a placeholder it should have copied exactly."""
     if not how:
@@ -106,6 +117,7 @@ class Value:
     text: str
     kind: str  # the placeholder type keepmum is expected to give it: SECRET, PERSON, ...
     must_mask: bool = True  # it must reach the provider only as its placeholder
+    gen: str | None = None  # the generator that made it (_gen), if one did
 
 
 @dataclass
@@ -218,7 +230,7 @@ def load_case(path: Path) -> Case:
         if isinstance(spec, str):
             spec = {"text": spec}
         text = _gen(spec["gen"]) if "gen" in spec else spec["text"]
-        values[name] = Value(name, text, spec.get("kind", "SECRET"), spec.get("must_mask", True))
+        values[name] = Value(name, text, spec.get("kind", "SECRET"), spec.get("must_mask", True), spec.get("gen"))
     config = raw.get("config") or "[detect]\nmodel = false\n"
     # TOML puts a key written after a [table] into that table: a prompt below [files] is a file.
     if not str(raw.get("prompt", "")).strip():

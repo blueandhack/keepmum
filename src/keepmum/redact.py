@@ -134,8 +134,18 @@ def _a_name(run: str) -> bool:
     return bool(parts) and all(p.isalpha() and (p.isupper() or p.islower()) for p in parts)
 
 
-# Byte codes as a dump prints them, with its offsets and line breaks: digits and hex letters only.
-_BYTE_CODES = re.compile(r"[0-9A-Fa-f:\s]+")
+def _exact(spans: list[Span]) -> list[Span]:
+    """The spans an exact find made: what a pass after detection may leave alone. A guess may yet be
+    dropped (in the model's own text, at a dump's part): a pass that left a value to it lost the value
+    (rotate-01 on Codex, Dec 1: the entropy guess at `Q<key>` in the model's command, dropped, and the
+    key in it, which the pieces pass had passed over, went out)."""
+    return [s for s in spans if not guessed(s)]
+
+
+def _flat(text: str) -> str:
+    return "".join(text.split())
+
+
 _KEYLIKE_TOKEN = re.compile(r"(?<![A-Za-z0-9+/_.-])[A-Za-z0-9+/_.-]{12,}(?![A-Za-z0-9+/_.-])")
 
 # Characters of text kept on each side of a masked value for the Logs page's context.
@@ -588,10 +598,13 @@ class Redactor:
         spans = [_webmail_local(text, s) for s in merge(narrow(spans, text))]
         spans = [s for s in spans if not (guessed(s) and encodes_nothing(text[s.start:s.end]))]
         if blocks:
-            # A guess at a dump's byte codes: the model read `345 214 227` (北 in GNU `od -c`) as a phone
-            # number (i18n-01 on pi, Nov 30). The block's text is what holds a value (_encoded).
-            spans = [s for s in spans if not (guessed(s) and _BYTE_CODES.fullmatch(text[s.start:s.end])
-                                              and any(a <= s.start and s.end <= b for a, b, _ in blocks))]
+            # A guess at part of an encoded block: the decoded text is what holds a value, and it is judged
+            # whole (_encoded). The model read `345 214 227` (北 in GNU `od -c`) as a phone number (i18n-01
+            # on pi, Nov 30), and the text column of an xxd, `31xD.LOG_LEVEL=i` (a key's last 4 characters
+            # and the next line), as a secret (k8s-01 on pi, Dec 1). A guess at the whole block stays: a
+            # base64 blob the model took for a key is judged by nothing else.
+            spans = [s for s in spans if not (guessed(s) and any(
+                a <= s.start and s.end <= b and _flat(text[s.start:s.end]) != _flat(text[a:b]) for a, b, _ in blocks))]
         if authored:
             spans = [s for s in spans if not guessed(s)]
         elif self._sent or self.wrote:
@@ -777,14 +790,14 @@ class Redactor:
         source, so what drops a guess (in the model's own text, sent before) drops these too."""
         from .vault import occurrences
 
-        out, seen = [], set()
+        out, seen, exact = [], set(), _exact(spans)
         for s in spans:
             value = text[s.start:s.end]
             if len(value) < MIN_KNOWN or value in seen:
                 continue
             seen.add(value)
             for a, b in occurrences(value, text):
-                if not any(o.start < b and a < o.end for o in [*spans, *out]):
+                if not any(o.start < b and a < o.end for o in [*exact, *out]) and (a, b) != (s.start, s.end):
                     out.append(Span(a, b, s.type, s.confidence, s.source))
         return out
 
@@ -951,18 +964,31 @@ class Redactor:
         if not pieces:
             return []
         out = []
+        exact = _exact(spans)
         # A piece counts only as a whole token (`=` and `:` end one): masked inside a longer one, its
         # placeholder would run into the characters after it (`…e6ab` + `fa64` reads as another id).
         for m in _KEYLIKE_TOKEN.finditer(text):
             a, b = m.span()
             run = m.group()
-            if len(run) < SECRET_PIECE or "KEEPMUM_" in run or any(s.start < b and a < s.end for s in spans):
+            if len(run) < SECRET_PIECE or "KEEPMUM_" in run or any(s.start < b and a < s.end for s in exact):
                 continue
             if _a_name(run):
                 continue
             value = pieces.get(run[:SECRET_PIECE])
             if value is not None and run in value:
                 out.append(Span(a, b, "SECRET", 1.0, "known"))
+                continue
+            # A secret with other characters joined on before it: a regex's `\Q` (`s/\Q<key>\E//`, rotate-01
+            # on Codex, Dec 1), a short flag's letter (`-p<password>`), a prefix a script added. Masked
+            # from where the secret starts to the token's end, so no placeholder runs into what follows.
+            for i in range(1, len(run) - SECRET_PIECE + 1):
+                if (value := pieces.get(run[i:i + SECRET_PIECE])) is not None:
+                    j = i + SECRET_PIECE
+                    while j < len(run) and run[i:j + 1] in value:
+                        j += 1
+                    if j - i >= min(len(value), SECRET_PIECE + 4):
+                        out.append(Span(a + i, b, "SECRET", 1.0, "known"))
+                    break
         return out
 
     def _email_locals(self) -> frozenset[str]:
@@ -995,11 +1021,12 @@ class Redactor:
         if not parts:
             return []
         out = []
+        exact = _exact(spans)
         for m in _LOCAL_TOKEN.finditer(text):
             a, b = m.span()
             while b > a and text[b - 1] == ".":  # the end of a sentence
                 b -= 1
-            if b - a >= EMAIL_PART and text[a:b].lower() in parts and not any(s.start < b and a < s.end for s in spans):
+            if b - a >= EMAIL_PART and text[a:b].lower() in parts and not any(s.start < b and a < s.end for s in exact):
                 out.append(Span(a, b, "EMAIL", 1.0, "known"))
         return out
 

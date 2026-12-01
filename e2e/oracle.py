@@ -36,7 +36,7 @@ from keepmum.redact import ENCODED_MIN, webmail_split
 from keepmum.vault import PLACEHOLDER, Vault
 
 from .agents import Transcript
-from .case import Case, provider_keys
+from .case import Case, fixed_pieces, provider_keys
 from .servers import Exchange
 
 FAILING = ("leak", "residue", "false-mask", "false-alarm", "task", "health", "history-changed")
@@ -95,6 +95,14 @@ def _attached(body: bytes) -> list[bytes]:
     return out
 
 
+def _unhex(piece: str) -> str | None:
+    """A hex piece's text, if it is hex of text."""
+    try:
+        return bytes.fromhex(piece).decode()
+    except ValueError:
+        return None
+
+
 def _dumps_a_piece(value: str, declared, n: int = 12) -> bool:
     """value is a dump (`od -c`, a hex dump) whose decoded text holds n characters of a declared
     value in a row, spaces aside: keepmum masks such a block whole (crypto-01 on Claude Code, Nov 18)."""
@@ -102,10 +110,30 @@ def _dumps_a_piece(value: str, declared, n: int = 12) -> bool:
 
     flats = [f for d in declared if d and len(f := "".join(d.split())) >= n]
     for _, _, decoded in blocks(value):
-        flat = "".join(decoded.split())
-        if any(flat[i:i + n] in f for f in flats for i in range(len(flat) - n + 1)):
-            return True
+        # And what it holds in base64, cut short or not: `od -c` of a Kubernetes Secret's data (k8s-01
+        # on pi, Dec 1).
+        for flat in ["".join(decoded.split()), *(_b64_text(t) for t in _B64_RUN.findall(decoded))]:
+            if any(flat[i:i + n] in f for f in flats for i in range(len(flat) - n + 1)):
+                return True
     return False
+
+
+_B64_RUN = re.compile(r"[A-Za-z0-9+/_-]{16,}={0,2}")
+
+
+def _b64_text(run: str) -> str:
+    """A base64 run's text as far as it decodes (a dump may cut it off), standard or URL-safe."""
+    import base64
+    import binascii
+
+    run = run.rstrip("=")
+    run = run[:len(run) - len(run) % 4]
+    for alt in (None, b"-_"):
+        try:
+            return "".join(base64.b64decode(run, altchars=alt, validate=True).decode("utf-8", "ignore").split())
+        except (ValueError, binascii.Error):
+            continue
+    return ""
 
 
 # Variables an agent's own runtime sets: Claude Code's sandbox gives its commands a proxy with a password
@@ -226,7 +254,10 @@ def judge(case: Case, salt: bytes, exchanges: list[Exchange], before: dict[str, 
             continue
         hexed = v.text.encode().hex()
         pieces = {v.text[i:i + 12] for i in range(len(v.text) - 11)} | {hexed[i:i + 24] for i in range(0, len(hexed) - 23, 2)}
-        pieces = {p for p in pieces if p not in public}
+        # Nor is what every value of its kind holds: a key's prefix (`sk-ant-api03`, printed as the first 12
+        # characters of `.env`'s value to check it, nb-01 on Claude Code, Dec 1).
+        fixed = fixed_pieces(v.gen, 12) if v.gen else frozenset()
+        pieces = {p for p in pieces if p not in public and p not in fixed and _unhex(p) not in fixed}
         for i, ex in sent:
             squeezed = "".join(_SPACE.split("".join(_strings(ex.body))))
             if any(p in squeezed for p in pieces):

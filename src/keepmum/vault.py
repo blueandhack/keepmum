@@ -59,9 +59,13 @@ _WORD = re.compile(r"[A-Za-z0-9]")
 # An escape just before a value ends a word as the character it stands for would: a quote in a URL
 # (`?q=%22Margaret Thornbury%22`, web-01 on Codex, Nov 30: the name went out in its own command, sent
 # back), in Python or JSON (`\x22`, `\u0022`), in octal (`\042`).
-_ESCAPED_BEFORE = re.compile(r"(?:%[0-9A-Fa-f]{2}|\\x[0-9A-Fa-f]{2}|\\u[0-9A-Fa-f]{4}|\\[0-7]{3})\Z")
+# So does any backslash and letter: a regex's or Perl's (`s/\Q<key>\E//`, rotate-01 on Codex, Dec 1:
+# the key went out in the command it ran, sent back), a string's `\n` or `\t`; and a short flag with
+# its value joined on (`mysql -p<password>`).
+_ESCAPED_BEFORE = re.compile(r"(?:%[0-9A-Fa-f]{2}|\\x[0-9A-Fa-f]{2}|\\u[0-9A-Fa-f]{4}|\\[0-7]{3}|\\[A-Za-z]"
+                             r"|(?<![^\s\"'=])-[A-Za-z])\Z")
 _NOT_AFTER_WORD = (r"(?:(?<![A-Za-z0-9])|(?<=%[0-9A-Fa-f]{2})|(?<=\\x[0-9A-Fa-f]{2})|(?<=\\u[0-9A-Fa-f]{4})"
-                   r"|(?<=\\[0-7]{3}))")
+                   r"|(?<=\\[0-7]{3})|(?<=\\[A-Za-z])|(?<=(?<![^\s\"'=])-[A-Za-z]))")
 
 
 def _word_before(text: str, at: int) -> bool:

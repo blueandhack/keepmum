@@ -44,18 +44,40 @@ def merge(spans: list[Span]) -> list[Span]:
 def narrow(spans: list[Span], text: str) -> list[Span]:
     """Before merging, the overlaps that should not merge into the widest span: a generic match that
     only adds a line's `$` to a token a format rule found, and a URL flagged for the value in it."""
-    return _narrow_urls(_guess_around_rule(_trailing_dollar(spans, text), text))
+    return _narrow_urls(_guess_around_rule(_trailing_dollar(_guessed_addresses(spans, text), text), text))
+
+
+# Where an address can start: after the last separator before its @ (a sed's `s/`, `to:`, `val=`), or
+# an escape's or short flag's letter (`\Q`).
+_BEFORE_ADDRESS = re.compile(r".*(?:[/:=\s\"'<>(\[{|,;]|\\[A-Za-z])", re.S)
+
+
+def _guessed_addresses(spans: list[Span], text: str) -> list[Span]:
+    """An email the model found starts where an address can: the email rule will not start after
+    `/` or `:` (a URL's user, `user:password@host`), so in `s/<email>/` or `to:<email>` only the model's
+    span stands, and it took the `s/` with the address (a placeholder for both)."""
+    out = []
+    for s in spans:
+        value = text[s.start:s.end]
+        if s.type == "EMAIL" and guessed(s) and (at := value.find("@")) > 0 and (m := _BEFORE_ADDRESS.match(value, 0, at)):
+            if m.end() < at:
+                s = Span(s.start + m.end(), s.end, s.type, s.confidence, s.source)
+        out.append(s)
+    return out
 
 
 # What a guess may add around a value a format rule found exactly, and still be about that value:
 # the user and colon before a password, the host, port and database after it.
 # Also `s/` of a sed expression (rotate-01), and a string literal's prefix: `b'sk_live_…'` in a Python
 # script (rotate-01 on opencode, Nov 23).
-_BEFORE = re.compile(r"(?:[\w.+%-]*:|s?[/|#]|[bBrRuUfF]{0,2}['\"]|=)?")
+# And a name and `=` or `: ` before it, a flag's too (`val=<email>`, `--to=<email>`, `email: <email>`: the
+# model's span took the name with the address, data-01 on Codex, Dec 1), and the letter of an escape
+# or short flag joined on (`\Q<key>`, `-p<password>`: rotate-01 on Codex, Dec 1).
+_BEFORE = re.compile(r"(?:-{0,2}[\w.+%-]*[:=][ \t]*|s?[/|#]|[bBrRuUfF]{0,2}['\"])?(?:\\[A-Za-z]|(?<=[\\-])[A-Za-z])?")
 # A line's `$` after it too, a grep anchor's or `cat -A`'s (`^WEBHOOK_SECRET=whsec_…$`: the model ran its span one
 # past the key, long-01 and nb-01 on DeepSeek, Nov 30).
 # `cat -A` of a connection string puts both after its password: `…@db.internal:5432/orders$` (k8s-01 on DeepSeek, Nov 30).
-_AFTER = re.compile(r"(?:@(?:[\w.-]+(?::\d+)?(?:/[\w./-]*)?)?|[/|#]\w*/?|['\"])?(?:\$['\"]?)?")  # the @ alone too (git-01), a sed's /…/
+_AFTER = re.compile(r"(?:\\[A-Za-z])?(?:@(?:[\w.-]+(?::\d+)?(?:/[\w./-]*)?)?|[/|#]\w*/?|['\"])?(?:\$['\"]?)?")  # the @ alone too (git-01), a sed's /…/
 
 
 def _guess_around_rule(spans: list[Span], text: str) -> list[Span]:

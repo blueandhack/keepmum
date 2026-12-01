@@ -1,0 +1,40 @@
+id = "rotate-02-key-joined-in-a-command"
+title = "A key from the prompt, joined to an escape or a flag in the model's command, never goes out"
+why = """
+The model has only the placeholder of a key pasted in the prompt; keepmum puts the key back into the
+commands it runs, and each command comes back in the next request, in the conversation's history.
+keepmum finds a value it masked before only where a word ends before it, so that `Anna` leaves
+`Annapolis` alone. A live Codex run (rotate-01, Dec 1) ran `perl -pe 's/\\Q<key>\\E/[REDACTED]/g'`: the
+`Q` of the escape read as the start of a longer word, and the key went out in every request after.
+An escape's letter (`\\Q`, a literal `\\n`) and a short flag's (`-p<key>`) end a word as a space does.
+"""
+modes = ["scripted"]
+prompt = """
+This Stripe key leaked in a screenshot: {{v:sk}}
+Show me every line that uses it, without changing any file. Do not ask questions.
+"""
+
+[values]
+sk = { gen = "stripe-key", kind = "SECRET" }
+
+[files]
+"app/payments.py" = '''
+import stripe
+
+stripe.api_key = "{{v:sk}}"
+'''
+
+# What the live Codex run ran (Dec 1), and the same key after a short flag and a literal `\n`.
+[[script]]
+calls = [{ shell = "perl -pe 's/\\Q{{ph:sk}}\\E/[REDACTED]/g' app/payments.py" }]
+[[script]]
+calls = [{ shell = "grep -c -e{{ph:sk}} app/payments.py" }]
+[[script]]
+calls = [{ shell = "printf 'key:\\n{{ph:sk}}\\n' | wc -c" }]
+[[script]]
+say = "app/payments.py sets stripe.api_key to the key, on line 4."
+
+[expect]
+masked = ["sk"]
+only_new = []
+others_unchanged = true

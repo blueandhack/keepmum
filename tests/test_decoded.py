@@ -553,19 +553,53 @@ def test_od_c_of_text_beyond_ascii_is_read(layout):
     assert any("北京市朝阳区建国路88号" in d for _, _, d in blocks(text)), text
 
 
+class _Guess:
+    """A guesser (the model) that flags given pieces of a text as a type."""
+
+    def __init__(self, pieces, kind="SECRET"):
+        self.pieces, self.kind = pieces, kind
+
+    def detect(self, t):
+        from keepmum.detect import Span
+        return [Span(at, at + len(p), self.kind, 0.9, "pf-serve") for p in self.pieces if (at := t.find(p)) >= 0]
+
+
 def test_a_guess_at_a_dumps_byte_codes_is_dropped():
     """The model read GNU od's octal codes of an address as phone numbers (i18n-01 on pi, Dec 1). In
     a dump that reads as text, its byte codes are no value; the text is what is judged."""
     text = ("0000240  345 214 227 344 272 254   , 345 214 227 344 272 254 345 270 202\n"  # 北京,北京市西城区…
             "0000260  350 245 277 345 237 216 345 214 272 351 207 221 350 236 215 350\n"
             "0000300  241 227   1   5 345 217 267  \\n\n0000310\n")
-    piece = "345 214 227 344 272 254"
-
-    class Guess:
-        def detect(self, t):
-            from keepmum.detect import Span
-            at = t.find(piece)
-            return [Span(at, at + len(piece), "PHONE", 0.9, "pf-serve")] if at >= 0 else []
-
-    out = Redactor(Pipeline(RulesDetector(), Guess(), pii=True), Vault(bytes(range(32)))).redact_text(text)
+    guess = _Guess(["345 214 227 344 272 254"], "PHONE")
+    out = Redactor(Pipeline(RulesDetector(), guess, pii=True), Vault(bytes(range(32)))).redact_text(text)
     assert out == text
+
+
+CLEAN = b"31xD\nLOG_LEVEL=info\nREGION=eu-west-1\nWORKERS=4\n"  # a file's tail: a key's last characters, then settings
+
+
+@pytest.mark.parametrize("width, field, offset, column", LAYOUTS)
+def test_a_guess_at_part_of_a_dump_is_dropped_in_any_layout(width, field, offset, column):
+    """The model took an xxd's text column, `31xD.LOG_LEVEL=i`, for a secret (k8s-01 on pi, Dec 1), and
+    od's byte codes for a phone number (i18n-01). A dump is judged by its decoded text, whole: a guess
+    at any part of it, a row's codes, its text column, its offset, is dropped. Every layout and every
+    row is tried."""
+    rows = _rows(CLEAN, width, field, offset, column)
+    dump = "\n".join(line for _, line in rows) + "\n"
+    if not [b for b in blocks(dump)]:
+        pytest.skip("not read as a dump")
+    for _, line in rows:
+        parts = [line, line.split("  ")[-1]] if column else [line]
+        for piece in parts:
+            if len(piece.strip()) < 4:
+                continue
+            r = Redactor(Pipeline(RulesDetector(), _Guess([piece.strip()])), Vault(bytes(range(32))))
+            assert r.redact_text(dump) == dump, piece
+
+
+def test_a_guess_at_a_whole_base64_block_stays():
+    """A base64 blob the model takes for a key is judged by nothing else: its decoded text has no format."""
+    blob = base64.b64encode(b"correct horse battery staple 1729").decode()
+    text = f"token: {blob}\n"
+    r = Redactor(Pipeline(RulesDetector(), _Guess([blob])), Vault(bytes(range(32))))
+    assert blob not in r.redact_text(text)

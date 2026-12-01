@@ -1,5 +1,6 @@
 import json
 import random
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -846,3 +847,23 @@ def test_nothing_is_masked_inside_keepmums_own_placeholders():
     for shown in (ph, ph.lower().replace("_", "-")):
         out = r.redact_text(f"Perform a web search for the query: {shown} Thornburyish profile")
         assert shown in out and not re.search(r"(?i)keepmum[_-][a-z]+[_-][0-9a-f]{8}[_-][0-9a-f]{8}", out)
+
+
+_JOINED_KEY = "sk_live_" + "51Qa7Zb2Xc9Vd8Ue3Wf4Tg31xD"  # synthetic, in Stripe's format
+
+
+@pytest.mark.parametrize("role", ["user", "assistant"])
+@pytest.mark.parametrize("before", ["", "Q", "\\Q", "-p", " -p", "X9", "Bearer", "\\n", "%22"])
+@pytest.mark.parametrize("after", ["", "\\E", "'", "abc", "ff00", "/g"])
+def test_a_secret_seen_before_with_characters_joined_on_is_masked(role, before, after):
+    """rotate-01 on Codex (Dec 1): the key, pasted in the prompt, came back in the model's own command
+    `perl -pe 's/\\Q<key>\\E//'` and went out whole: read as part of the word `Q<key>`. Whatever is
+    joined on before or after a secret masked before, it does not go out, and no placeholder runs
+    into hex digits after it (which would read as another placeholder). In the model's own text
+    (assistant), where guesses are dropped, too."""
+    r = Redactor(Pipeline(RulesDetector()), Vault(SALT))
+    r.redact_text(f"This key leaked: {_JOINED_KEY}")
+    with r._as(role):
+        out = r.redact_text(f"perl -pe 's/{before}{_JOINED_KEY}{after}/x/' app.py")
+    assert _JOINED_KEY not in out and _JOINED_KEY[8:20] not in out, out
+    assert not re.search(r"KEEPMUM_SECRET_[0-9a-f]{8}[0-9a-f]", out), out

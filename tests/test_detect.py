@@ -1125,3 +1125,37 @@ def test_an_agents_session_and_tool_call_ids_are_no_secrets(rules, text):
 ])
 def test_a_login_sessions_id_is_still_masked(rules, text, value):
     assert value in values(text, Pipeline(rules, None).detect(text))
+
+
+class _GuessAround:
+    """The model, flagging each given piece of a text as `kind`."""
+
+    def __init__(self, pieces, kind):
+        self.pieces, self.kind = pieces, kind
+
+    def detect(self, t):
+        return [Span(at, at + len(p), self.kind, 0.9, "pf-serve") for p in self.pieces if (at := t.find(p)) >= 0]
+
+
+# What the model's span may take in with a value a format rule found exactly, and not stand for: a
+# name and `=`, a flag's, a label and `: `, a sed's `s/`, a quote, an escape's or short flag's letter.
+_AROUND = [("val=", ""), ("email=", ""), ("user_email=", ""), ("--to=", ""), ("-e=", ""), ("email: ", ""),
+           ("to:", ""), ("'", "'"), ('"', '"'), ("s/", "/"), ("s/\\Q", "\\E"), ("b'", "'")]
+_EXACT = [("EMAIL", "sofia.marchetti@outlook.com", True), ("SECRET", "sk_live_" + "51Qa7Zb2Xc9Vd8Ue3Wf4Tg31xD", False),
+          ("SECRET", "ghp_Zq8vX2mN4pL7kR9tY3wB6cF1hJ5dG0sAe7Qw", False)]
+
+
+@pytest.mark.parametrize("kind, value, pii", _EXACT)
+@pytest.mark.parametrize("before, after", _AROUND)
+def test_a_guess_around_a_rules_find_gives_way_to_it(kind, value, pii, before, after):
+    """data-01 on Codex (Dec 1): `awk '{print "val=" $4}'` printed `val=<email>`; the email rule found the
+    address, the model took `val=` with it, and the placeholder stood for both. Whatever the name, flag,
+    label, quote or escape around it, the rule's span is the one masked."""
+    from keepmum.redact import Redactor
+    from keepmum.vault import Vault
+
+    text = f"2: len=27 {before}{value}{after} done"
+    r = Redactor(Pipeline(RulesDetector(), _GuessAround([f"{before}{value}{after}"], kind), pii=pii), Vault(b"k" * 32))
+    out = r.redact_text(text)
+    assert value not in out
+    assert [v for v in r.vault._values.values()] in ([value], [value.split("@")[0]]), r.vault._values

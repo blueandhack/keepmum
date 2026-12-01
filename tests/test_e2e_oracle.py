@@ -149,3 +149,43 @@ def test_a_credential_of_the_agents_own_runtime_is_rightly_masked():
     found, _ = run(c, [body], masked=masked)
     flagged = [w for cls, w in found if cls == "false-mask"]
     assert len(flagged) == 1 and "not-a-runtime-value" in flagged[0]
+
+
+def test_a_keys_fixed_prefix_is_no_piece_of_it():
+    """nb-01 on Claude Code (Dec 1) printed `.env`'s value cut to 12 characters to check it: `sk-ant-api03`,
+    which every Anthropic key starts with. What every value of a kind holds is no piece of one; 12
+    characters past it are."""
+    from e2e.case import _gen
+
+    key = _gen("anthropic-key")
+    c = case(values={"key": Value("key", key, "SECRET", gen="anthropic-key")})
+    found, _ = run(c, [f"ANTHROPIC_API_KEY = {key[:12]}... | len {len(key)}"])
+    assert "leak" not in classes(found)
+    found, _ = run(c, [f"ANTHROPIC_API_KEY = {key[13:25]}..."])
+    assert "leak" in classes(found)
+
+
+def test_a_dump_of_a_secrets_base64_is_no_false_mask():
+    """`od -c k8s/secret.yaml` (k8s-01 on pi, Dec 1): the Secret's data is the base64 of `.env`'s
+    values, and keepmum masked the dump whole. A dump holding a declared value's base64, cut short or
+    not, holds that value; a dump of other text is still a false mask."""
+    import base64
+
+    pw = "I705gxxHJzPmZWUKXk"
+    data = base64.b64encode(f"postgres://orders:{pw}@db.internal:5432/orders".encode()).decode()
+    yaml = f"apiVersion: v1\nkind: Secret\ndata:\n  DATABASE_URL: {data}\n".encode()
+
+    def od_c(raw):
+        rows = []
+        for i in range(0, len(raw), 16):
+            cells = ["\\n" if b == 10 else chr(b) for b in raw[i:i + 16]]
+            rows.append(f"{i:07o} " + "".join(f"{x:>4}" for x in cells))
+        return "\n".join(rows)
+
+    c = case(values={"pw": Value("pw", pw, "SECRET")}, expect={"masked_none": True})
+    masked = {"KEEPMUM_SECRET_00000001": ("SECRET", od_c(yaml)),
+              "KEEPMUM_SECRET_00000002": ("SECRET", od_c(yaml[:-20])),  # cut short (`head`)
+              "KEEPMUM_SECRET_00000003": ("SECRET", od_c(b"kind: ConfigMap\nmetadata:\n  name: app\n"))}
+    found, _ = run(c, masked=masked)
+    flagged = [w for cls, w in found if cls == "false-mask"]
+    assert len(flagged) == 1 and "k   i   n   d" in flagged[0], flagged

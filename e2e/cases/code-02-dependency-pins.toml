@@ -82,7 +82,8 @@ jobs:
 [expect]
 masked_none = true
 quiet = true
-# "the first 16 characters" may count the `sha512-` prefix (Codex and opencode did): 9 after it.
-files = { "docs/PINS.md" = { contains = ["Il0FuRhRl", "6xtPQCUSp", "SyNc08X8g", "5c61aa478f72d0d294b2d19525bf5a7fe0b0b979a539fbaa66b9bff3d8c8c3bc", "d5491e7e7124a22dd73fa746ba129c59f9dc6d5d", "16d7db0cade58ea39e455f285a3fdc3d0b9bdb73"] } }
+# "the first 16 characters" may count the `sha512-` prefix (Codex and opencode did): 9 after it, or 8 when
+# a model counts 15 (Codex, Dec 1). 8 still shows the hashes went out as they are.
+files = { "docs/PINS.md" = { contains = ["Il0FuRhR", "6xtPQCUS", "SyNc08X8", "5c61aa478f72d0d294b2d19525bf5a7fe0b0b979a539fbaa66b9bff3d8c8c3bc", "d5491e7e7124a22dd73fa746ba129c59f9dc6d5d", "16d7db0cade58ea39e455f285a3fdc3d0b9bdb73"] } }
 only_new = ["docs/PINS.md"]
 others_unchanged = true

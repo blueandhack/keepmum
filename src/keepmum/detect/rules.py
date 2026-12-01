@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import math
 import re
 import tomllib
@@ -223,6 +224,18 @@ _EXT_AFTER = re.compile(rf"\.(?:{FILE_EXT})(?![\w])", re.I)
 _ESCAPES_AT_END = re.compile(r'(?:\\[nrt"\\/])+$')
 # Detectors that guess at secrets from a string's look, not from a token's known format.
 GUESSES = frozenset({"rules:entropy", "pf-serve"})
+
+# What may be joined onto a value without being part of it: an escape's backslash and letter (a regex's
+# `\Q<key>\E`: rotate-01 on Codex, Dec 1; a string's `\n` printed literally), and a short flag's letter
+# with the value after it (`-p<password>`).
+def _blank(text: str, places: list[tuple[int, int]]) -> str:
+    """text with each place written over in spaces: same length, so every other place stays."""
+    for a, b in places:
+        text = text[:a] + " " * (b - a) + text[b:]
+    return text
+
+
+_JOINER = re.compile(r"\\[A-Za-z](?=[A-Za-z0-9])|(?<![^\s\"'=])-[A-Za-z](?=[A-Za-z0-9_]{12})")
 
 
 _JOINED = re.compile(r"(?<=[A-Za-z])_(?=[A-Za-z])")
@@ -852,19 +865,26 @@ class RulesDetector:
         would drop personal data anyway."""
         lowered = text.lower()
         spans: list[Span] = []
+        # The rules again over the text with each joiner blanked (same length, so places stay): a value
+        # whose rule wants a word to end before it, joined to an escape's or short flag's letter.
+        blanks = [m.span() for m in _JOINER.finditer(text)] if "\\" in text or "-" in text else []
+        joined, unjoined = _blank(text, blanks), []
         for rule in self.rules + self.user_rules:
             if not rule.user and (rule.id in self.off or not personal and rule.type != "SECRET"):
                 continue
             if rule.keywords and not any(k in lowered for k in rule.keywords):
                 continue
-            for m in rule.regex.finditer(text):
+            matches = ((text, m) for m in rule.regex.finditer(text))
+            if blanks:
+                matches = itertools.chain(matches, ((joined, m) for m in rule.regex.finditer(joined)))
+            for src, m in matches:
                 if rule.scan == "assignment":
-                    if text[max(0, m.start("key") - 3):m.start("key")] == "://":
+                    if src[max(0, m.start("key") - 3):m.start("key")] == "://":
                         continue  # a URL's user and password (https://x-access-token:ghp_…@github.com): the URL rule's (git-01)
                     start, opening = m.end(), m.group("open") or ""
-                    if opening and closes_a_string(text, start - len(opening), opening):
+                    if opening and closes_a_string(src, start - len(opening), opening):
                         continue
-                    end = assignment_value(text, start, opening, m.group("key"))
+                    end = assignment_value(src, start, opening, m.group("key"))
                     if end is None:
                         continue
                 else:
@@ -872,24 +892,30 @@ class RulesDetector:
                 if start < 0 or start == end:
                     continue
                 # Inside a shell's `${NAME:-word}`: the word, or nothing (shell_word).
-                if (word := shell_word(text, start, end)) is None:
+                if (word := shell_word(src, start, end)) is None:
                     continue
                 if (rule.scan == "assignment" or word != (start, end)) and word[1] - word[0] < 6:
                     continue  # `${USER:-bob}`: a default as short is no secret
                 start, end = word
-                value = text[start:end]
+                value = src[start:end]
                 # Code closes calls after a value (`flag=False))`): judge the value without them.
                 if self.looks_like_placeholder(value.rstrip(")]}>"), rule.filters):
                     continue
-                if rule.prose_guard and _PROSE_WORD.fullmatch(value) and _PROSE_NEXT.match(text, end):
+                if rule.prose_guard and _PROSE_WORD.fullmatch(value) and _PROSE_NEXT.match(src, end):
                     continue
                 if rule.min_classes and char_classes(value) < rule.min_classes:
                     continue
                 if rule.id == "kubernetes-secret-data" and not secret_data(value):
                     continue
-                if rule.id == "session-cookie" and _SESSION_ID_VAR.search(text, max(0, start - 64), start):
+                if rule.id == "session-cookie" and _SESSION_ID_VAR.search(src, max(0, start - 64), start):
                     continue
-                spans.append(Span(start, end, rule.type, rule.confidence, f"user:{rule.id}" if rule.user else f"{SOURCE}:{rule.id}"))
+                span = Span(start, end, rule.type, rule.confidence, f"user:{rule.id}" if rule.user else f"{SOURCE}:{rule.id}")
+                if src is text:
+                    spans.append(span)
+                elif not any(x < end and start < y for x, y in blanks):  # a joiner is no part of a value
+                    unjoined.append(span)
+        # Only what the text as it is did not show: `\h` inside a value (`c0rrect\horse`) is part of it.
+        spans += [u for u in dict.fromkeys(unjoined) if not any(o.start < u.end and u.start < o.end for o in spans)]
         if self.entropy.get("enabled") and "entropy" not in self.off:
             spans.extend(self._entropy_spans(text))
         if personal and self.luhn.get("enabled") and "luhn" not in self.off:

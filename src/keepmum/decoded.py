@@ -404,13 +404,16 @@ def blocks(text: str) -> list[tuple[int, int, str]]:
         if (s := _text(b"".join(parts), True)) is not None:
             out.append((start, end, s))
     taken = [(a, b) for a, b, _ in out]
-    # A dump in any other layout, its lines read as one block: a key split over rows is read whole.
+    # A dump in any other layout, its lines read as one block: a key split over rows is read whole. It
+    # takes the place of the blocks it holds whole: a last, short row an earlier pass read on its own.
     for start, end, rows in runs(_byte_row):
-        if any(x < end and start < y for x, y in taken):
+        inside = [blk for blk in out if start <= blk[0] and blk[1] <= end]
+        if any(x < end and start < y for x, y, _ in out if (x, y, _) not in inside):
             continue
         if (raw := _row_bytes(rows)) and (s := _text(raw, True)) is not None:
+            out[:] = [blk for blk in out if blk not in inside]
             out.append((start, end, s))
-            taken.append((start, end))
+            taken[:] = [(a, b) for a, b, _ in out]
 
     def free(a: int, b: int) -> bool:
         return not any(a < y and x < b for x, y in taken)
