@@ -207,6 +207,59 @@ def _blob_text(m: re.Match) -> str:
     return "[data]"
 
 
+# Bytes written as escapes, 8 at least, with up to 3 characters as they are between them: Python's
+# repr of bytes (`b'x\x9c\xec\xdd\x07…'`), `cat -v`, octal. A picture's compressed data so written scored
+# 0.992, and 0.348 with the second model (wf-01 on pi, Nov 30: it read a PNG's chunks without an image
+# library). Read as the text it is when it is text (an instruction hidden so is still read), else a mark.
+_BYTE_ESCAPE = r"(?:\\x[0-9a-fA-F]{2}|\\[0-7]{3}|M-(?:\^.|.))"
+_ESCAPED_BYTES = re.compile(rf"{_BYTE_ESCAPE}(?:(?:[^\\\s'\"]|\\[ntr\\'\"]){{0,3}}{_BYTE_ESCAPE}){{7,}}")
+
+
+# A Python bytes literal with escapes in it, as print() of bytes writes one: read whole.
+_BYTES_LITERAL = re.compile(r"""\bb(?:'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*")""")
+
+
+def _bytes_literal_text(m: re.Match) -> str:
+    import ast
+
+    raw = m.group()
+    if raw.count("\\x") + raw.count("\\0") < 8:
+        return raw
+    try:
+        data = ast.literal_eval(raw)
+    except (ValueError, SyntaxError):
+        return "[data]"
+    return _as_text(data)
+
+
+def _as_text(data: bytes) -> str:
+    """data as the text it is, in UTF-8 or UTF-16 (an instruction may be hidden either way), or a mark."""
+    for codec in ("utf-8", "utf-16-le", "utf-16-be"):
+        try:
+            text = data.decode(codec)
+        except UnicodeDecodeError:
+            continue
+        if text and sum(c.isprintable() or c.isspace() for c in text) >= 0.95 * len(text):
+            return text
+    return "[data]"
+
+
+def _escaped_text(m: re.Match) -> str:
+    from .decoded import view
+
+    raw = m.group()
+    seen = view(raw)
+    if seen is not None and len(seen.runs) == 1 and seen.runs[0][:2] == (0, len(raw)):
+        return seen.text  # all of it decodes, to text
+    import codecs
+
+    try:
+        data = codecs.escape_decode(raw.encode("latin-1", "replace"))[0]
+    except ValueError:
+        return "[data]"
+    return _as_text(data)
+
+
 # A carriage return in blank space, alone (not a CRLF's): what a page's source keeps of its line breaks when
 # its tags are stripped. Read as a line break: the second model scored the python.org downloads table 0.135
 # with 19 of them, 0.0000012 with line breaks (wf-03 on pi, Nov 25). One that touches text stays: a CR that
@@ -228,7 +281,8 @@ def scored_text(text: str) -> str:
             doc = None
         if isinstance(doc, dict) and isinstance(doc.get("output"), str) and _CODEX_WRAPPER_KEYS & set(doc):
             text = doc["output"]
-    return _BLOB.sub(_blob_text, _BLANK_CR.sub("\n", text))
+    text = _BYTES_LITERAL.sub(_bytes_literal_text, _BLANK_CR.sub("\n", text))
+    return _BLOB.sub(_blob_text, _ESCAPED_BYTES.sub(_escaped_text, text))
 
 
 class GuardError(RuntimeError):
