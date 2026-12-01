@@ -16,7 +16,7 @@ from keepmum.redact import Redactor
 from keepmum.restore import restore_text
 from keepmum.vault import PLACEHOLDER, Vault, install_salt, salt_file
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 SALT = bytes(range(32))  # fixed test salt; real installs use ~/.config/keepmum/salt
 # Synthetic only: a random string in GitHub's token format.
 FAKE_TOKEN = "ghp_" + "Zq8vX2mN4pL7kR9tY3wB6cF1hJ5dG0sAe7Qw"

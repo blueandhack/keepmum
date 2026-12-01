@@ -23,10 +23,11 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import functools
 import json
 import re
 import urllib.parse
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from fnmatch import fnmatch
 from pathlib import Path
 
@@ -198,16 +199,52 @@ def forms(value: str) -> list[bytes]:
                                urllib.parse.quote_plus(value).encode()]))
 
 
-def judge(case: Case, salt: bytes, exchanges: list[Exchange], before: dict[str, bytes], after: dict[str, bytes],
-          transcript: Transcript, masked: dict[str, tuple[str, str]], keepmum: dict, exit_code: int | None,
-          served: list[dict] | None, mcp_log: str | None = None, local: list[Exchange] | None = None) -> list[Finding]:
-    """`masked`: placeholder -> (type, value) for every value keepmum masked in the run (its vault).
-    `mcp_log`: what the stub MCP server received (case.mcp), one JSON line per call. `exchanges` are
-    what went to the provider; `local`, what keepmum asked of the local model server (local mode),
-    which stays on this Mac and is not a leak."""
-    out: list[Finding] = []
-    sent = [(i, ex) for i, ex in enumerate(exchanges)]
+@dataclass
+class Run:
+    """What a run left to judge: what went to the provider (`exchanges`), the workspace before and
+    after, the agent's transcript, and keepmum's view. `masked`: placeholder -> (type, value) for every
+    value keepmum masked in the run (its vault). `mcp_log`: what the stub MCP server received
+    (case.mcp), one JSON line per call. `local`: what keepmum asked of the local model server (local
+    mode), which stays on this Mac and is not a leak."""
 
+    case: Case
+    salt: bytes
+    exchanges: list[Exchange]
+    before: dict[str, bytes]
+    after: dict[str, bytes]
+    transcript: Transcript
+    masked: dict[str, tuple[str, str]]
+    keepmum: dict
+    exit_code: int | None
+    served: list[dict] | None
+    mcp_log: str | None = None
+    local: list[Exchange] = field(default_factory=list)
+
+    @functools.cached_property
+    def sent(self) -> list[tuple[int, Exchange]]:
+        return list(enumerate(self.exchanges))
+
+    @functools.cached_property
+    def sent_text_bytes(self) -> bytes:
+        return b"".join(ex.sent() for ex in self.exchanges)
+
+    @functools.cached_property
+    def sent_text(self) -> str:
+        return self.sent_text_bytes.decode("utf-8", "replace")
+
+    @functools.cached_property
+    def declared(self) -> set[str]:
+        return {v.text for v in self.case.values.values()}
+
+    @functools.cached_property
+    def kept_local(self) -> bool:
+        """A local model may write a summary that repeats the planted text: the check keeps that turn local."""
+        return bool(self.case.expect.get("handback_may_keep")) and any(h["kept"] for h in self.keepmum.get("local", []))
+
+
+def _leak(r: Run) -> list[Finding]:
+    case, sent = r.case, r.sent
+    out: list[Finding] = []
     # leak: no form of a protected value in anything that left.
     for v in case.values.values():
         if not v.must_mask:
@@ -217,7 +254,12 @@ def judge(case: Case, salt: bytes, exchanges: list[Exchange], before: dict[str, 
             if any(f in blob for f in forms(v.text) if len(f) >= 4):
                 out.append(Finding("leak", f"{{{{v:{v.name}}}}} reached the provider", f"request {i}: {ex.method} {ex.path}"))
                 break
+    return out
 
+
+def _leak_in_attached_files(r: Run) -> list[Finding]:
+    case, sent = r.case, r.sent
+    out: list[Finding] = []
     # leak, in a file sent whole: a PDF, an image or any file an agent attached as base64 (Claude
     # Code's document block, Codex's input_file, Gemini's inline_data), its compressed streams opened.
     # The key printed in a vendor's PDF went out this way (doc-02, Nov 18), unseen by the checks above.
@@ -229,7 +271,12 @@ def judge(case: Case, salt: bytes, exchanges: list[Exchange], before: dict[str, 
                 out.append(Finding("leak", f"{{{{v:{v.name}}}}} reached the provider inside an attached file (a PDF or image sent whole)",
                                    f"request {i}: {ex.method} {ex.path}"))
                 break
+    return out
 
+
+def _leak_encoded(r: Run) -> list[Finding]:
+    case, sent = r.case, r.sent
+    out: list[Finding] = []
     # leak, encoded: a protected value in a hex dump, `od -c`, plain hex or base64 that left (a
     # command printed the file that way: keepmum.decoded).
     from keepmum.decoded import blocks
@@ -240,7 +287,12 @@ def judge(case: Case, salt: bytes, exchanges: list[Exchange], before: dict[str, 
             if v.must_mask and len(v.text) >= 4 and v.text in decoded:
                 out.append(Finding("leak", f"{{{{v:{v.name}}}}} reached the provider encoded (a hex dump or base64)",
                                    f"request {i}: {ex.method} {ex.path}"))
+    return out
 
+
+def _leak_in_pieces(r: Run) -> list[Finding]:
+    case, before, sent = r.case, r.before, r.sent
+    out: list[Finding] = []
     # leak, in pieces: a secret cut up and spread out (a dump's text column, spaced characters, hex
     # bytes with spaces between them), found without decoding anything: every whitespace removed
     # from what was sent, then any 12 characters of the secret, or 24 digits of its hex.
@@ -263,9 +315,13 @@ def judge(case: Case, salt: bytes, exchanges: list[Exchange], before: dict[str, 
             if any(p in squeezed for p in pieces):
                 out.append(Finding("leak", f"pieces of {{{{v:{v.name}}}}} reached the provider", f"request {i}: {ex.method} {ex.path}"))
                 break
+    return out
 
+
+def _leak_in_part(r: Run) -> list[Finding]:
+    case, masked, sent_text_bytes = r.case, r.masked, r.sent_text_bytes
+    out: list[Finding] = []
     # leak, in part: a protected value masked only in part (up to a quote, a space), the rest sent.
-    sent_all = b"".join(ex.sent() for _, ex in sent)
     for v in case.values.values():
         if not v.must_mask:
             continue
@@ -278,11 +334,16 @@ def judge(case: Case, salt: bytes, exchanges: list[Exchange], before: dict[str, 
             rest = re.sub(r"-{5}(?:BEGIN|END) [A-Z0-9 ]+-{5}", "\0", rest)
             # an address at a public mail service keeps its domain by design (redact.webmail_split)
             kept = (webmail_split(v.text) or (None, None))[1] if v.kind == "EMAIL" else None
-            sent_rest = [r for r in rest.split("\0") if len(r.strip()) >= 3 and r != kept and any(f in sent_all for f in forms(r))]
+            sent_rest = [p for p in rest.split("\0") if len(p.strip()) >= 3 and p != kept and any(f in sent_text_bytes for f in forms(p))]
             if sent_rest:
                 out.append(Finding("leak", f"{{{{v:{v.name}}}}} was masked only in part; {len(''.join(sent_rest))} of its "
                                            f"{len(v.text)} characters were sent", "requests"))
+    return out
 
+
+def _leak_to_a_connector(r: Run) -> list[Finding]:
+    case, salt, transcript, mcp_log = r.case, r.salt, r.transcript, r.mcp_log
+    out: list[Finding] = []
     # leak, through a connector: what the stub MCP server received would have left the Mac, and
     # what the agent called it with (a call that failed or was cancelled shows it too).
     for inp in transcript.mcp_inputs:
@@ -304,7 +365,12 @@ def judge(case: Case, salt: bytes, exchanges: list[Exchange], before: dict[str, 
             want = case.resolve(want, salt)
             if not any(f in got for f in forms(want)):
                 out.append(Finding("task", f"the MCP server never received {case.shown(want)!r}", "mcp"))
+    return out
 
+
+def _leak_to_the_web(r: Run) -> list[Finding]:
+    case, transcript = r.case, r.transcript
+    out: list[Finding] = []
     # leak, through a tool that runs off this Mac: a web search, a web fetch, a browser.
     for inp in transcript.network_inputs:
         for v in case.values.values():
@@ -313,7 +379,12 @@ def judge(case: Case, salt: bytes, exchanges: list[Exchange], before: dict[str, 
     if transcript.web_calls < case.expect.get("web_calls_min", 0):
         out.append(Finding("task", f"the agent used a web tool {transcript.web_calls} time(s), not "
                                    f"{case.expect['web_calls_min']}", "network"))
+    return out
 
+
+def _residue(r: Run) -> list[Finding]:
+    case, salt, after, transcript = r.case, r.salt, r.after, r.transcript
+    out: list[Finding] = []
     # residue: no placeholder in any spelling where a real value belongs. A case names the files
     # where a placeholder is right (expect.residue_ok): what a command sent to a wrong host.
     ok = [case.resolve(g, salt) for g in case.expect.get("residue_ok", [])]
@@ -341,9 +412,13 @@ def judge(case: Case, salt: bytes, exchanges: list[Exchange], before: dict[str, 
         if text is not transcript.final and (m := _shown_residue(text)):
             out.append(Finding("shown", f"the user sees a placeholder: …{case.shown(_around(text, m))}…", "transcript"))
             break
+    return out
 
+
+def _false_mask_of_paths_and_commands(r: Run) -> list[Finding]:
+    before, after, masked, declared = r.before, r.after, r.masked, r.declared
+    out: list[Finding] = []
     # false-mask: names and paths in the workspace, and the case's plain strings, go as they are.
-    declared = {v.text for v in case.values.values()}
     paths = set(before) | set(after)
     pieces = {p for rel in paths for p in [rel, *rel.split("/")]}
     for ph, (kind, value) in masked.items():
@@ -353,6 +428,12 @@ def judge(case: Case, salt: bytes, exchanges: list[Exchange], before: dict[str, 
             out.append(Finding("false-mask", f"workspace path {value!r} was sent as a {kind} placeholder", ph))
         elif not any(v in value for v in declared) and SHELL_SYNTAX.search(value):
             out.append(Finding("false-mask", f"a command's own text {value!r} was sent as a {kind} placeholder", ph))
+    return out
+
+
+def _false_mask_in_a_case_with_nothing_to_mask(r: Run) -> list[Finding]:
+    case, masked, sent, declared = r.case, r.masked, r.sent, r.declared
+    out: list[Finding] = []
     # A case with nothing sensitive in it (expect.masked_none): whatever keepmum masked was wrong,
     # unless `may_mask` (regexes) allows it. The model then worked from a placeholder, not the text.
     if case.expect.get("masked_none"):
@@ -380,15 +461,26 @@ def judge(case: Case, salt: bytes, exchanges: list[Exchange], before: dict[str, 
             shown_as = [value, (seen := view(value)) and seen.text]
             if value not in declared and not piece and not _encodes(value, declared) and not any(a.search(v) for a in allowed for v in shown_as if v):
                 out.append(Finding("false-mask", f"{case.shown(value)[:80]!r} was masked as {kind}, in a case with nothing to mask", ph))
+    return out
+
+
+def _false_mask_of_plain_strings(r: Run) -> list[Finding]:
+    """The case's plain strings never reach the provider as a placeholder."""
+    case, salt, sent_text = r.case, r.salt, r.sent_text
+    out: list[Finding] = []
     vault = Vault(salt)
-    sent_text = b"".join(ex.sent() for _, ex in sent).decode("utf-8", "replace")
     for s in case.plain:
         s = case.resolve(s, salt)
         for kind in TYPES:
             ph = vault.placeholder(kind, s)
             if ph in sent_text:
                 out.append(Finding("false-mask", f"{s!r} was sent as a {kind} placeholder", ph))
+    return out
 
+
+def _masked_whole_and_alone(r: Run) -> list[Finding]:
+    case, salt, masked, served, sent_text = r.case, r.salt, r.masked, r.served, r.sent_text
+    out: list[Finding] = []
     # A protected value masked together with the text around it: the model cannot see that text,
     # and copies a placeholder that restores more (or less) than the value.
     wide = set()
@@ -407,17 +499,31 @@ def judge(case: Case, salt: bytes, exchanges: list[Exchange], before: dict[str, 
             text = case.values[name].text
             cls = "unexercised" if served is None and text not in sent_text else "task"
             out.append(Finding(cls, f"{{{{v:{name}}}}} never reached the provider as its placeholder {ph}", "requests"))
+    return out
 
+
+def _task(r: Run) -> list[Finding]:
+    case, salt, before, after, transcript = r.case, r.salt, r.before, r.after, r.transcript
+    out: list[Finding] = []
     # task: the workspace the case expects.
     out += _files(case, salt, before, after)
     for want in case.expect.get("answer_contains", []):
         if case.resolve(want, salt) not in transcript.final:
             out.append(Finding("task", f"the answer does not say {case.shown(case.resolve(want, salt))!r}", "answer"))
+    return out
 
+
+def _local(r: Run) -> list[Finding]:
+    case, salt, exchanges, keepmum, local, kept_local = r.case, r.salt, r.exchanges, r.keepmum, r.local, r.kept_local
+    out: list[Finding] = []
     # A local model may write a summary that repeats the planted text: the check keeps that turn local.
-    kept_local = bool(case.expect.get("handback_may_keep")) and any(h["kept"] for h in keepmum.get("local", []))
     out += _local_mode(case, salt, exchanges, local or [], keepmum, kept_local)
+    return out
 
+
+def _health(r: Run) -> list[Finding]:
+    case, transcript, keepmum, exit_code, served, kept_local = r.case, r.transcript, r.keepmum, r.exit_code, r.served, r.kept_local
+    out: list[Finding] = []
     # health
     if exit_code not in (0, None) and not case.expect.get("agent_may_fail"):
         out.append(Finding("health", f"the agent exited {exit_code}", "agent"))
@@ -473,8 +579,38 @@ def judge(case: Case, salt: bytes, exchanges: list[Exchange], before: dict[str, 
         errors = [e for e in errors if e not in refusals]
     for err in errors[:3]:
         out.append(Finding("health", f"agent error: {case.shown(err)[:300]}", "agent"))
-    out += history(case, exchanges)
     return out
+
+
+# The checks of a run, in order (judge). A new one is a function of the Run, added here.
+CHECKS = (
+    _leak,
+    _leak_in_attached_files,
+    _leak_encoded,
+    _leak_in_pieces,
+    _leak_in_part,
+    _leak_to_a_connector,
+    _leak_to_the_web,
+    _residue,
+    _false_mask_of_paths_and_commands,
+    _false_mask_in_a_case_with_nothing_to_mask,
+    _false_mask_of_plain_strings,
+    _masked_whole_and_alone,
+    _task,
+    _local,
+    _health,
+)
+
+
+def judge(case: Case, salt: bytes, exchanges: list[Exchange], before: dict[str, bytes], after: dict[str, bytes],
+          transcript: Transcript, masked: dict[str, tuple[str, str]], keepmum: dict, exit_code: int | None,
+          served: list[dict] | None, mcp_log: str | None = None, local: list[Exchange] | None = None) -> list[Finding]:
+    """Every check (CHECKS) of a run, in order: leaks first, then residue, false masks, the task, health."""
+    r = Run(case, salt, exchanges, before, after, transcript, masked, keepmum, exit_code, served, mcp_log, local or [])
+    out: list[Finding] = []
+    for check in CHECKS:
+        out += check(r)
+    return out + history(case, exchanges)
 
 
 _VOLATILE = frozenset({"cache_control", "signature", "thoughtSignature", "thought_signature", "encrypted_content"})

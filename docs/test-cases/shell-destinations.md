@@ -2,7 +2,7 @@
 
 The feature (`src/keepmum/destinations.py`, used by `restore.tool_values`): a token whose detection rule names its issuer stays a placeholder in a shell command that would send it to a host the issuer does not use. Everything else in a shell command is restored as before.
 
-All automated cases are in `tests/test_destinations.py` (55 tests): `.venv/bin/python -m pytest tests/test_destinations.py`. In the tables, `<gh>` is a masked GitHub token, and "kept" means the command keeps the placeholder.
+All automated cases are in `tests/masking/test_destinations.py` (55 tests): `.venv/bin/python -m pytest tests/masking/test_destinations.py`. In the tables, `<gh>` is a masked GitHub token, and "kept" means the command keeps the placeholder.
 
 ## 1. Which hosts a command names
 

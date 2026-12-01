@@ -134,7 +134,7 @@ def resolve(m, vault: Vault) -> tuple[str, str | None, str]:
 
 def _in_json_string(text: str):
     """A test for positions inside a string of text, when text is one JSON document: a value put
-    back there is JSON-escaped, as it was before it was masked (redact.py keeps values unescaped)."""
+    back there is JSON-escaped, as it was before it was masked (the Redactor keeps values unescaped)."""
     from .encode import json_strings
 
     strings = json_strings(text) if text.lstrip()[:1] in ("{", "[") and PLACEHOLDER.search(text) else None

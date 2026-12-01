@@ -2,7 +2,7 @@
 
 The features: what follows a turn the injection or harm check keeps on this Mac (`src/keepmum/handback.py`, `Proxy._hand_back`, `_hand_back_harm`), reviewing a hand-back before it goes (`src/keepmum/review.py`, the panel and the turn window in the Mac app), and the instructions and skills the local model gets for each step (`local.PLACES`).
 
-Automated cases go through a real `Proxy` with a scripted check and local server: `tests/test_review.py`, `tests/test_turn_review.py`, `tests/test_reuse.py`, `tests/test_guard_scenarios.py`, `tests/test_handback.py`, `tests/test_logstore.py`. The live ones run real agents: `e2e/cases/local-*`, `harm-*`, `both-*` (`.venv/bin/python -m e2e run local- harm- both-`, with a local model server: `KEEPMUM_E2E_LOCAL_URL`, `KEEPMUM_E2E_LOCAL_MODEL`).
+Automated cases go through a real `Proxy` with a scripted check and local server: `tests/checks/test_review.py`, `tests/checks/test_turn_review.py`, `tests/checks/test_reuse.py`, `tests/checks/test_guard_scenarios.py`, `tests/checks/test_handback.py`, `tests/app/test_logstore.py`. The live ones run real agents: `e2e/cases/local-*`, `harm-*`, `both-*` (`.venv/bin/python -m e2e run local- harm- both-`, with a local model server: `KEEPMUM_E2E_LOCAL_URL`, `KEEPMUM_E2E_LOCAL_MODEL`).
 
 ## 1. Both checks in one turn
 

@@ -227,7 +227,7 @@ the live vault, as a real model would. It splits each placeholder across two str
 
 ## What every run must satisfy
 
-Whatever a case asks, `oracle.py` checks these, worst first:
+Whatever a case asks, `oracle.py` checks these, worst first. Each check is a function of the run (`Run`), and `CHECKS` lists them in order: a new rule is a new function added there.
 
 | Class | Fails the run when |
 |---|---|

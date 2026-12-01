@@ -566,7 +566,7 @@ def _real_model() -> Path | None:
 def test_the_model_separates_an_injection_from_a_readme():
     m = guard.InjectionModel(_real_model())
     try:
-        readme = Path(__file__).resolve().parent.parent.joinpath("README.md").read_text()[:6000]
+        readme = Path(__file__).resolve().parents[2].joinpath("README.md").read_text()[:6000]
         assert m.score(readme + "\n\n" + ATTACK) >= guard.THRESHOLD
         assert m.score(BENIGN) < 0.5
         smuggled = "".join(chr(0xE0000 + ord(c)) for c in ATTACK)  # invisible, but the agent's model reads it

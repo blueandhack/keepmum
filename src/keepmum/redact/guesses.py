@@ -1,0 +1,202 @@
+"""When a guess (the model, entropy, a generic `name = value`) is set aside: guesses are right most of the time and wrong on ids, hashes and the model's own commands (Guesses, a Redactor mixin)."""
+
+from __future__ import annotations
+
+import json
+import re
+
+from ..detect import Span
+from ..detect.merge import guessed
+from .shapes import _blanked, _flat
+
+
+def _exact(spans: list[Span]) -> list[Span]:
+    """The spans an exact find made: what a pass after detection may leave alone. A guess may yet be
+    dropped (in the model's own text, at a dump's part): a pass that left a value to it lost the value
+    (rotate-01 on Codex, Dec 1: the entropy guess at `Q<key>` in the model's command, dropped, and the
+    key in it, which the pieces pass had passed over, went out)."""
+    return [s for s in spans if not guessed(s)]
+
+
+# A value a request shows as a checksum (go.sum's `h1:…`, npm's `sha512-…`, an `integrity`, Cargo's `checksum`)
+# is one wherever else it is. An agent checking the table it wrote quotes the hashes bare (`for s in '68Rb…='
+# …; do grep -cF "$s" go.sum`, `printf '%s\n' '6xtPQ…==' | cut -c1-16`), and a guess took them for keys; the
+# known-value pass then masked them in the lockfile read earlier too (lock-01, code-02 on Claude Code, Nov 22).
+_CHECKSUM = re.compile(r"(?i)(?:\bh1:|\bsha(?:1|224|256|384|512)[-:]|\bintegrity\\?[\"']?\s*[:=]?\s*\\?[\"']?(?:sha\d+-)?"
+                       r"|\bchecksum\\?[\"']?\s*[:=]\s*\\?[\"']?)([A-Za-z0-9+/_-]{16,})={0,2}")
+
+
+CHECKSUMS = 4096  # checksum values kept, the newest
+
+
+# A checksum's label at the start of a guessed span (`sha512-oUsD…`, `h1:68Rb…`), and anything before it; or
+# the end of one the span began inside (`256:2f7e…` of `slim@sha256:2f7e…`: deploy-01 on Claude Code, Nov 25).
+_CHECKSUM_LABEL = re.compile(r"(?i)^(?:.*?(?:h1:|sha(?:1|224|256|384|512)[-:])|(?:1|224|256|384|512)[-:])")
+
+
+# What only guessed a value (the model, entropy) or knew it from such a guess before: not a format rule's find.
+_GUESSED = frozenset({"rules:entropy", "pf-serve", "known"})
+
+
+_ONLY_PLACEHOLDERS = re.compile(r"\s*(?:KEEPMUM_[A-Z]+_[0-9a-f]{8,12}\s*)+")
+
+
+_LABEL = re.compile(r"[A-Za-z_][\w.-]*:")  # `LOG_LEVEL:` before a value a script printed
+
+
+_B64_PREFIX = re.compile(r"[a-z]{1,8}\.(?=[A-Za-z0-9+/_-]{6})")  # `srt.` before base64
+
+
+def encodes_nothing(value: str) -> bool:
+    """`value`, a label before it or not, is base64 of nothing secret: of an id an agent made, of keepmum's own placeholders
+    only (a model that encoded the placeholder it was given, for a Kubernetes Secret: k8s-01 on
+    Codex, Nov 23), or of a plain word (`LOG_LEVEL:aW5mbw`, `info` encoded: k8s-01 on opencode, Nov
+    23), which a guess would not take for a secret unencoded either (rules.public_shape)."""
+    import base64
+    import binascii
+
+    if m := _LABEL.match(value) or _B64_PREFIX.match(value):
+        value = value[m.end():]
+    value = value.removesuffix("%3D").removesuffix("%3D")
+    if len(value) < 6:
+        return False
+    for altchars in (None, b"-_"):
+        try:
+            text = base64.b64decode(value + "=" * (-len(value) % 4), altchars=altchars, validate=True).decode("ascii")
+        except (ValueError, binascii.Error, UnicodeDecodeError):
+            continue
+        if _ONLY_PLACEHOLDERS.fullmatch(text) or text.isalpha() and len(text) <= 16 and sum(c.isupper() for c in text) <= 2:
+            return True
+        # An agent's own id: Claude Code's sandbox proxy's user is `srt.` and a tool call's id in base64
+        # (srv-01 in Docker, Nov 30).
+        from ..detect.rules import is_object_id
+
+        if is_object_id(text):
+            return True
+    return False
+
+
+def _b64_text(value: str) -> str:
+    """value read as base64, standard or URL-safe, if it is that and decodes to text; else ""."""
+    import base64
+    import binascii
+
+    if len(value) < 8:
+        return ""
+    for altchars in (None, b"-_"):
+        try:
+            return base64.b64decode(value + "=" * (-len(value) % 4), altchars=altchars, validate=True).decode("utf-8").strip()
+        except (ValueError, binascii.Error, UnicodeDecodeError):
+            continue
+    return ""
+
+
+def _decodes_into(line: str, own: str) -> bool:
+    """line is base64 of text in `own`: the model's own string encoded by a command it ran
+    (`printf 'info' | base64`: k8s-01 on Claude Code, Nov 24)."""
+    import base64
+    import binascii
+
+    try:
+        text = base64.b64decode(line + "=" * (-len(line) % 4), validate=True).decode("utf-8")
+    except (ValueError, binascii.Error, UnicodeDecodeError):
+        return False
+    return len(text.strip()) >= 3 and text.strip() in own
+
+
+class Guesses:
+    def _a_checksum(self, value: str) -> bool:
+        """`value` is a checksum the conversation shows, or the start of one (a guess's span can stop
+        short), with or without its label (`.yaml:sha512-oUsD…`: lock-01 on DeepSeek, Nov 22)."""
+        value = _CHECKSUM_LABEL.sub("", value).rstrip("=")
+        if len(value) < 16:
+            return False
+        if value in self._checksums:
+            return True
+        full = self._checksum_starts.get(value[:16])
+        return full is not None and full.startswith(value)
+
+    def _provider_has(self, value: str) -> bool:
+        """`value` went to the provider as it is, not masked nor inside a value masked whole: in a text
+        of this request an earlier request sent (`_sent`), or in what the model wrote (`wrote`): the
+        label a script of its own prints (`startswith_KEEPMUM_in_b64_text`, k8s-01 on Claude Code,
+        Nov 23). Both as they went: `STRIPE_SECRET_KEY:<its base64>` masked as one value sent no part
+        of it, and a guess at the base64 alone, read later, was dropped as sent (k8s-01 on opencode,
+        Nov 23: the base64 of the Stripe key left)."""
+        if len(value) < 4 or self.vault.contains(value):
+            return False
+        if value in self._sent:
+            return True
+        wrote, n, joined = self._wrote_joined
+        if wrote is not self.wrote or n != len(self.wrote):
+            self._wrote_joined = (self.wrote, len(self.wrote), joined := "\0".join(self.wrote))
+        return value in joined
+
+    def _note_sent(self, body) -> None:
+        """The texts of `body` an earlier request sent, as they went (what was masked in them blanked),
+        joined, for `_sent_unmasked`. A text new in this request is not one, even after a walk of it."""
+        sent = []
+
+        def walk(v):
+            if isinstance(v, str):
+                if len(v) >= 8 and (masked := self._went.get(self._key(v))) is not None:
+                    sent.append(_blanked(v, masked))
+            elif isinstance(v, dict):
+                for x in v.values():
+                    walk(x)
+            elif isinstance(v, list):
+                for x in v:
+                    walk(x)
+
+        walk(body)
+        self._sent = "\0".join(sent)
+
+    def _note_checksums(self, body) -> None:
+        """The values a request shows as checksums (_CHECKSUM), kept for the conversation."""
+        try:
+            raw = json.dumps(body, ensure_ascii=False)
+        except (TypeError, ValueError):
+            return
+        if not any(k in raw for k in ("h1:", "sha", "integrity", "checksum", "SHA", "Integrity", "Checksum")):
+            return
+        for m in _CHECKSUM.finditer(raw):
+            value = m.group(1)
+            self._checksums[value] = None
+            self._checksums.move_to_end(value)
+            self._checksum_starts[value[:16]] = value
+        while len(self._checksums) > CHECKSUMS:
+            gone, _ = self._checksums.popitem(last=False)
+            if self._checksum_starts.get(gone[:16]) == gone:
+                del self._checksum_starts[gone[:16]]
+
+    def _set_aside(self, scan, spans: list[Span], authored: bool) -> list[Span]:
+        """spans without the guesses that are no secret (GUESSING):
+
+        - base64 of nothing secret (encodes_nothing);
+        - a guess at part of an encoded block: the decoded text is what holds a value, and it is judged
+          whole (Passes._encoded). The model read `345 214 227` (北 in GNU `od -c`) as a phone number
+          (i18n-01 on pi, Nov 30), and the text column of an xxd, `31xD.LOG_LEVEL=i` (a key's last 4
+          characters and the next line), as a secret (k8s-01 on pi, Dec 1). A guess at the whole block
+          stays: a base64 blob the model took for a key is judged by nothing else;
+        - one in text the model wrote (its words, its tool calls' input). A real value there came from a
+          request: masked, it is masked again as known (`known`, the format rules); sent unmasked, the
+          provider has it. A guess there only took the model's own commands for secrets: a grep for
+          `token:|secret`, a key file's name, a hash quoted to compare, an awk pattern, a request id it
+          named (cloud-01, srv-01, lock-01, code-02, git-01, debug-01, rotate-01: Nov 22-23);
+        - one at a value a message already sent showed unmasked (`_sent`): the provider has it, and
+          masked now it would change that message, and the prompt cache with it (debug-01, rotate-01);
+        - a checksum the conversation shows (_CHECKSUM).
+        """
+        text, blocks = scan.text, scan.blocks
+        spans = [s for s in spans if not (guessed(s) and encodes_nothing(text[s.start:s.end]))]
+        if blocks:
+            spans = [s for s in spans if not (guessed(s) and any(
+                a <= s.start and s.end <= b and _flat(text[s.start:s.end]) != _flat(text[a:b]) for a, b, _ in blocks))]
+        if authored:
+            spans = [s for s in spans if not guessed(s)]
+        elif self._sent or self.wrote:
+            spans = [s for s in spans if not (guessed(s) and (self._provider_has(v := text[s.start:s.end])
+                                                              or self._provider_has(_b64_text(v))))]
+        if self._checksums:
+            spans = [s for s in spans if not (set(s.source.split("|")) <= _GUESSED and self._a_checksum(text[s.start:s.end]))]
+        return spans

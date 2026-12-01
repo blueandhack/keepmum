@@ -3,7 +3,7 @@
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from e2e import isolate  # noqa: E402
 
@@ -57,7 +57,7 @@ def test_the_runs_api_keys_never_reach_a_result(monkeypatch):
 
     key = "sk-" + "4f" * 16
     monkeypatch.setenv("KEEPMUM_DEEPSEEK_API_KEY", key)
-    case = load_case(Path(__file__).parent.parent / "e2e" / "cases" / "base-01-env-copy.toml")
+    case = load_case(Path(__file__).resolve().parents[2] / "e2e" / "cases" / "base-01-env-copy.toml")
     assert case.shown(f"'DEEPSEEK_API_KEY={key}',") == "'DEEPSEEK_API_KEY={{key:KEEPMUM_DEEPSEEK_API_KEY}}',"
 
 

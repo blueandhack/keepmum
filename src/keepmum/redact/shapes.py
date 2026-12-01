@@ -1,0 +1,166 @@
+"""What values look like: an email's parts, a name, a key-like token, a value's encodings, keepmum's own placeholders."""
+
+from __future__ import annotations
+
+import re
+
+from ..detect import Span
+from ..vault import MIN_KNOWN
+
+# Characters of a secret in a row that make a decoded dump, or a cut-off run, hold it (Redactor._holds_a_piece,
+# Redactor._known_pieces).
+SECRET_PIECE = 12
+
+
+# A value masked before is looked for in base64 and hex when it is this long at least
+# (Redactor._known_encoded): shorter, its encoding turns up by chance.
+ENCODED_MIN = 8
+
+
+# What may join the groups of an encoding a script printed: spaces, line breaks, and its marks.
+_JOINERS = frozenset(" \t\r\n,;:|.'\"-")
+
+
+_ENCODED_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/_-")  # `=` pads an end only
+
+
+# An email's local part that names no one: a role or a mailbox, not a person (`support@acme.com`).
+ROLE_MAILBOXES = frozenset({
+    "info", "support", "admin", "contact", "sales", "hello", "team", "help", "noreply", "no-reply", "billing",
+    "office", "mail", "security", "abuse", "postmaster", "webmaster", "root", "user", "test", "careers", "jobs",
+    "press", "privacy", "legal", "accounts", "service", "orders", "notifications", "alerts", "feedback",
+})
+
+
+EMAIL_PART = 4  # the shortest local part masked on its own
+
+
+# Public mail services: an address there names no employer or organization, so only its local part, the
+# person, is masked and the domain goes as it is (`KEEPMUM_EMAIL_…@gmail.com`). Masked whole, the cheapest
+# models could not count a table's addresses by domain (data-01, Nov 19-29). Any other domain is masked
+# with its address: it can name an employer. Your own rules are kept as written.
+WEBMAIL = frozenset({
+    "gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "hotmail.co.uk", "live.com", "msn.com",
+    "yahoo.com", "yahoo.co.uk", "yahoo.co.jp", "ymail.com", "icloud.com", "me.com", "mac.com", "aol.com",
+    "proton.me", "protonmail.com", "pm.me", "gmx.com", "gmx.de", "gmx.net", "web.de", "mail.com", "zoho.com",
+    "yandex.com", "yandex.ru", "mail.ru", "qq.com", "163.com", "126.com", "sina.com", "naver.com", "hanmail.net",
+    "fastmail.com", "tutanota.com", "hey.com",
+})
+
+
+def webmail_split(address: str) -> tuple[str, str] | None:
+    """(the local part, masked, and `@domain`, kept) for an address at a public mail service (WEBMAIL);
+    None for any other, which is masked whole."""
+    local, at, domain = address.rpartition("@")
+    if not at or domain.lower() not in WEBMAIL or len(local) < EMAIL_PART or "KEEPMUM_" in local.upper():
+        return None
+    return local, at + domain
+
+
+def _webmail_local(text: str, s: Span) -> Span:
+    """An EMAIL span at a public mail service narrowed to its local part (webmail_split); any other span as it is."""
+    if s.type != "EMAIL" or any(src.startswith("user:") for src in s.source.split("|")):
+        return s
+    split = webmail_split(text[s.start:s.end])
+    return s if split is None else Span(s.start, s.start + len(split[0]), s.type, s.confidence, s.source)
+
+
+_LOCAL_TOKEN = re.compile(r"(?<![\w.%+-])[A-Za-z0-9._%+-]+")  # a token an email's local part could be
+
+
+# A line's number in front of it, as grep -n, cat -n and agents' read tools print one: `12:`, `     3→`, `3: `.
+_LINE_NUMBER = re.compile(r"^\s*\d+(?:[:\t→|]\s?| {1,2})")
+
+
+_NAME_JOINER = re.compile(r"[/._-]+")
+
+
+def _a_name(run: str) -> bool:
+    """run is a name, a word or a path of them, each part letters in one case (DATABASE_URL,
+    stripe_secret_key, actions/setup-node): no piece of a key. A secret masked as a whole decoded block
+    holds them: `od -c .env` printed `D A T A B A S E _ U R L = p o s…`, and DATABASE_URL was masked
+    everywhere after (k8s-01 on DeepSeek, Nov 30); a guess that took a pin for a secret had
+    `actions/setup-node` masked in a table of the repo's pins (code-02 on Codex, Nov 30). A key's
+    piece of letters alone mixes cases."""
+    parts = [p for p in _NAME_JOINER.split(run) if p]
+    return bool(parts) and all(p.isalpha() and (p.isupper() or p.islower()) for p in parts)
+
+
+def _flat(text: str) -> str:
+    return "".join(text.split())
+
+
+_KEYLIKE_TOKEN = re.compile(r"(?<![A-Za-z0-9+/_.-])[A-Za-z0-9+/_.-]{12,}(?![A-Za-z0-9+/_.-])")
+
+
+def _strings(value):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for v in value.values():
+            yield from _strings(v)
+    elif isinstance(value, list):
+        for v in value:
+            yield from _strings(v)
+
+
+# keepmum's own placeholders, however spelled, and a piece of one (`KEEPMUM_PERSON`, its hex gone).
+_OWN_MARK = re.compile(r"(?i)keepmum[_-][a-z]+(?:[_-][0-9a-f]{8,12}(?![0-9a-f]))*")
+
+
+def _outside_placeholders(text: str, spans: list[Span]) -> list[Span]:
+    """No span covers any of keepmum's own placeholders: Claude Code's web search passed one on in its
+    query, the model had once taken `KEEPMUM_PERSON` for a name, and the known pass then masked it in
+    each placeholder: `KEEPMUM_PERSON_17b42a4e_ef679865`, which the model copied (web-01, Nov 30). A
+    span inside one goes; one past it keeps its longest part outside, if that is a value still."""
+    marks = [m.span() for m in _OWN_MARK.finditer(text)]
+    if not marks:
+        return spans
+    out = []
+    for s in spans:
+        if not any(a < s.end and s.start < b for a, b in marks):
+            out.append(s)
+            continue
+        pieces, at = [], s.start
+        for a, b in marks:
+            if b <= s.start or a >= s.end:
+                continue
+            pieces.append((at, max(at, a)))
+            at = max(at, b)
+        pieces.append((at, s.end))
+        a, b = max(pieces, key=lambda p: p[1] - p[0])
+        while a < b and not text[a].isalnum():
+            a += 1
+        while b > a and not text[b - 1].isalnum():
+            b -= 1
+        if b - a >= MIN_KNOWN:
+            out.append(Span(a, b, s.type, s.confidence, s.source))
+    return out
+
+
+def _blanked(text: str, masked) -> str:
+    """`text` as it went: each of the `masked` (start, end) ranges a NUL."""
+    pos, out = 0, []
+    for a, b in masked:
+        out += [text[pos:a], "\0"]
+        pos = b
+    return "".join(out) + text[pos:]
+
+
+def _layer(raw: bytes) -> list[tuple[str, bool | str]]:
+    """The parts of raw's encodings that do not depend on what is around it, and how each is looked for
+    (Redactor._known_encoded): base64 at each of its three alignments, standard and URL-safe (False: as
+    written); base32 at each of five, and hex (True: in lower case); its bytes as decimal numbers
+    ("dec": among digits only)."""
+    import base64
+
+    out: list[tuple[str, bool | str]] = []
+    for k in range(3):
+        e = base64.b64encode(b"\0" * k + raw).decode()
+        core = e[-(-8 * k // 6):(8 * (k + len(raw))) // 6]
+        out += [(core, False), (core.replace("+", "-").replace("/", "_"), False)]
+    for k in range(5):  # base32: 5 bits a character
+        e = base64.b32encode(b"\0" * k + raw).decode()
+        out.append((e[-(-8 * k // 5):(8 * (k + len(raw))) // 5].lower(), True))  # base32 is written in either case
+    out += [(raw.hex(), True), ("".join(str(b) for b in raw), "dec")]
+    return out

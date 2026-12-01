@@ -11,7 +11,7 @@ import pytest
 from keepmum.detect.pipeline import Pipeline
 from keepmum.detect.rules import RulesDetector
 
-sys.path.insert(0, str(Path(__file__).parent.parent / "bench"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "bench"))
 from negatives import HOLDOUT5_NEGATIVES  # noqa: E402
 
 # Synthetic values only, built at run time: random strings in provider formats, never real credentials.
