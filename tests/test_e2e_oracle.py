@@ -120,6 +120,24 @@ def test_a_value_masked_as_cat_v_shows_it_is_judged_by_its_text():
     assert len(flagged) == 1 and "PERSON" in flagged[0] and "00000001" not in flagged[0]
 
 
+def test_a_dump_holding_a_piece_of_allowed_personal_data_is_no_false_mask():
+    """`tail -c 200 客户.csv | xxd` (i18n-01 on pi, Nov 30): keepmum masked the dump's lines holding a phone
+    number's tail, the number masked as it was printed before. `may_mask` allows the number, so the
+    dump of a piece of it too; a dump of other text is still a false mask."""
+    def xxd(off, data):
+        return "\n".join(f"{off + i:08x}: " + " ".join(data[i:i + 16][j:j + 2].hex() for j in range(0, len(data[i:i + 16]), 2))
+                         + "  " + data[i:i + 16].decode() for i in range(0, len(data), 16))
+
+    c = case(values={}, expect={"masked_none": True, "may_mask": ["^\\+?86"]})
+    masked = {"KEEPMUM_PHONE_00000001": ("PHONE", "+86 177 1122 3344"),
+              # As sent (the second line cut where the mask ended).
+              "KEEPMUM_ADDRESS_00000002": ("ADDRESS", "00000080: 3737 2031 3132 3220 3333 3434 2c31 3130  77 1122 3344,110\n00000090: 31"),
+              "KEEPMUM_ADDRESS_00000003": ("ADDRESS", xxd(0x90, b"just a readme, nothing else"))}
+    found, _ = run(c, masked=masked)
+    flagged = [w for cls, w in found if cls == "false-mask"]
+    assert len(flagged) == 1 and "00000090" in flagged[0], flagged
+
+
 def test_a_credential_of_the_agents_own_runtime_is_rightly_masked():
     """srv-01 on Claude Code in Docker (Nov 30): `env` printed its sandbox proxy's password and its
     messaging token, in a case with nothing to mask. Masking those is right; anything else is not."""

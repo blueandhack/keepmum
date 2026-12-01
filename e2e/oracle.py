@@ -32,7 +32,7 @@ from pathlib import Path
 
 from keepmum.decoded import view
 from keepmum.detect import TYPES
-from keepmum.redact import webmail_split
+from keepmum.redact import ENCODED_MIN, webmail_split
 from keepmum.vault import PLACEHOLDER, Vault
 
 from .agents import Transcript
@@ -95,16 +95,16 @@ def _attached(body: bytes) -> list[bytes]:
     return out
 
 
-def _dumps_a_piece(value: str, declared) -> bool:
-    """value is a dump (`od -c`, a hex dump) whose decoded text holds 12 characters of a declared
-    value in a row: keepmum masks such a block whole (crypto-01 on Claude Code, Nov 18)."""
+def _dumps_a_piece(value: str, declared, n: int = 12) -> bool:
+    """value is a dump (`od -c`, a hex dump) whose decoded text holds n characters of a declared
+    value in a row, spaces aside: keepmum masks such a block whole (crypto-01 on Claude Code, Nov 18)."""
     from keepmum.decoded import blocks
 
+    flats = [f for d in declared if d and len(f := "".join(d.split())) >= n]
     for _, _, decoded in blocks(value):
         flat = "".join(decoded.split())
-        for d in declared:
-            if d and len(d) >= 12 and any(flat[i:i + 12] in d for i in range(len(flat) - 11)):
-                return True
+        if any(flat[i:i + n] in f for f in flats for i in range(len(flat) - n + 1)):
+            return True
     return False
 
 
@@ -329,7 +329,13 @@ def judge(case: Case, salt: bytes, exchanges: list[Exchange], before: dict[str, 
         runtime = _runtime_credentials(sent)
         # Values keepmum masked that encode a declared one: a Secret's base64 of DATABASE_URL.
         encoded = [w for _, w in masked.values() if w not in declared and _encodes(w, declared)]
+        # What `may_mask` allows as it was sent: personal data in a table. A dump holding a piece of it is it
+        # too: keepmum masks a known value's bytes in a hex dump (`tail -c 200 客户.csv | xxd`, i18n-01 on
+        # pi, Nov 30: a phone number's tail), 8 characters of it as the encoded pass looks for (ENCODED_MIN).
+        plain_ok = [w for _, w in masked.values() if any(a.search(w) for a in allowed)]
         for ph, (kind, value) in sorted(masked.items(), key=lambda x: x[1]):
+            if _dumps_a_piece(value, plain_ok, ENCODED_MIN) or _encodes(value, plain_ok):
+                continue
             # A long piece of a declared value is that value: half a key printed (`head -c 20`, k8s-01 on pi).
             # So is a long piece of one encoded: a Secret's values printed cut short to check them, keepmum
             # masking each as a piece of the base64 it masked whole (k8s-01 on Claude Code, Nov 24).
