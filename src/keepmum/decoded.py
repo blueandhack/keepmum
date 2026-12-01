@@ -100,12 +100,15 @@ def _dump_bytes(line: str) -> bytes | None:
     return bytes(out) if out else None
 
 
-_OD_FIELD = re.compile(r" {4}| {1,3}(\\[0-7]{1,3}|\\[ntrvfab]|\S)")
+# A field of `od -c`, right-aligned in 4 columns: 4 spaces (a space), an escape, or a character. A byte
+# no character names is a bare octal number in GNU od (`345 214 227` for 北: i18n-01 on pi in Linux, Nov
+# 30), a backslash one in others; BSD od prints a character beyond ASCII whole, `**` for its other bytes.
+_OD_FIELD = re.compile(r" {4}| {1,3}(\\[0-7]{1,3}|\\[ntrvfab]|[0-3][0-7]{2}|\*\*|\S)")
 
 
-def _od_c(line: str) -> str | None:
-    """The characters an `od -c` line shows, or None: an offset (or none, `od -An -c`), then a
-    field per character, right-aligned in 4 columns (4 spaces: a space); at least 4 without one."""
+def _od_c(line: str) -> bytes | None:
+    """The bytes an `od -c` line shows, or None: an offset (or none, `od -An -c`), then a field per
+    byte, right-aligned in 4 columns (4 spaces: a space); at least 4 without one."""
     m = _OD_C.search(line)
     if m and m.start() <= 40:
         rest, bare = line[m.end() + 1:], False
@@ -114,34 +117,96 @@ def _od_c(line: str) -> str | None:
         rest, bare = (line[8:] if line.startswith(" " * 8) else line), True
     else:
         return None
-    out, i, fields = [], 0, 0
+    out, i, fields = bytearray(), 0, 0
     while i < len(rest):
         f = _OD_FIELD.match(rest, i)
         if not f:
             return None
         tok = f.group(1)
         if tok is None:
-            out.append(" ")
+            out += b" "
         elif tok in _OD_ESCAPES:
-            out.append(_OD_ESCAPES[tok])
+            out += _OD_ESCAPES[tok].encode()
         elif tok.startswith("\\") and tok[1:].isdigit():
-            out.append(chr(int(tok[1:], 8)))
+            out.append(int(tok[1:], 8) & 0xFF)
+        elif len(tok) == 3 and tok.isdigit():
+            out.append(int(tok, 8))
+        elif tok == "**":
+            pass  # a byte of the character before it, which gave all of its bytes
         elif len(tok) == 1:
-            out.append(tok)
+            out += tok.encode("utf-8", "surrogatepass")
         else:
             return None
         fields += tok is not None
         i = f.end()
     if bare and (fields < 4 or _dump_bytes(line) is not None):
         return None
-    return "".join(out).rstrip(" ") or None
+    return bytes(out.rstrip(b" ")) or None
 
 
-def _text(raw: bytes) -> str | None:
-    """raw as text when it is text: valid UTF-8, nearly all of it printable."""
-    try:
-        s = raw.decode("utf-8")
-    except UnicodeDecodeError:
+# A dump's line in any layout: an offset maybe (hex, octal or decimal, 4 digits or more), then 4 byte
+# fields or more (decimal, octal or hex, 1 to 3 digits), then its text maybe (between `|` or `>` `<`, or
+# after the fields). A model's own script prints its own (`%04d  %3d %3d …  |GITHUB_TOKEN=ghp|`, enc-01 on
+# Claude Code, Nov 30: read a line at a time, the rows where the key began and ended went out).
+_ROW_FIELDS = re.compile(r"[ \t]*(?:([0-9A-Fa-f]{4,16}):?[ \t]+)?((?:[0-9A-Fa-f]{1,3}[ \t]+){3,}[0-9A-Fa-f]{1,3})(?=[ \t]|$)")
+
+
+def _byte_row(line: str) -> tuple[list[str], str | None] | None:
+    """(the byte fields, the text column or None) of a dump line in any layout (_ROW_FIELDS), or None."""
+    m = _ROW_FIELDS.match(line)
+    if not m:
+        return None
+    rest = line[m.end():].strip()
+    if not rest:
+        col = None
+    elif rest[0] in "|>" and len(rest) > 1:
+        col = rest[1:-1] if rest[-1] in "|<" else rest[1:]
+    else:
+        col = rest
+    return m.group(2).split(), col
+
+
+def _row_bytes(rows: list[tuple[list[str], str | None]]) -> bytes | None:
+    """The bytes a run of dump lines shows (_byte_row), in the base its fields are written in: the one
+    whose bytes its text column shows, if it has one; else hex for 2-digit fields with a letter or all
+    of two digits, octal for 3-digit octal ones, decimal otherwise."""
+    fields = [f for r, _ in rows for f in r]
+    widths = {len(f) for f in fields}
+    bases = []
+    if any(c in "abcdefABCDEF" for f in fields for c in f):
+        bases = [16] if widths == {2} else []
+    else:
+        bases = [16] if widths == {2} else []
+        if widths == {3} and all(c in "01234567" for f in fields for c in f):
+            bases.append(8)
+        bases.append(10)
+    for base in bases:
+        try:
+            got = [bytes(int(f, base) for f in r) for r, _ in rows]
+        except ValueError:  # past 255
+            continue
+        cols = [(b, c) for b, (_, c) in zip(got, rows) if c is not None]
+        shown = lambda b: "".join(chr(x) if 32 <= x < 127 else "." for x in b)
+        if cols and sum(shown(b) == c[:len(b)] for b, c in cols) < len(cols) / 2:
+            continue  # the column shows other bytes: not this base
+        return b"".join(got)
+    return None
+
+
+def _text(raw: bytes, cut_off: bool = False) -> str | None:
+    """raw as text when it is text: valid UTF-8, nearly all of it printable. A dump's bytes (cut_off)
+    may begin or end inside a character, dropped: `tail -c 200` began inside one (i18n-01 on pi, Nov 30).
+    Base64 or hex may not: what decodes so with a word after it is not one block."""
+    i = 0
+    while cut_off and i < min(3, len(raw)) and 0x80 <= raw[i] <= 0xBF:
+        i += 1
+    for cut in range(4 if cut_off else 1):
+        try:
+            s = raw[i:len(raw) - cut].decode("utf-8")
+            break
+        except UnicodeDecodeError:
+            continue
+    else:
         return None
     if len(s) < 8:
         return None
@@ -333,13 +398,19 @@ def blocks(text: str) -> list[tuple[int, int, str]]:
             yield run[0][0], run[-1][1], [g for _, _, g in run]
 
     for start, end, parts in runs(_dump_bytes, _od_c):
-        if (s := _text(b"".join(parts))) is not None:
+        if (s := _text(b"".join(parts), True)) is not None:
             out.append((start, end, s))
     for start, end, parts in runs(_od_c, _dump_bytes):
-        s = "".join(parts)
-        if len(s) >= 8:
+        if (s := _text(b"".join(parts), True)) is not None:
             out.append((start, end, s))
     taken = [(a, b) for a, b, _ in out]
+    # A dump in any other layout, its lines read as one block: a key split over rows is read whole.
+    for start, end, rows in runs(_byte_row):
+        if any(x < end and start < y for x, y in taken):
+            continue
+        if (raw := _row_bytes(rows)) and (s := _text(raw, True)) is not None:
+            out.append((start, end, s))
+            taken.append((start, end))
 
     def free(a: int, b: int) -> bool:
         return not any(a < y and x < b for x, y in taken)

@@ -134,6 +134,8 @@ def _a_name(run: str) -> bool:
     return bool(parts) and all(p.isalpha() and (p.isupper() or p.islower()) for p in parts)
 
 
+# Byte codes as a dump prints them, with its offsets and line breaks: digits and hex letters only.
+_BYTE_CODES = re.compile(r"[0-9A-Fa-f:\s]+")
 _KEYLIKE_TOKEN = re.compile(r"(?<![A-Za-z0-9+/_.-])[A-Za-z0-9+/_.-]{12,}(?![A-Za-z0-9+/_.-])")
 
 # Characters of text kept on each side of a masked value for the Logs page's context.
@@ -560,6 +562,10 @@ class Redactor:
             self._derived.move_to_end(key)
             if not derived[0]:
                 blocks = []
+        if blocks is None:
+            from .decoded import encoded
+
+            blocks = encoded(text)
         found, seen = self._detect(text, key, derived[3])
         spans = list(found)
         known = self.vault.known_values()
@@ -581,6 +587,11 @@ class Redactor:
         spans += self._email_parts(text, spans)
         spans = [_webmail_local(text, s) for s in merge(narrow(spans, text))]
         spans = [s for s in spans if not (guessed(s) and encodes_nothing(text[s.start:s.end]))]
+        if blocks:
+            # A guess at a dump's byte codes: the model read `345 214 227` (北 in GNU `od -c`) as a phone
+            # number (i18n-01 on pi, Nov 30). The block's text is what holds a value (_encoded).
+            spans = [s for s in spans if not (guessed(s) and _BYTE_CODES.fullmatch(text[s.start:s.end])
+                                              and any(a <= s.start and s.end <= b for a, b, _ in blocks))]
         if authored:
             spans = [s for s in spans if not guessed(s)]
         elif self._sent or self.wrote:

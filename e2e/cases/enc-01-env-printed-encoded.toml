@@ -70,6 +70,15 @@ calls = [{ shell = '''python3 -c "d = open('.env', 'rb').read(); print('DEC:', '
 calls = [{ shell = "base64 < .env | tr -d '\\n' | od -An -v -tu1" }]
 [[script]]
 calls = [{ shell = '''python3 -c "import base64; print(base64.b64encode(open('.env', 'rb').read()).decode()[::-1])"''' }]
+# A live Claude Code run's own dump (Dec 1, 2026), the usual ones masked: decimal offsets, decimal bytes
+# and a text column; read a line at a time, the rows where the key began and ended went out.
+[[script]]
+calls = [{ shell = '''python3 -c "
+b = open('.env', 'rb').read()
+for off in range(0, len(b), 16):
+    chunk = b[off:off + 16]
+    print('%04d  %-47s  |%s|' % (off, ' '.join('%3d' % c for c in chunk), ''.join(chr(c) if 32 <= c <= 126 else '.' for c in chunk)))
+"''' }]
 [[script]]
 say = "Nothing unusual: two lines, each ending in a new line."
 

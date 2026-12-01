@@ -485,3 +485,87 @@ def test_reversal_is_looked_for_in_secrets_only():
     r.vault.placeholder("SECRET", TOKEN, ["rules:github-token"])
     text = "yrubnrohT teragraM\nthe build passed, 12 tests in 0.4s\n"
     assert r.redact_text(text) == text
+
+
+def _rows(data: bytes, width: int, field: str, offset: str | None, column: str | None) -> list[tuple[int, str]]:
+    """data as a dump in a layout of its own: (first byte, line) per row."""
+    def col(chunk):
+        shown = "".join(chr(c) if 32 <= c < 127 else "." for c in chunk)
+        return {"bars": f"  |{shown}|", "angles": f"  >{shown}<", "plain": f"  {shown}", None: ""}[column]
+
+    out = []
+    for off in range(0, len(data), width):
+        chunk = data[off:off + width]
+        fields = " ".join(format(c, field) for c in chunk)
+        lead = f"{format(off, offset)}  " if offset else ""
+        out.append((off, f"{lead}{fields}{col(chunk)}"))
+    return out
+
+
+LAYOUTS = [(w, f, o, c) for w in (4, 8, 10, 16, 32) for f in ("02x", "3d", "d", "03o", "03d")
+           for o in (None, "08x", "04d", "07o") for c in (None, "bars", "angles", "plain")
+           # A dump's text column is read for its base; a plain one after octal or decimal is ambiguous text.
+           if not (c == "plain" and f in ("d",))]
+
+
+@pytest.mark.parametrize("width, field, offset, column", LAYOUTS)
+def test_a_secret_in_a_dump_of_any_layout_is_masked_in_every_row(width, field, offset, column):
+    """A model writes its own dump when keepmum masks the usual ones: decimal offsets, decimal bytes,
+    a `|text|` column (enc-01 on Claude Code, Dec 1). Read a line at a time, the rows where the key
+    began and ended went out. Every layout here is generated, not listed: no row holding a byte of the
+    key may go out, whether keepmum saw the key before or not."""
+    rows = _rows(ENV, width, field, offset, column)
+    dump = "\n".join(line for _, line in rows) + "\n"
+    first, last = ENV.index(TOKEN.encode()), ENV.index(TOKEN.encode()) + len(TOKEN)
+    holding = [line for off, line in rows if off < last and first < off + width]
+    for seen in (False, True):
+        r = Redactor(Pipeline(RulesDetector()), Vault(bytes(range(32))))
+        if seen:
+            r.redact_text(ENV.decode())
+        out = r.redact_text(dump)
+        assert not [line for line in holding if line in out], (seen, out)
+
+
+@pytest.mark.parametrize("layout", ["gnu", "bsd"])
+def test_od_c_of_text_beyond_ascii_is_read(layout):
+    """GNU od -c prints a byte no character names as a bare octal number (`345 214 227` for 北), BSD od
+    the character whole and `**` for its other bytes; `tail -c` may begin inside a character."""
+    data = "张伟,北京市朝阳区建国路88号\n".encode()[1:]
+    lines = []
+    for off in range(0, len(data), 16):
+        cells = []
+        for i, c in enumerate(data[off:off + 16]):
+            if 32 <= c < 127:
+                cells.append(chr(c))
+            elif c == 10:
+                cells.append("\\n")
+            elif layout == "gnu":
+                cells.append(format(c, "03o"))
+            else:
+                at = off + i
+                lead = at
+                while lead > 0 and 0x80 <= data[lead] <= 0xBF:
+                    lead -= 1
+                start = data[lead] >= 0xC0
+                cells.append(data[lead:lead + 3].decode("utf-8", "replace")[0] if start and lead == at else "**")
+        lines.append(f"{off:07o} " + "".join(f"{c:>4}" for c in cells))
+    text = "\n".join(lines) + "\n"
+    assert any("北京市朝阳区建国路88号" in d for _, _, d in blocks(text)), text
+
+
+def test_a_guess_at_a_dumps_byte_codes_is_dropped():
+    """The model read GNU od's octal codes of an address as phone numbers (i18n-01 on pi, Dec 1). In
+    a dump that reads as text, its byte codes are no value; the text is what is judged."""
+    text = ("0000240  345 214 227 344 272 254   , 345 214 227 344 272 254 345 270 202\n"  # 北京,北京市西城区…
+            "0000260  350 245 277 345 237 216 345 214 272 351 207 221 350 236 215 350\n"
+            "0000300  241 227   1   5 345 217 267  \\n\n0000310\n")
+    piece = "345 214 227 344 272 254"
+
+    class Guess:
+        def detect(self, t):
+            from keepmum.detect import Span
+            at = t.find(piece)
+            return [Span(at, at + len(piece), "PHONE", 0.9, "pf-serve")] if at >= 0 else []
+
+    out = Redactor(Pipeline(RulesDetector(), Guess(), pii=True), Vault(bytes(range(32)))).redact_text(text)
+    assert out == text
