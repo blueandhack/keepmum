@@ -1080,6 +1080,10 @@ def test_a_deployment_next_to_a_secret_keeps_its_words(rules):
     "TERM_SESSION_ID=w0t0p0:8A1D2C3E-4F5A-6B7C-8D9E-0F1A2B3C4D5E\n",
     "'CODEX_TOOL_CALL_ID=call_00_KLE4FTmTDYkkaIIxOkFS2956',\n",
     "tool_call_id: toolu_01XFDUDYJgAACzvnptvVoYEL\n",
+    # Claude Code's `env` in Docker (srv-01, Nov 30): an underscore before _SESSION_ID too.
+    "CLAUDE_CODE_SESSION_ID=0f114d20-4a69-44c1-9baf-ffa2f2fb8eb5\n",
+    # git's setting for a URL: `credential.<url>.helper`, its name, no assignment.
+    "GIT_CONFIG_PARAMETERS='http.proxyAuthMethod=basic' 'credential.http://localhost:3128.helper='\n",
 ])
 def test_an_agents_session_and_tool_call_ids_are_no_secrets(rules, text):
     assert values(text, Pipeline(rules, None).detect(text)) == []

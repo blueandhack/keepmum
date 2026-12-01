@@ -16,6 +16,8 @@ What counts as a block, and what is decoded:
 - hex bytes in other text: 8 or more two-digit hex bytes with spaces between them, or `0x` bytes
   in a list, after a label or across lines (`print("bytes:", " ".join(f"{x:02x}" ...))`, which a
   live run's model wrote for itself, and opencode's `HEX: 47 49 54 ...` both sent a token out so)
+- a dump's text column in any other layout (decimal bytes, a model's own offsets): the characters
+  each line ends with, joined over the lines
 - any of these folded or spaced however: lines of nothing but hex or base64 characters and spaces,
   read as one with every space and line break taken out. A live opencode run (Nov 17, 2026) printed
   .env as `base64 | fold -w8` and as `od -An -tx1 | fold -w24`, which splits a byte over two lines
@@ -36,8 +38,10 @@ import base64
 import binascii
 import re
 
-# An offset starts a dump line, or follows a quote or a space there (`{"output": "00000000: …`).
-_OFFSET = re.compile(r"(?:^|(?<=[\s\"'`]))([0-9a-fA-F]{6,16}):?(?=[ \t])")
+# An offset starts a dump line, or follows a quote or a space there (`{"output": "00000000: …`): 4
+# digits too, as a model's own script writes them (`f"{i:04x}  {chunk.hex(' ')}"`, enc-01 on Claude
+# Code, Nov 30).
+_OFFSET = re.compile(r"(?:^|(?<=[\s\"'`]))([0-9a-fA-F]{4,16}):?(?=[ \t])")
 _HEX_TOKEN = re.compile(r"(?:[0-9a-fA-F]{2}){1,4}")
 _OD_C = re.compile(r"(?:^|(?<=[\s\"'`]))[0-7]{7}(?=  )")
 _PLAIN_HEX = re.compile(r"(?<![0-9A-Za-z])(?:[0-9a-fA-F]{2}){16,}(?![0-9A-Za-z])")
@@ -283,6 +287,21 @@ def view(text: str) -> View | None:
     return View("".join(parts), starts, ends, [(a, b, d) for a, b, d, _ in runs])
 
 
+# A dump's text column, in any layout: at least 3 short number fields (an offset, the bytes in hex,
+# octal or decimal), then the line's characters. A model's own script prints dumps no decoder above
+# reads (decimal bytes, offsets its own way); the column, joined over the lines, is the text again,
+# with a key cut into pieces whole (enc-01 on Claude Code, Nov 30).
+_COLUMN = re.compile(r"[ \t]*(?:[|:]?[0-9A-Fa-f]{1,8}[|:]?[ \t]+){3,}[|>]?(\S(?:.*\S)?)[ \t]*")
+
+
+def _text_column(line: str) -> str | None:
+    m = _COLUMN.fullmatch(line)
+    if not m:
+        return None
+    col = m.group(1)
+    return col[:-1] if col[-1:] in "|<" else col
+
+
 def blocks(text: str) -> list[tuple[int, int, str]]:
     """(start, end, decoded text) of each encoded block in text that decodes to text."""
     if len(text) < 20:
@@ -379,6 +398,11 @@ def blocks(text: str) -> list[tuple[int, int, str]]:
             taken.append((a, b))
             break
         run = []
+    # Text columns last: only where nothing above read the lines (they decode what it shows).
+    for start, end, parts in runs(_text_column):
+        if len(parts) > 1 and free(start, end) and len(joined := "".join(parts)) >= 16:
+            out.append((start, end, joined))
+            taken.append((start, end))
     return sorted(out)
 
 

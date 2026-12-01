@@ -271,3 +271,18 @@ def test_sub_replaces_as_one_pattern_over_every_value_would():
     text = f"Anna Smith Co. wrote Margaret Thornbury_resume.md, {values[20]} and {values[50]}; Annapolis."
     one = re.compile(r"(?<![A-Za-z0-9])(?:" + "|".join(map(re.escape, sorted(values, key=len, reverse=True))) + r")(?![A-Za-z0-9])")
     assert v.known_values().sub(lambda m: f"<{m.group()}>", text) == one.sub(lambda m: f"<{m.group()}>", text)
+
+
+def test_a_value_after_an_escaped_quote_is_found():
+    """web-01 on Codex (Nov 30): `curl '…/search?q=%22<placeholder>%22'` ran with the name put back,
+    and the command came back in its history: the `2` of `%22` read as part of a longer word, so
+    the name went out. An escape before a value ends a word; a letter or digit still does not."""
+    from keepmum.vault import occurrences
+
+    name = "Margaret Thornbury"
+    for before in ("%22", "\\x22", "\\u0022", "\\042", " ", ""):
+        assert occurrences(name, f"q={before}{name}%22") == [(2 + len(before), 2 + len(before) + len(name))]
+    assert occurrences(name, f"x2{name}") == [] and occurrences(name, f"{name}x") == []
+    v = Vault(bytes(range(32)))
+    v.placeholder("PERSON", name, ["pf-serve"])
+    assert [m.group() for m in v.known_values().finditer(f"?q=%22{name}%22 and 2{name}")] == [name]

@@ -799,3 +799,25 @@ def test_the_models_own_string_encoded_on_this_mac_is_its_own():
                                                                      "input": {"command": f"printf '{real}' | base64"}}]},
                                   {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "a", "content": enc}]}))
     assert enc not in json.dumps(body) and "I705gxxHJzPmZWUKXk" not in json.dumps(body)
+
+
+def test_a_value_found_once_is_masked_everywhere_in_the_same_text():
+    """srv-01 on Claude Code in Docker (Nov 30): `env` printed a proxy's password twice; the rules know
+    CLOUDSDK_PROXY_PASSWORD=…, not GIT_SSH_COMMAND's `proxyauth=user:…`, which went out with it."""
+    from keepmum.detect.rules import RulesDetector
+    from keepmum.redact import Redactor
+    from keepmum.vault import Vault
+
+    pw = "8c1e" + "5a0f" * 7
+    text = f"CLOUDSDK_PROXY_PASSWORD={pw}\nGIT_SSH_COMMAND=ssh -o ProxyCommand='socat - PROXY:x,proxyauth=srt.abc=:{pw}'\n"
+    out = Redactor(Pipeline(RulesDetector()), Vault(bytes(range(32)))).redact_text(text)
+    assert pw not in out and out.count("KEEPMUM_SECRET_") == 2 and "proxyauth=srt.abc=:KEEPMUM_SECRET_" in out
+
+
+def test_base64_of_an_agents_own_id_encodes_nothing():
+    """Claude Code's sandbox proxy's user is `srt.` and a tool call's id in base64 (srv-01, Nov 30)."""
+    from keepmum.redact import encodes_nothing
+
+    user = "srt.Y2FsbF8wMF9PZXNacXF5QTBJZEk4TTN2U2dZdDc5Mjg="
+    assert encodes_nothing(user) and encodes_nothing(user.replace("=", "%3D")) and encodes_nothing(user[:-1])
+    assert not encodes_nothing("srt.Z2hwX1pxOHZYMm1ONHBMN2tSOXRZM3dCNmNGMWhKNWRHMHNBZTdRdw==")  # a token's base64

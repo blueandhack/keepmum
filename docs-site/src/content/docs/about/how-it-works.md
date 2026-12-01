@@ -35,6 +35,10 @@ Output a command printed encoded is decoded and scanned too: a hex dump (`xxd`, 
 
 Text a command shows with its characters escaped is read as the text it is: `cat -v` and `cat -A` (`M-eM-<M- …`), `\xe5\xbc\xa0` (a Python bytes repr), `\345\274\240` (`sed -n l`, the file names `git status` quotes, `printf %q`), `\u5f20` (JSON), `%E5%BC%A0` (a URL), `=E5=BC=A0` (quoted-printable mail) and `&#24352;` (HTML). Every detector reads it decoded, the Privacy Filter model included, and what it finds is masked as it was written. So a key or a name escaped is found as itself, and escapes are never taken for a name.
 
+A dump in a layout none of these read (a model's own script: its own offsets, decimal bytes) is read by its text column: the characters each line ends with, joined over the lines. A secret found inside an encoded block is learned as itself, so a later dump of it in any form is masked too. And a value masked before is found in base64 (any alignment, URL-safe) or hex however the encoding is cut, grouped, folded, labelled or joined: a model can only encode what it was shown masked, so this covers every value it can try to send out that way. A value is masked everywhere in a text it was found in, not only where a rule saw it.
+
+The injection check reads bytes a command printed as escapes (`b'\x89PNG…'`) as the text they are, or as `[data]` when they are binary: an instruction hidden in escapes is still read, and a picture's compressed data is not taken for one.
+
 ## 2. Mask
 
 Each value becomes a placeholder derived from a secret per-install key (HMAC-SHA256). The same value always gets the same placeholder, so the provider's prompt cache keeps working. You [choose what is masked](/docs/masking/what-gets-masked/): turn off a type (names, dates…), add your own patterns, and list exceptions. Values live only in memory and are cleared when keepmum exits.

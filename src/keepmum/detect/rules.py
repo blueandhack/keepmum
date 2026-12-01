@@ -313,7 +313,7 @@ _OBJECT_ID = re.compile(r"(?:ord|cus|ch|pi|pm|in|il|ii|sub|si|prod|price|evt|req
 # An environment variable that names a terminal's or an agent's session, not a login: TERM_SESSION_ID
 # (macOS Terminal), XDG_SESSION_ID, CODEX_SESSION_ID (fe-01 on DeepSeek, Nov 30: `env` of a command
 # Codex ran). A bare SESSION_ID, or a cookie (`sessionid=`), is still masked.
-_SESSION_ID_VAR = re.compile(r"(?<![\w.-])[A-Z][A-Z0-9]*_SESSION_ID['\"]?[ \t]*[=:][ \t]*['\"]?\Z")
+_SESSION_ID_VAR = re.compile(r"(?<![\w.-])[A-Z][A-Z0-9_]*_SESSION_ID['\"]?[ \t]*[=:][ \t]*['\"]?\Z")
 
 
 # A host's name, with its port: an RDS endpoint or an EKS server has a random-looking label, which the

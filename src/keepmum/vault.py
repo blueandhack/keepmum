@@ -56,6 +56,17 @@ LEARNED_LOG = 512
 # turns of every conversation going, a few KB each.
 MAX_THOUGHTS = 1024
 _WORD = re.compile(r"[A-Za-z0-9]")
+# An escape just before a value ends a word as the character it stands for would: a quote in a URL
+# (`?q=%22Margaret Thornbury%22`, web-01 on Codex, Nov 30: the name went out in its own command, sent
+# back), in Python or JSON (`\x22`, `\u0022`), in octal (`\042`).
+_ESCAPED_BEFORE = re.compile(r"(?:%[0-9A-Fa-f]{2}|\\x[0-9A-Fa-f]{2}|\\u[0-9A-Fa-f]{4}|\\[0-7]{3})\Z")
+_NOT_AFTER_WORD = (r"(?:(?<![A-Za-z0-9])|(?<=%[0-9A-Fa-f]{2})|(?<=\\x[0-9A-Fa-f]{2})|(?<=\\u[0-9A-Fa-f]{4})"
+                   r"|(?<=\\[0-7]{3}))")
+
+
+def _word_before(text: str, at: int) -> bool:
+    """A word character ends just before `at`, and no escape does."""
+    return bool(at and _WORD.match(text, at - 1)) and not _ESCAPED_BEFORE.search(text, max(0, at - 6), at)
 
 
 def occurrences(value: str, text: str) -> list[tuple[int, int]]:
@@ -63,7 +74,7 @@ def occurrences(value: str, text: str) -> list[tuple[int, int]]:
     out, at = [], text.find(value)
     while at >= 0:
         end = at + len(value)
-        if not (at and _WORD.match(text, at - 1)) and not (end < len(text) and _WORD.match(text, end)):
+        if not _word_before(text, at) and not (end < len(text) and _WORD.match(text, end)):
             out.append((at, end))
         at = text.find(value, at + 1)
     return out
@@ -162,7 +173,7 @@ class _Level:
 
     def compiled(self) -> re.Pattern[str]:
         if self.pattern is None:
-            self.pattern = _compile(rf"(?<![A-Za-z0-9])(?:{_trie_pattern(self.values)})(?![A-Za-z0-9])")
+            self.pattern = _compile(rf"{_NOT_AFTER_WORD}(?:{_trie_pattern(self.values)})(?![A-Za-z0-9])")
         return self.pattern
 
 

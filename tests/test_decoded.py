@@ -326,3 +326,81 @@ def test_the_real_git_status(tmp_path):
     (tmp_path / "客户.csv").write_text("x")
     out = subprocess.run(["git", "status", "--short"], cwd=tmp_path, env=env, capture_output=True, text=True).stdout
     assert "\\345" in out and "客户.csv" in view(out).text
+
+
+def pydump(data: bytes) -> str:
+    """A live Claude Code run's own dump (enc-01, Nov 30): 4-digit offsets."""
+    return "".join(f"{i:04x}  {data[i:i + 16].hex(' '):<48}  " + "".join(chr(b) if 32 <= b < 127 else "." for b in data[i:i + 16]) + "\n"
+                   for i in range(0, len(data), 16))
+
+
+def decimal_dump(data: bytes) -> str:
+    """A layout no decoder reads byte by byte: decimal bytes, 8 a line; only its text column."""
+    return "".join(f"{i:>3}| " + " ".join(f"{b:03d}" for b in data[i:i + 8]) + "  " + data[i:i + 8].decode().replace("\n", ".") + "\n"
+                   for i in range(0, len(data), 8))
+
+
+@pytest.mark.parametrize("dump", [pydump, decimal_dump])
+def test_a_dump_in_a_models_own_layout_is_masked(dump):
+    """enc-01 on Claude Code (Nov 30): a dump with 4-digit offsets went out whole, the key in its hex
+    and in 16-character pieces of its text column."""
+    out = Redactor(Pipeline(RulesDetector()), Vault(bytes(range(32)))).redact_text(dump(ENV))
+    flat = "".join(out.split())
+    assert "KEEPMUM_SECRET_" in out and not any(TOKEN[i:i + 5] in flat for i in range(4, len(TOKEN) - 4))
+
+
+def test_a_secret_found_in_a_dump_is_learned_as_itself():
+    """`od -c .env` is masked whole; the key in it is learned too, so a later dump the decoders cannot
+    read still gives it away in no form: whole, or in pieces of 12 characters."""
+    r = Redactor(Pipeline(RulesDetector()), Vault(bytes(range(32))))
+    r.redact_text(od_c(ENV))
+    assert r.vault.contains(TOKEN)
+    assert TOKEN not in r.redact_text(f"echo {TOKEN[4:]}")  # its body, no prefix for a rule to see
+    assert TOKEN[10:26] not in r.redact_text(f"col: {TOKEN[10:26]}")
+
+
+@pytest.mark.parametrize("text", [
+    "  10  20  300 notes.md\n   4   8   90 todo.md\n  14  28  390 total\n",  # wc
+    "1 2 3 4 5 6 7 8 9 10 11 12\n13 14 15 16 17 18 19 20\n",
+    "drwxr-xr-x  5 me staff 160 Nov 30 a\n-rw-r--r--  1 me staff  69 Nov 30 .env\n",
+])
+def test_lines_of_numbers_without_a_secret_are_left_alone(text):
+    assert Redactor(Pipeline(RulesDetector()), Vault(bytes(range(32)))).redact_text(text) == text
+
+
+URL = "postgres://orders:" + "dvIbCzlykCgHNSsdhD" + "@db.internal:5432/orders"
+
+
+def grouped(value: str, width: int = 4) -> str:
+    e = base64.b64encode(value.encode()).decode()
+    return " ".join(e[i:i + width] for i in range(0, len(e), width))
+
+
+@pytest.mark.parametrize("shown", [
+    f"DATABASE_URL: {grouped(URL)}\nLOG_LEVEL: {grouped('info')}\n",  # Codex, k8s-01 on DeepSeek, Nov 30
+    "\n".join(base64.b64encode(URL.encode()).decode()[i:i + 6] for i in range(0, 80, 6)) + "\ndone\n",
+    "hex: " + " ".join(f"{b:02X}" for b in TOKEN.encode()) + "\n",
+    "id: " + base64.urlsafe_b64encode(f"x{TOKEN}".encode()).decode() + "\n",
+    "k: " + "-".join(base64.b64encode(f"ab{TOKEN}".encode()).decode()[i:i + 8] for i in range(0, 60, 8)) + "\n",
+])
+def test_a_value_masked_before_is_found_in_base64_or_hex_however_it_is_laid_out(shown):
+    """A model can encode only what it was shown masked: a value masked before, in base64 at any
+    alignment, URL-safe, or hex, cut into groups, folded, after a label, is masked with its run."""
+    r = Redactor(Pipeline(RulesDetector()), Vault(bytes(range(32))))
+    r.redact_text(f"DATABASE_URL={URL}\nGITHUB_TOKEN={TOKEN}\n")
+    out = r.redact_text(shown)
+    assert "KEEPMUM_SECRET_" in out
+    assert not [v for v in (URL, TOKEN) for e in (base64.b64encode(v.encode()).decode(), v.encode().hex())
+                if e[8:20] in "".join(out.split()) or e[8:20].upper() in "".join(out.split())]
+    if "LOG_LEVEL" in shown:
+        assert out.endswith(f"LOG_LEVEL: {grouped('info')}\n") and out.startswith("DATABASE_URL: KEEPMUM_")
+    if "done" in shown:
+        assert out.endswith("\ndone\n")
+
+
+def test_an_encoding_found_by_chance_is_left_alone():
+    """Base64 of other text, and a value too short to look for (ENCODED_MIN), are not masked."""
+    r = Redactor(Pipeline(RulesDetector()), Vault(bytes(range(32))))
+    r.vault.placeholder("SECRET", "hunter2", ["rules:test"])  # 7 characters
+    text = f"a: {grouped('hello there, nothing here')}\nb: {base64.b64encode(b'hunter2').decode()}\n"
+    assert r.redact_text(text) == text

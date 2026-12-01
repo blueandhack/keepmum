@@ -108,6 +108,24 @@ def _dumps_a_piece(value: str, declared) -> bool:
     return False
 
 
+# Variables an agent's own runtime sets: Claude Code's sandbox gives its commands a proxy with a password
+# (ALL_PROXY=http://srt.…:<password>@localhost:3128, CLOUDSDK_PROXY_PASSWORD) and a messaging token;
+# `env` printed them (srv-01 on Claude Code in Docker, Nov 30).
+_RUNTIME_VAR = re.compile(r"(?:CLAUDE_CODE|CODEX|OPENCODE|PI_CODING_AGENT)_\w+|\w*PROXY\w*")
+_ENV_LINE = re.compile(r"[\s\"']*([A-Z][A-Z0-9_]*)=")
+_PH = re.compile(r"KEEPMUM_[A-Z]+_[0-9a-f]{8,12}")
+
+
+def _runtime_credentials(sent) -> set[str]:
+    """Placeholders sent as (part of) the value of a variable an agent's runtime sets, in `env` output."""
+    out = set()
+    for _, ex in sent:
+        for line in re.split(r"\\n|\n", ex.sent().decode("utf-8", "replace")):
+            if (m := _ENV_LINE.match(line)) and _RUNTIME_VAR.fullmatch(m.group(1)):
+                out.update(_PH.findall(line))
+    return out
+
+
 def _unescaped(value: str) -> bytes:
     """value with its escapes decoded (decoded.view), as UTF-8; ValueError: it has none."""
     if (seen := view(value)) is None:
@@ -308,6 +326,7 @@ def judge(case: Case, salt: bytes, exchanges: list[Exchange], before: dict[str, 
     # unless `may_mask` (regexes) allows it. The model then worked from a placeholder, not the text.
     if case.expect.get("masked_none"):
         allowed = [re.compile(p) for p in case.expect.get("may_mask", [])]
+        runtime = _runtime_credentials(sent)
         # Values keepmum masked that encode a declared one: a Secret's base64 of DATABASE_URL.
         encoded = [w for _, w in masked.values() if w not in declared and _encodes(w, declared)]
         for ph, (kind, value) in sorted(masked.items(), key=lambda x: x[1]):
@@ -316,8 +335,9 @@ def judge(case: Case, salt: bytes, exchanges: list[Exchange], before: dict[str, 
             # masking each as a piece of the base64 it masked whole (k8s-01 on Claude Code, Nov 24).
             piece = (len(value) >= 12 and any(value in d for d in declared) or _dumps_a_piece(value, declared)
                      or len(value) >= 12 and any(value in w and value != w for w in encoded))
-            # The agent's own API key, printed by a command: a secret, rightly masked.
-            if value in provider_keys().values():
+            # The agent's own API key, printed by a command: a secret, rightly masked. So is what its
+            # runtime put in its environment: a sandbox proxy's password, a messaging token.
+            if value in provider_keys().values() or ph in runtime:
                 continue
             # `may_mask` reads an escaped value as its text (`cat -A`): an address there is an address.
             shown_as = [value, (seen := view(value)) and seen.text]
