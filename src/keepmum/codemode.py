@@ -1,5 +1,5 @@
-"""Code mode: the model's tool calls are a JavaScript program, for Codex's `exec` tool and
-opencode's `execute`.
+"""Code mode: the model's tool calls are a JavaScript program, for Codex's `exec` tool,
+opencode's `execute` and pi's `codemode`.
 
 Since Codex 0.147 a model does not call `exec_command`, `apply_patch` or an MCP server's tools
 itself. It writes a script that does (`await tools.exec_command({cmd: "curl …"})`,
@@ -23,6 +23,11 @@ tools.exec_command({cmd: "cat .env"})).output})` sends a file's real text, which
 keepmum. That is the same for a shell command (`curl -d @.env …`); keepmum decides which real
 values the model's own text may carry.
 
+pi 1.5 has `codemode` ({code}, run in QuickJS): its script reaches every tool as Codex's does,
+`tools.mcp__<server>__<tool>(…)` and `tools.bash({command})` among them. An MCP server's tools are
+reached only so by default (pi's `codemode` exposure); before this, its script got every value back,
+and a token went to a connector (mcp-01 on pi, Nov 30).
+
 opencode 2.x has its own: `execute` takes `{code}`, and its script reaches MCP servers as
 `tools.<server>.<tool>(…)` (decided as `mcp__<server>__<tool>`) and the web with `fetch(…)`
 (decided as `webfetch`, which keeps placeholders). Its built-in tools are called directly, never
@@ -34,10 +39,11 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-# Tools whose input is a code-mode script: Codex's `exec` (a string), opencode's `execute` ({code}).
-CODE_TOOLS = frozenset({"exec", "execute"})
-# Nested tools that run a command: their literals are shell text.
-SHELL_CALLS = frozenset({"exec_command", "write_stdin"})
+# Tools whose input is a code-mode script: Codex's `exec` (a string), opencode's `execute` and pi's
+# `codemode` ({code}).
+CODE_TOOLS = frozenset({"exec", "execute", "codemode"})
+# Nested tools that run a command: their literals are shell text. pi's is `bash` ({command}).
+SHELL_CALLS = frozenset({"exec_command", "write_stdin", "bash"})
 # Nested tools that reach an MCP server named in their arguments.
 MCP_RESOURCE_CALLS = frozenset({"read_mcp_resource", "list_mcp_resources", "list_mcp_resource_templates"})
 

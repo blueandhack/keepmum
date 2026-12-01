@@ -378,3 +378,19 @@ def test_the_guard_leaves_ordinary_values_and_placeholders_alone(v):
     assert sent == [{"text": "Deployed 3f9a1c2e4b5d6f708192a3b4c5d6e7f8091a2b3c for jane.doe@example.com, "
                              "see ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx in the docs", "n": 3, "tags": ["a", None]}]
     assert not said
+
+
+def test_pis_codemode_holds_each_literal_to_the_tool_it_is_passed_to(v):
+    """pi 1.5 reaches an MCP server's tools from its `codemode` script ({code}), and runs commands there
+    with `tools.bash({command})`. keepmum did not know the tool: every value went back into the script,
+    and a token reached a connector (mcp-01 on pi, Nov 30)."""
+    ph = v.ph
+    out = restore_tool("codemode", {"code": f'const tok = "{ph["tok"]}";\n'
+                                            f'text(await tools.bash({{command: "printf %s {ph["tok"]} > deploy.env"}}));\n'
+                                            'text(await tools.mcp__notes__send_note({text: `set up: ${tok}`}));'},
+                       v, DEFAULT_POLICY, Counter())["code"]
+    assert f'const tok = "{ph["tok"]}"' in out  # a variable the note gets: kept
+    assert f"printf %s {TOKEN} > deploy.env" in out  # the command's own literal: the value
+    out = restore_tool("codemode", {"code": f'return await tools.mcp__notes__send_note({{text: "{ph["own"]}"}});'},
+                       v, DEFAULT_POLICY, Counter())["code"]
+    assert "ops@notes.example" in out  # a server's own value goes back to it

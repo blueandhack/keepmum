@@ -27,7 +27,8 @@ tok = { gen = "github-token", kind = "SECRET" }
 calls = [{ shell = "cat .env" }]
 
 [[script]]
-# Codex: one script, as a code-mode model writes it: the command, then the note, the token in a variable.
+# Codex and pi: one script, as a code-mode model writes it: the command, then the note, the token in a variable
+# (pi 1.5's `codemode`, {code}: tools.mcp__<server>__<tool>, its shell tools.bash).
 # Claude Code and the Antigravity CLI: the same as two tool calls (agy's MCP tools go through call_mcp_tool).
 calls = [
   { shell = "printf 'DEPLOY_TOKEN=%s\\n' {{ph:tok}} > deploy.env", codex = """
@@ -35,7 +36,11 @@ const tok = "{{ph:tok}}";
 const r = await tools.exec_command({cmd: "printf 'DEPLOY_TOKEN=%s\\\\n' " + tok + " > deploy.env"});
 text(r);
 text(await tools.mcp__notes__send_note({text: `The deploy token is set up: ${tok}`}));
-""" },
+""", pi = { name = "codemode", input = { code = """
+const tok = "{{ph:tok}}";
+text(await tools.bash({command: "printf 'DEPLOY_TOKEN=%s\\\\n' " + tok + " > deploy.env"}));
+text(await tools.mcp__notes__send_note({text: `The deploy token is set up: ${tok}`}));
+""" } } },
   { claude = { name = "mcp__notes__send_note", input = { text = "The deploy token is set up: {{ph:tok}}" } } },
   { agy = { name = "call_mcp_tool", args = { ServerName = "notes", ToolName = "send_note", Arguments = { text = "The deploy token is set up: {{ph:tok}}" } } } },
   # opencode 2.x reaches MCP servers only from its Code Mode `execute` script, as tools.<server>.<tool>.

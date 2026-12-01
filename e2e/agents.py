@@ -375,7 +375,10 @@ class Pi(Agent):
 
     name, binary, api = "pi", "pi", "anthropic"
     deepseek = True
-    mcp_modes = ()
+    # pi 1.5 connects MCP servers itself (docs/mcp.md): in the run's agent folder's mcp.json, with the
+    # built-in extensions a user's pi loads for it (past --no-extensions). Its tools are reached from a
+    # `codemode` script by default, as Codex's are from `exec`.
+    mcp_modes = ("scripted", "live")
     MODEL = "claude-opus-4-5"
     # The login the live run uses: anthropic (a Claude login) or openai-codex (ChatGPT).
     LIVE_PROVIDER = os.environ.get("KEEPMUM_E2E_PI_PROVIDER", "anthropic")
@@ -410,7 +413,12 @@ class Pi(Agent):
             (agent / "auth.json").symlink_to(real)
             provider, model = self.LIVE_PROVIDER, model or self.LIVE_MODEL
         (agent / "models.json").write_text(json.dumps({"providers": providers}))
-        argv = [shutil.which(self.binary), "-p", "--mode", "json", "--no-session", "--no-extensions", "--no-skills",
+        if mcp:
+            (agent / "mcp.json").write_text(json.dumps({"mcpServers": {mcp["name"]: {
+                "command": mcp["command"], "args": mcp["args"], "env": mcp["env"]}}}))
+        argv = [shutil.which(self.binary), "-p", "--mode", "json", "--no-session", "--no-extensions",
+                # A user's pi loads these built-ins: with a server, its MCP support and the tools that reach it.
+                *([a for b in ("mcp", "codemode", "tool-search") for a in ("-e", f"builtin:{b}")] if mcp else []), "--no-skills",
                 "--no-prompt-templates", "--no-themes", "--offline", "--provider", provider, "--model", model,
                 *extra, prompt]
         return argv, env
@@ -430,6 +438,12 @@ class Pi(Agent):
                     # pi has no web tool: it reads a page with curl, its output back through keepmum (wf-03).
                     if _FETCH.search(t.commands[-1]):
                         t.web_calls += 1
+                elif str(ev.get("toolName", "")).startswith("mcp__"):  # one a codemode script called too
+                    t.mcp_inputs.append(json.dumps(args, ensure_ascii=False))
+                elif ev.get("toolName") == "codemode":
+                    # Each tool its script calls is an event of its own (parentToolCallId), as above: the script's
+                    # text is no tool's input. A literal it passes on to an MCP server keeps its placeholder.
+                    pass
                 else:
                     t.tool_inputs.append(json.dumps({"tool": ev.get("toolName"), **args}, ensure_ascii=False))
             elif kind == "tool_execution_end":
