@@ -9,7 +9,7 @@
 # disk or network, then list it here. A tool no longer offered is only reported.
 #
 # Checked against Codex 0.147.0, 0.167.0, 0.169.0 (Nov 17) and 0.170.0 (Nov 19), Claude Code 2.1.310 and 2.1.319, the Antigravity CLI
-# 1.5.3, pi 0.84.2 and opencode 2.2.6 on Nov 8, 2026, with the e2e stub MCP server configured (mcp-01). Tools a personal login adds (ChatGPT's image generation and
+# 1.5.3, pi 0.84.2 and opencode 2.2.6 on Nov 8, 2026 (pi 1.5.2's codemode on Dec 2), with the e2e stub MCP server configured (mcp-01). Tools a personal login adds (ChatGPT's image generation and
 # connectors, claude.ai's) are not in CI and not listed.
 #
 # MCP tools are not listed: an agent names them `mcp__<server>__<tool>`, and keepmum holds every one
@@ -88,6 +88,7 @@
 "read" = "reads a local file by path: restored"
 "write" = "writes a local file (path, content): restored"
 "edit" = "replaces text in a local file (edits: oldText, newText): restored"
+"codemode" = "code mode (1.5, with an MCP server: the built-in mcp, codemode and tool-search extensions the e2e run loads as a user's pi does): a JavaScript script ({code}, run in QuickJS) calling pi's tools and the MCP tools; each literal gets what the tool it is passed to may receive (bash: values quoted for the shell; mcp__<server>__<tool>: that server's [restore] setting), one passed to none only what every network tool the script calls may (codemode.py); values escaped for JavaScript"
 
 # opencode 2.x reaches MCP servers only from `execute` (tools.<server>.<tool>), so MCP tools are
 # never in its list; they are held to the server's setting there (codemode.py).
