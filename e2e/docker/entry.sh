@@ -8,6 +8,10 @@ if [ "$1" = --back ]; then
   back
   exit $?
 fi
+# The Mac's uid, a user (Dockerfile): ssh and ssh-keygen look themselves up. A name of no one's.
+if ! getent passwd "$(id -u)" >/dev/null; then
+  echo "agent:x:$(id -u):$(id -g):agent:${HOME:-/tmp}:/bin/bash" >> /etc/passwd
+fi
 # The agent reaches keepmum at 127.0.0.1:<port>, as on the Mac: each port is forwarded to the Mac's,
 # so keepmum sees a local Host (it refuses any other: DNS rebinding).
 for p in $KEEPMUM_E2E_PORTS; do

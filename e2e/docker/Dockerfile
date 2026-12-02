@@ -11,6 +11,10 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends bash ca-certificates curl git ripgrep socat python3 jq xxd \
       bsdextrautils poppler-utils unzip file procps less bubblewrap openssh-client strace rsync \
  && rm -rf /var/lib/apt/lists/*
+# The agent runs as the Mac's uid (isolate.py's --user), which the image has no user for: OpenSSH then
+# refuses to start ("No user exists for uid 501"), and every agent computed a key's fingerprint by hand
+# (srv-01, Dec 1). entry.sh adds the uid; the container is the run's alone.
+RUN chmod a+w /etc/passwd
 COPY install.sh /usr/local/bin/keepmum-e2e-install
 ARG PACKAGE
 RUN keepmum-e2e-install
