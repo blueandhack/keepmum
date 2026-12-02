@@ -76,6 +76,7 @@ from .fit import budget as fit_budget
 from .fit import CHARS_PER_TOKEN as FIT_CHARS
 from .fit import context_of, fit, limit_in, over, parse_reads
 from .guard import scored_text
+from .handback import repeated as handback_repeated
 from .handback import written as handback_written
 from .review import HELD as REVIEW_HELD
 from .review import MAX_WAIT, WRITTEN_ACTIONS, Piece, Review, Reviews, TurnReview
@@ -962,6 +963,13 @@ class Proxy:
             if got is None:
                 return None
             out, server = got
+            if (echo := handback_repeated(out, f"{instructions}\n\n{skills}", f"{text}\n\n{prompt or ''}")) is not None:
+                for t in flagged:
+                    self.handbacks.keep_local(t)
+                log.info("%s: the local model's %s repeats its instructions or skills (%r); answered locally",
+                         path, strategy, echo)
+                return {"strategy": strategy, "model": server.model, "url": server.url,
+                        "kept": "what the local model wrote repeats its instructions or skills"}
             try:  # what the local model wrote, on its own: keepmum's line around it is not checked
                 hits = await anyio.to_thread.run_sync(guard.check, [("the local model", out, True)], True) if guard else []
             except Exception as e:
@@ -1236,6 +1244,13 @@ class Proxy:
                     return mine, kind, None, f"{server.model}, then keepmum sentence by sentence"
                 log.info("%s: a rewrite of what was typed for the turn's review: %s", path, failed or "passed")
                 return out, kind, failed, server.model
+            # What the user asked for in the review is theirs to judge; a draft of keepmum's asking is checked.
+            own = "" if request else f"{self._handback()[1]}\n\n{skills}"
+            if (echo := handback_repeated(out, own, f"{piece.text}\n\n{turn.context or ''}")) is not None:
+                log.info("%s: a %s of a tool result for the turn's review repeats its instructions or skills (%r)",
+                         path, kind, echo)
+                return out, kind, "The local model repeated its instructions or skills, which are for this Mac only.", \
+                    server.model
             hits = await anyio.to_thread.run_sync(guard.check, [("the local model", out, True)], True) if guard else []
             log.info("%s: a %s of a tool result for the turn's review: %s", path, kind, "flagged" if hits else "passed")
             return out, kind, "The injection check flagged what the local model wrote too." if hits else None, server.model
@@ -1480,9 +1495,16 @@ class Proxy:
             log.warning("%s: no local model wrote a %s of the flagged result (%s); answered locally", path, strategy, why_not)
         return None
 
-    async def _after_answer(self, route: LocalRoute, flagged: dict, answer: str, path: str, model: str = "") -> None:
+    async def _after_answer(self, route: LocalRoute, flagged: dict, answer: str, path: str, model: str = "",
+                            skills: str = "") -> None:
         """local_handback "answer": once the local model has answered, the flagged results are withheld
-        from the next request on, which goes to the cloud, unless the injection check flags the answer."""
+        from the next request on, which goes to the cloud, unless the injection check flags the answer
+        or it repeats the skills only the local model was given (`skills`)."""
+        if (echo := handback_repeated(answer, skills, "\n\n".join(flagged))) is not None:
+            log.info("%s: the local answer repeats its skills (%r); the conversation stays local", path, echo)
+            self.stats.note_guard(route.entries, handed_back={"strategy": "answer",
+                                                              "kept": "the local model's answer repeats its skills"})
+            return
         guard = next((g for g in self.guards if g.name == "injection"), None)
         if answer.strip() and guard is not None:
             try:
@@ -1586,15 +1608,15 @@ class Proxy:
                              "`keepmum guard local add --model <name>`.")
         stream = wants_stream(t, body, request.url.query)
         local_origin = (origin[0] if origin else None, "local")
+        skills = self.local_skills(route.check) if callable(self.local_skills) else []
+        skills = await anyio.to_thread.run_sync(skills_text, skills) if skills else ""
         after = None
         if route.check == "injection" and self._handback()[0] == "answer":
             flagged = {k: v for k, v in self._flagged_texts(route, texts).items()
                        if not self.handbacks.made(k) and not self.handbacks.kept(k)}  # kept: the user said local
             if flagged:
                 async def after(answer: str, model: str) -> None:
-                    await self._after_answer(route, flagged, answer, path, model)
-        skills = self.local_skills(route.check) if callable(self.local_skills) else []
-        skills = await anyio.to_thread.run_sync(skills_text, skills) if skills else ""
+                    await self._after_answer(route, flagged, answer, path, model, skills)
         failures: list[str] = []
         speed = self._speed()
         think = speed[1]

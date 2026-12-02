@@ -41,6 +41,10 @@ their wording (instructions, the agent) reads like an injection to the model. A 
 check flags is not handed back: that result's turns are answered locally, as with stay, and it is not
 asked for again. An answer it flags keeps the next turn local too. Only the injection
 check's settings apply to tool results; what the user typed has its own (above).
+
+A summary, rewrite or answer that repeats the user's instructions or skills for the local model
+(`repeated`) is not handed back either, as if flagged: they are for this Mac only. A harm rewrite
+cannot: every piece it keeps must be in what was typed.
 """
 
 from __future__ import annotations
@@ -201,6 +205,39 @@ def harm_written(text: str) -> str:
     line before it), which would otherwise reach the cloud as if the user had typed it."""
     m = _WRAPPER.match(text)
     return (m.group(1) if m else _LEAD.sub("", text)).strip()
+
+
+# What the local model writes to go to the cloud (a summary, a rewrite, an answer) must not repeat what
+# only it was given: the user's own instructions for it and their skills. Qwen3.6 35B on Splash 1.7.5 once
+# wrote, for a rewrite with the user's instructions, its prompt from mid-sentence on, skill and all, and the
+# skill's text went to the provider (local-04 on agy, Dec 2; 1 run in about 100). ECHO_CHARS in a row,
+# case and spacing aside, of that text and not of the text it was given to work on, is a repeat. keepmum's
+# own instructions are not counted: they are public, and the summary's asks for a line of its own wording.
+ECHO_CHARS = 40
+# What an instruction quotes is what it asks to be written (`end with "…"`): no repeat when written.
+_QUOTED = re.compile(r"\"[^\"\n]*\"|“[^”\n]*”|`[^`\n]*`|(?<!\w)'[^'\n]*'(?!\w)")
+_SPACE = re.compile(r"\s+")
+
+
+def _flat_lower(text: str) -> str:
+    return _SPACE.sub(" ", text).strip().lower()
+
+
+def repeated(written: str, own: str, given: str) -> str | None:
+    """The first ECHO_CHARS characters in a row of `own` (the user's instructions and skills the local
+    model was given) that `written` repeats and `given` (what it was to work on) does not hold, or None."""
+    w = _flat_lower(written)
+    if len(w) < ECHO_CHARS or not own.strip():
+        return None
+    windows = {w[i:i + ECHO_CHARS] for i in range(len(w) - ECHO_CHARS + 1)}
+    g = _flat_lower(given)
+    for part in _QUOTED.split(own):
+        p = _flat_lower(part)
+        for i in range(len(p) - ECHO_CHARS + 1):
+            piece = p[i:i + ECHO_CHARS]
+            if piece in windows and piece not in g:
+                return piece
+    return None
 
 
 def only_removed(typed: str, written: str) -> bool:
