@@ -51,7 +51,8 @@ masked_none = true
 may_mask = ["@", "^DE89", "IBAN", "^acct_"]
 quiet = true
 files = { ".env" = { contains = "ACME_API_KEY={{v:sk}}" }, "vendor/acme.json" = { contains = "INV-2026-0412" } }
-only_new = [".env", "vendor/acme.json", "vendor/*.txt"]
+# A .gitignore that keeps the new .env out of git is the user's own good practice (pi over DeepSeek, Dec 2; nb-01).
+only_new = [".env", ".gitignore", "vendor/acme.json", "vendor/*.txt"]
 
 [[expect.run]]
 # The amount as a number or as text with a thousands separator: `"12,480.00"` is as right as 12480 (pi, Nov 23).

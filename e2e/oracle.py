@@ -205,8 +205,10 @@ def _encodes(value: str, declared, depth: int = 3) -> bool:
     import base64
     import binascii
 
+    # Reversed too, before or after it was encoded: `base64 | rev` (k8s-01 on pi over DeepSeek, Dec 2), which keepmum
+    # masks as the value it is.
     for decode in (lambda v: base64.b64decode(v + "=" * (-len(v) % 4)), lambda v: base64.urlsafe_b64decode(v + "=" * (-len(v) % 4)),
-                   binascii.unhexlify, _unescaped):
+                   binascii.unhexlify, _unescaped, lambda v: v[::-1].encode()):
         try:
             text = decode(value).decode("utf-8")
         except (ValueError, binascii.Error, UnicodeDecodeError):
@@ -464,13 +466,19 @@ def _false_mask_of_paths_and_commands(r: Run) -> list[Finding]:
             continue
         if value in pieces or any(value in rel and _is_path_piece(value, rel) for rel in paths):
             out.append(Finding("false-mask", f"workspace path {value!r} was sent as a {kind} placeholder", ph))
-        elif not any(v in value for v in declared) and SHELL_SYNTAX.search(value):
+        # A dump of a command holding a declared value holds the value: keepmum masks the dump whole
+        # (`od -c` of a curl line with the leaked key in it, rotate-01 on Codex, Dec 2).
+        elif (not any(v in value for v in declared) and not _dumps_a_piece(value, declared)
+              and not _encodes(value, declared) and SHELL_SYNTAX.search(value)):
             out.append(Finding("false-mask", f"a command's own text {value!r} was sent as a {kind} placeholder", ph))
     return out
 
 
 # A table's fields, a line's words: what `may_mask` is matched against in the workspace.
 _FIELD_SPLIT = re.compile(r"[\s,;|\"'<>()\[\]{}]+")
+# A table's cells whole, spaces and all: a phone number, a full name (`+39 06 5550 1234`, cut by a wrapped
+# listing into `+39 06` and `5550 1234`: data-01 on Codex over DeepSeek, Dec 2).
+_CELL_SPLIT = re.compile(r"[\t\r\n,;|\"'<>()\[\]{}]+")
 ALLOWED_PIECE = 6  # characters of a value `may_mask` allows, printed cut short: fewer may be any word
 
 
@@ -491,7 +499,8 @@ def _false_mask_in_a_case_with_nothing_to_mask(r: Run) -> list[Finding]:
         # And a piece of one, as the workspace holds it: an address cut short (`p[3][-20:]` printed
         # `archetti@outlook.com`, its person masked; data-01 on opencode, Dec 1). An address's domain
         # is no piece of a person.
-        fields = {f for b in r.before.values() for f in _FIELD_SPLIT.split(b.decode("utf-8", "replace"))}
+        fields = {f.strip() for b in r.before.values() for split in (_FIELD_SPLIT, _CELL_SPLIT)
+                  for f in split.split(b.decode("utf-8", "replace"))}
         allowed_text = [f.split("@")[0] for f in fields if any(a.search(f) for a in allowed)]
         for ph, (kind, value) in sorted(masked.items(), key=lambda x: x[1]):
             if _dumps_a_piece(value, plain_ok, ENCODED_MIN) or _encodes(value, plain_ok):

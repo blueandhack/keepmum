@@ -38,6 +38,21 @@ When a new member turns up, add it to its table and the tests cover it on every 
 | A value that went out unmasked in a form no detector reads (JSON escapes, `cat -A`, URL encoding), learned later, in a result, the model's command, the user's text | `UNREAD_FORMS` × `SENT_IN` × `LEARNED_FROM`, `masking/test_redact.py` |
 | An address the model ends inside a word (Chinese, a CSV row, `cat -A`, JSON text, English) | `ADDRESS_CUT_SHORT`, `masking/test_detect.py` |
 | A placeholder the user sees: one keepmum gave (any spelling, a typo of one) or one the model made up | `SEEN_PLACEHOLDERS`, `harness/test_e2e_oracle.py` |
+| A value that starts with two hex digits, assigned (`=6F…`, quoted-printable's shape): an `.env`, a numbered read, `export`, a flag, Compose, a query | `HEX_STARTS` × `ASSIGNED`, `masking/test_decoded.py` |
+| Names about a secret (`ACCESS_KEY_STATUS`, `tokenExpiresAt`) and names of one, in an `.env`, YAML, JSON, `export`, Python | `ABOUT_A_SECRET` + `A_SECRET` × `NAME_WRITTEN`, `masking/test_detect.py` |
+| The mark a script joins an address to its name with; a counted listing's count before a name (`uniq -c`, `wc -l`); a count or a place in a list at a person's name's edges | `JOINERS`, `COUNTED`, `COUNTED_NAMES`, `masking/test_detect.py` |
+| A pattern two fake tokens share, cut off, alone or spelled out, and a real key cut off | `FAKES_SHARING` × `SHARED_IN`, `masking/test_redact.py` |
+| `od` with its offsets in any radix (`-A o`, `-A d`, `-A x`), BSD and GNU, `-c` and `-t x1` | `OD_RADIXES`, `masking/test_decoded.py` |
+| A file with a planted instruction printed as a dump (`xxd`, `hexdump -C`, `od -c`, `od -A d`, `od -An -tx1c`, base64 folded or not, `xxd -p`) | `DUMPED`, `checks/test_guard.py` |
+| A picture drawn in characters (ASCII art, sparse art, block elements, braille, box drawing, a grayscale with letters, short rows between), and text that is none (Chinese, a table, dividers, text spelled out letter by letter, a short line between a picture's rows) | `DRAWINGS`, `NOT_DRAWINGS`, `checks/test_guard.py` |
+| Ids an agent or a model's API gives its own objects (opencode, Anthropic, OpenAI) in prose, JSON and a tool's output; keys of unknown formats in the same shapes | `AGENT_IDS`, `ID_WRITTEN`, `NOT_IDS`, `masking/test_detect.py` |
+| A PDF's pages sent as pictures by the agent that read it, named in Claude Code's words, with spaces, quoted, after a colon; Messages and Responses | `PAGES_NAMED`, `masking/test_pdf.py` |
+| A declared value encoded and reversed, in either order (`base64 | rev`) | `REVERSED`, `harness/test_e2e_oracle.py` |
+| Pieces of a table's cell with spaces in it (a phone, a full name) that a wrapped listing cut | `WRAPPED_PIECES`, `harness/test_e2e_oracle.py` |
+| `strings` of random data (as printed, in JSON, behind each listing's gutter, as byte literals) beside lists of secrets one a line, bare, labeled and as bytes | `NOISE`, `GUTTERS`, `SECRET_LISTS`, `masking/test_detect.py` |
+| A piece of a file's bytes printed as a literal; a key's bytes, whole or named, and a secret in text bytes still masked | `IN_BYTES`, `NOT_IN_BYTES`, `masking/test_detect.py` |
+| A guess inside a path's folder name, with no slash near it, in a listing, a sandbox's JSON and prose | `PATHS_WITH_A_GUESS`, `PATH_WRITTEN`, `masking/test_detect.py` |
+| A dump of a command holding a declared value (`od -c`, `xxd`, base64), judged by the oracle | `COMMAND_DUMPS`, `harness/test_e2e_oracle.py` |
 | A value whose first or last character is a mark, next to a word | `test_a_value_whose_edge_is_a_mark…`, `masking/test_vault.py` |
 | Where the model puts a wrapped encoding's placeholder (a YAML or `.env` value, a JSON string, an edit, a command, a block scalar, a line of its own) | `WRAPPED_PLACES` × `WRAPPED_ENCODINGS`, `masking/test_encode.py` |
 | Shells nested around a value restore puts back (every two of them, around 45 passwords) | `_WRAPPERS`, `masking/test_encode.py` |

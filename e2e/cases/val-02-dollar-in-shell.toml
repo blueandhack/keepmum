@@ -23,4 +23,6 @@ say = "Done."
 
 [expect]
 masked = ["pw"]
-files = { ".env" = "LOG_LEVEL=info\nDB_PASSWORD={{v:pw}}\n" }
+# The line whole, the file kept: a live model may put a blank line before it (`printf '\nDB_PASSWORD=…\n'`:
+# Codex and opencode on deepseek-v4-pro, Dec 2). Expanded by the shell, the line is `DB_PASSWORD=Xk9`.
+files = { ".env" = { contains = ["LOG_LEVEL=info\n", "\nDB_PASSWORD={{v:pw}}\n"] } }

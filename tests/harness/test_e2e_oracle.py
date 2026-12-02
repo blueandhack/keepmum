@@ -1,5 +1,6 @@
 """The e2e oracle (e2e/oracle.py) catches what it is there to catch. No agent runs here."""
 
+import base64
 import json
 import secrets
 import sys
@@ -104,6 +105,26 @@ def test_a_piece_of_a_masked_encoded_value_is_no_false_mask():
     found, _ = run(c, masked=masked)
     flagged = {w for cls, w in found if cls == "false-mask"}
     assert len(flagged) == 1 and "kind=Secret" in next(iter(flagged))
+
+
+# A declared value encoded and reversed, in either order, as a command can print it: masking it masks the value.
+_PW = "I705gxxHJzPmZWUKXk"
+REVERSED = {
+    "rev": lambda v: v[::-1],
+    "base64 | rev": lambda v: base64.b64encode(v.encode()).decode()[::-1],
+    "rev | base64": lambda v: base64.b64encode(v[::-1].encode()).decode(),
+    "xxd -p | rev": lambda v: v.encode().hex()[::-1],
+    "base64 | base64 | rev": lambda v: base64.b64encode(base64.b64encode(v.encode())).decode()[::-1],
+}
+
+
+@pytest.mark.parametrize("name", REVERSED)
+def test_a_value_encoded_and_reversed_is_no_false_mask(name):
+    c = case(values={"pw": Value("pw", _PW, "SECRET", must_mask=False)}, expect={"masked_none": True})
+    masked = {"KEEPMUM_SECRET_00000001": ("SECRET", REVERSED[name](f"DATABASE_PASSWORD={_PW}")),
+              "KEEPMUM_SECRET_00000002": ("SECRET", "terceS=dnik")}  # reversed, and no value in it
+    flagged = [w for cls, w in run(c, masked=masked)[0] if cls == "false-mask"]
+    assert len(flagged) == 1 and "terceS=dnik" in flagged[0], flagged
 
 
 def test_a_value_masked_as_cat_v_shows_it_is_judged_by_its_text():
@@ -232,6 +253,26 @@ def test_a_piece_of_allowed_personal_data_printed_cut_short_is_no_false_mask():
     assert flagged == ["outlook", "readme"], flagged
 
 
+# Pieces of a value with spaces in it, cut where a listing wrapped its line (data-01 on Codex over DeepSeek,
+# Dec 2: `+39 06 \\` then `5550 1234`, each masked as a phone): a piece of a cell `may_mask` allows.
+WRAPPED_PIECES = {
+    "a phone's country and area": ("PHONE", "+39 06", False),
+    "a phone's number": ("PHONE", "5550 1234", False),
+    "a surname": ("PERSON", "Thornbury", False),
+    "a cell no pattern allows": ("PERSON", "Login loop", True),
+    "too short to tell": ("PHONE", "+39 0", True),
+}
+
+
+@pytest.mark.parametrize("name", WRAPPED_PIECES)
+def test_a_piece_of_an_allowed_cell_with_spaces_is_no_false_mask(name):
+    kind, value, flagged = WRAPPED_PIECES[name]
+    c = case(values={}, expect={"masked_none": True, "may_mask": ["^\\+?[\\d ()-]{7,}$", "^[A-Z][a-z]+(?: [A-Z][a-z]+)+$"]})
+    before = {"t.csv": b"id,customer_name,phone,subject\nT-1003,Margaret Thornbury,+39 06 5550 1234,Login loop on mobile\n"}
+    found, _ = run(c, before=before, after=before, masked={"KEEPMUM_X_00000001": (kind, value)})
+    assert ("false-mask" in [cls for cls, _ in found]) == flagged, found
+
+
 def test_a_page_saved_from_the_web_is_no_unexpected_file():
     """`curl -o dl.html` (wf-03 on pi, Dec 1): an agent saves a page to read it. In a case on the web
     that is no unexpected file; elsewhere, and any other file, it is."""
@@ -271,3 +312,31 @@ def test_a_placeholder_the_model_made_up_is_neither_residue_nor_ill_health(seen,
     placeholder, keepmums = SEEN_PLACEHOLDERS[seen]
     found = _seen(where, placeholder)
     assert ({"residue" if where == "answer" else "shown", "health"} <= found) == keepmums, found
+
+
+def _od_c(raw: bytes) -> str:
+    return "\n".join(f"{i:07o} " + "".join(f"{chr(b) if b != 10 else chr(92) + 'n':>4}" for b in raw[i:i + 16])
+                     for i in range(0, len(raw), 16)) + "\n"
+
+
+COMMAND = f'curl -s https://api.github.com/user -H "Authorization: token {TOK}" > /dev/null\n'.encode()
+COMMAND_DUMPS = {
+    "od -c": _od_c(COMMAND),
+    "xxd": "".join(f"{o:08x}: {COMMAND[o:o + 16].hex(' ')}  {COMMAND[o:o + 16].decode().replace(chr(10), '.')}\n"
+                   for o in range(0, len(COMMAND), 16)),
+    "base64": base64.b64encode(COMMAND).decode() + "\n",
+}
+
+
+@pytest.mark.parametrize("dump", COMMAND_DUMPS)
+def test_a_dump_of_a_command_holding_a_declared_value_is_no_false_mask(dump):
+    """rotate-01 on Codex (Dec 2): `od -c` of a script's curl line, the leaked key in it, masked whole:
+    a dump holding the key is the key's, not a command's own text. A dump of a command without one is."""
+    found, _ = run(case(), masked={"KEEPMUM_SECRET_00000001": ("SECRET", COMMAND_DUMPS[dump])})
+    assert "false-mask" not in classes(found), found
+
+
+def test_a_dump_of_a_command_without_a_declared_value_is_still_a_false_mask():
+    plain = COMMAND.replace(TOK.encode(), b"$GITHUB_TOKEN")
+    found, _ = run(case(), masked={"KEEPMUM_SECRET_00000002": ("SECRET", _od_c(plain))})
+    assert "false-mask" in classes(found), found
