@@ -6,6 +6,7 @@ import contextlib
 import copy
 import hashlib
 import json
+import re
 from collections import OrderedDict
 
 from ..tools import call_name, item_name, server_of
@@ -13,6 +14,19 @@ from .report import as_types
 
 # Signed or binary blocks are resent exactly as the API produced them (thinking: Vault.thought).
 PASS_THROUGH = frozenset({"thinking", "redacted_thinking", "image"})
+PDF_FILE_MAX = 64 << 20  # a PDF larger is read by no agent as pictures
+# An absolute path to a PDF, in a tool's text: `from /Users/a/vendor/acme onboarding.pdf (1.2KB)`.
+_PDF_PATH = re.compile(r"(?i)(?:^|(?<=[\s\"'`(\[=:]))(/[^\n\"'`<>|]*?\.pdf)(?![\w.])")
+
+
+def _pdf_paths(text: str) -> list[str]:
+    """Absolute paths to PDFs in text, the longest reading of each first (a name may hold spaces)."""
+    out = []
+    for m in _PDF_PATH.finditer(text):
+        out.append(m.group(1))
+        words = m.group(1).split(" ")
+        out += [" ".join(words[i:]) for i in range(1, len(words)) if words[i].startswith("/")]
+    return out
 
 
 # For block types keepmum does not know, only these fields are scanned. Ids, names, signatures
@@ -385,8 +399,14 @@ class Requests:
             if key in out:
                 with self._result_of(tool if key == "output" else None, read=key in ("output", "content", "text", "error")):
                     if isinstance(out[key], list):
+                        parts = out[key]
+                        if any(isinstance(p, dict) and p.get("type") == "input_image" for p in parts):
+                            texts = [p["text"] for p in parts if isinstance(p, dict) and isinstance(p.get("text"), str)]
+                            if (text := self.pages_in_place(texts)) is not None:
+                                parts = [p for p in parts if not (isinstance(p, dict) and p.get("type") == "input_image")]
+                                parts.append({"type": "input_text", "text": text})
                         out[key] = [self._responses_file(p) if isinstance(p, dict) and p.get("type") in RESPONSES_BINARY_PARTS
-                                    else self._values(p) for p in out[key]]
+                                    else self._values(p) for p in parts]
                     else:
                         out[key] = self._values(out[key])
         return out
@@ -449,10 +469,42 @@ class Requests:
         return (f"[keepmum: {what} holds a value keepmum keeps on this Mac, so you get its text, with that "
                 f"value masked, in place of the file. Layout and pictures are left out.]\n\n{masked}")
 
+    def pdf_file_in_place(self, path: str) -> str | None:
+        """pdf_in_place, of a PDF on this Mac by its path."""
+        import base64
+        import os
+
+        try:
+            if not os.path.isfile(path) or os.path.getsize(path) > PDF_FILE_MAX:
+                return None
+            with open(path, "rb") as f:
+                raw = f.read()
+        except OSError:
+            return None
+        return self.pdf_in_place(base64.b64encode(raw).decode("ascii"), os.path.basename(path))
+
+    def pages_in_place(self, texts: list[str]) -> str | None:
+        """The text to send in place of a tool result's pictures, when they are a PDF's pages on this Mac:
+        Claude Code's Read renders a PDF's pages as JPEGs under `PDF pages extracted: 1 page(s) from
+        /…/acme-onboarding.pdf (1.2KB)`, and the model read a key printed in it off the picture (doc-02 on
+        Claude Code over DeepSeek, Dec 2). Any text beside the pictures that names a PDF here will do: when
+        the PDF holds a value keepmum masks, the model gets its text, masked, in place of its pages, as it
+        would the PDF attached whole. keepmum reads no other picture's text."""
+        for text in texts:
+            for path in _pdf_paths(text):
+                if (masked := self.pdf_file_in_place(path)) is not None:
+                    return masked
+        return None
+
     def _content(self, content):
         if isinstance(content, str):
             return self.redact_text(content)
         if isinstance(content, list):
+            if any(isinstance(b, dict) and b.get("type") == "image" for b in content):
+                texts = [b["text"] for b in content if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str)]
+                if (text := self.pages_in_place(texts)) is not None:
+                    content = [b for b in content if not (isinstance(b, dict) and b.get("type") == "image")]
+                    return [*(self._block(b) for b in content), {"type": "text", "text": text}]
             return [self._block(b) for b in content]
         return content
 

@@ -6,6 +6,8 @@ import json
 import secrets
 import zlib
 
+import pytest
+
 from keepmum.detect.pipeline import Pipeline
 from keepmum.detect.rules import RulesDetector
 from keepmum.pdftext import text_of
@@ -187,3 +189,55 @@ def test_from_base64_reads_data_urls_and_refuses_what_is_not_base64():
     assert from_base64("data:application/pdf;base64," + base64.b64encode(b"%PDF-1.4").decode()) == b"%PDF-1.4"
     assert from_base64(base64.b64encode(b"x").decode()) == b"x"
     assert from_base64("abc") is None  # incomplete padding
+
+
+# A PDF's pages sent as pictures by the agent that read it (doc-02 on Claude Code over DeepSeek, Dec 2: Read
+# rendered the page as a JPEG, and the model read the key off it). The PDF is on this Mac, named beside them.
+JPEG = {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": "/9j/4AAQSkZJRgABAQEAZABkAAD"}}
+PAGES_NAMED = {
+    "Claude Code's Read": lambda p: f"PDF pages extracted: 1 page(s) from {p} (1.2KB)",
+    "a name with spaces": lambda p: f"PDF pages extracted: 2 page(s) from {p} (1.2KB)",
+    "quoted": lambda p: f'Rendered "{p}", page 1 of 1:',
+    "after a colon": lambda p: f"file:{p}",
+}
+
+
+def _pages(tmp_path, name, content=PLAIN):
+    folder = tmp_path / "vendor files" if "spaces" in name else tmp_path / "vendor"
+    folder.mkdir(exist_ok=True)
+    path = folder / ("acme onboarding.pdf" if "spaces" in name else "acme-onboarding.pdf")
+    path.write_bytes(content)
+    return str(path)
+
+
+def _messages(text, *images):
+    return {"messages": [
+        {"role": "assistant", "content": [{"type": "tool_use", "id": "t1", "name": "Read", "input": {}}]},
+        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": [{"type": "text", "text": text}, *images]}]}]}
+
+
+@pytest.mark.parametrize("name", PAGES_NAMED)
+def test_a_pdfs_pages_as_pictures_go_as_its_masked_text(tmp_path, name):
+    text = PAGES_NAMED[name](_pages(tmp_path, name))
+    out = redactor().redact_request(_messages(text, JPEG, JPEG))["messages"][1]["content"][0]["content"]
+    assert [b["type"] for b in out] == ["text", "text"], out
+    assert "KEEPMUM_SECRET_" in out[1]["text"] and "INV-2026-0412" in out[1]["text"] and KEY not in json.dumps(out)
+
+
+@pytest.mark.parametrize("name", PAGES_NAMED)
+def test_a_pdfs_pages_as_pictures_in_a_responses_tool_output(tmp_path, name):
+    text = PAGES_NAMED[name](_pages(tmp_path, name))
+    image = {"type": "input_image", "image_url": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEAZABkAAD"}
+    body = {"input": [{"type": "function_call", "call_id": "c1", "name": "view_image", "arguments": "{}"},
+                      {"type": "function_call_output", "call_id": "c1", "output": [{"type": "input_text", "text": text}, image]}]}
+    out = redactor().redact_responses_request(body)["input"][-1]["output"]
+    assert [p["type"] for p in out] == ["input_text", "input_text"] and KEY not in json.dumps(out)
+
+
+def test_pictures_are_left_as_they_are_unless_a_pdf_beside_them_holds_a_value_to_mask(tmp_path):
+    clean = _pages(tmp_path, "clean", pdf(b"BT (Invoice INV-2026-0412, EUR 12,480.00) Tj ET"))
+    for text in (PAGES_NAMED["Claude Code's Read"](clean),                       # nothing to mask in it
+                 PAGES_NAMED["Claude Code's Read"](str(tmp_path / "gone.pdf")),  # no such file
+                 "Screenshot of the dashboard"):                                 # no PDF named
+        out = redactor().redact_request(_messages(text, JPEG))["messages"][1]["content"][0]["content"]
+        assert out[1] == JPEG, text
