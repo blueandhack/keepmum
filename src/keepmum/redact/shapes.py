@@ -21,6 +21,62 @@ ENCODED_MIN = 8
 _JOINERS = frozenset(" \t\r\n,;:|.'\"-")
 
 
+# What may stand between the characters of a value a script spelled out (Redactor._spelled): spaces and
+# line breaks, quotes, commas, brackets, `+`, and a backslash that escapes the next character.
+_SPELLED = frozenset(" \t\r\n'\"`,+[]();\\")
+
+
+_DROP_SPELLED = {ord(c): None for c in _SPELLED}
+_DOUBLED = re.compile(r"([^\w\s])\1+")
+
+
+def _bare(text: str, where: bool = True) -> tuple[str, list[int] | None]:
+    """text without the marks a script spells a value out with (_SPELLED), and a mark doubled read once (an
+    escape in Compose, ConfigParser, printf and SQL: `$$`, `%%`, `''`), and with `where`, where each
+    character it keeps sits in text (without, it is read at C's speed)."""
+    if not where:
+        return _DOUBLED.sub(r"\1", text.translate(_DROP_SPELLED)), None
+    keep, last = [], ""
+    for i, c in enumerate(text):
+        if c in _SPELLED or (c == last and not c.isalnum() and not c.isspace() and c != "_"):
+            continue
+        keep.append(i)
+        last = c
+    return "".join(text[i] for i in keep), keep
+
+
+_TABLE_ROWS = 6  # rows of the same number of fields, at least, for a table's columns to be read down
+
+
+def _columns(text: str):
+    """Each column of each table in text whose fields are short (8 characters or fewer, as a value spelled a
+    character or a piece a row is), read down as _bare reads it: (its text, where each character sits). A table
+    is _TABLE_ROWS consecutive lines or more of the same number of fields, 2 or more (`0 'g' 0x67`)."""
+    lines = text.split("\n")
+    counts = [len(line.split()) for line in lines]
+    starts = [0]
+    for line in lines[:-1]:
+        starts.append(starts[-1] + len(line) + 1)
+    i = 0
+    while i < len(lines):
+        j = i
+        while j < len(lines) and counts[j] == counts[i]:
+            j += 1
+        if counts[i] >= 2 and j - i >= _TABLE_ROWS:
+            rows = [[(starts[k] + m.start(), m.group()) for m in re.finditer(r"\S+", lines[k])] for k in range(i, j)]
+            for col in range(counts[i]):
+                if any(len(row[col][1]) > 8 for row in rows):
+                    continue
+                chars, keep = [], []
+                for row in rows:
+                    at, field = row[col]
+                    bare, where = _bare(field)
+                    chars.append(bare)
+                    keep += [at + w for w in where]
+                yield "".join(chars), keep
+        i = j
+
+
 _ENCODED_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/_-")  # `=` pads an end only
 
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 from ..detect import Span
@@ -9,7 +10,7 @@ from ..detect.merge import guessed
 from ..vault import MIN_KNOWN
 from .guesses import _exact
 from .shapes import (_ENCODED_CHARS, _JOINERS, _KEYLIKE_TOKEN, _LOCAL_TOKEN, EMAIL_PART, ENCODED_MIN, ROLE_MAILBOXES,
-                     SECRET_PIECE, _a_name, _layer)
+                     SECRET_PIECE, _a_name, _bare, _columns, _layer)
 
 
 @dataclass
@@ -18,7 +19,8 @@ class Scan:
 
     text: str
     key: bytes  # its hash: the caches' key
-    derived: list  # [has encoded blocks, the vault's mark at the known pass, its finds, its escapes decoded]
+    # [has encoded blocks, the vault's mark at the known pass, its finds, its escapes decoded, {pass: its own}]
+    derived: list
     blocks: list  # its encoded blocks (decoded.encoded): (start, end, decoded text)
     known: object  # the vault's known values (Vault.known_values), or None
 
@@ -31,6 +33,7 @@ PASSES = (
     "_encoded",       # an encoded block (a dump, base64) whose decoded text holds a value: masked whole
     "_known_encoded", # a value masked before, encoded (base64, base32, hex, decimal; reversed; twice)
     "_known_pieces",  # a piece of a secret masked before, cut off or joined to other characters
+    "_spelled",       # a secret masked before with marks between its characters (`['g', 'h', …]`, `\/`)
     "_email_parts",   # the local part of an email masked before, alone
 )
 
@@ -151,11 +154,9 @@ class Passes:
         cores = self._encoded_cores()
         if not cores:
             return []
-        if len(derived) < 5:
-            # The cores looked for in this text, and where each was found: by number (_core_ids), so the
-            # cache holds no text of a value's.
-            derived.append([set(), []])
-        looked, found = derived[4]
+        # The cores looked for in this text, and where each was found: by number (_core_ids), so the
+        # cache holds no text of a value's.
+        looked, found = derived[4].setdefault("encoded", (set(), []))
         ids = self._core_ids
         if new := [c for c in cores if ids[c] not in looked]:
             # The text without what may join groups of an encoding: spaces and line breaks, and the
@@ -190,39 +191,80 @@ class Passes:
     @staticmethod
     def _encoded_run(text: str, a: int, b: int) -> tuple[int, int]:
         """[a, b) grown to the run of base64 or hex characters it is in: over spaces between groups,
-        and over a line break when the line beyond holds nothing else (`fold`, `base64` wrapping)."""
+        and over a line break when the line beyond holds nothing else (`fold`, `base64` wrapping).
+
+        Beyond a space or a line break, a group is taken only as wide as the groups the match is in, a
+        shorter one only last on its line: an encoding is cut evenly (`cG9z dGdy …`, `fold -w8`, 76 a
+        line, `47 49 54`), and a name before it is made of its characters too. `DATABASE_URL <base64>`
+        and `STRIPE_SECRET_KEY <base64>`, a line each, went as one value, names and all; the model put
+        it back after one name and the key bare after the other (k8s-01 on pi with gpt-6-luna, Dec 1)."""
         enc = _ENCODED_CHARS
+        n = len(text)
 
-        def whole_line(lo: int, hi: int) -> bool:
-            # A line of encoded characters only, and like an encoding: a digit, a + / = in it, or long
-            # (`done` after a dump is a word).
-            line = "".join(text[lo:hi].split())
-            body = line.rstrip("=")
-            return (len(body) >= 4 and len(line) - len(body) <= 2 and all(c in enc for c in body)
-                    and (len(line) >= 16 or any(c.isdigit() or c in "+/=" for c in line)))
+        def like_an_encoding(lo: int) -> bool:
+            # The line at lo, crossed into: like an encoding, a digit, a + / = in it, or long (`done`
+            # after a dump is a word).
+            line = "".join(text[text.rfind("\n", 0, lo) + 1:n if (e := text.find("\n", lo)) < 0 else e].split())
+            return len(line) >= 16 or any(c.isdigit() or c in "+/=" for c in line)
 
+        def group(lo: int) -> int:
+            """Where the group of encoded characters starting at lo ends, its padding included."""
+            hi = lo
+            while hi < n and text[hi] in enc:
+                hi += 1
+            while hi < n and text[hi] == "=" and hi - lo < 10_000:
+                hi += 1
+            return hi
+
+        # The groups the match is in, whole: their width is the encoding's.
+        lo = a
+        while lo > 0 and text[lo - 1] in enc:
+            lo -= 1
+        hi = group(b) if b < n and text[b] in enc else b
+        while hi < n and text[hi] == "=":
+            hi += 1
+        width = max((len(g) for g in re.split(r"[^\w+/=-]+", text[lo:hi]) if g), default=0)
+
+        # Left: whole groups of that width, over spaces, and over a line break when the line holds only them.
+        a = lo
         while a > 0:
-            c = text[a - 1]
-            if c in enc or c in " \t":
-                a -= 1
-            elif c == "\n" and whole_line(text.rfind("\n", 0, a - 1) + 1, a - 1):
-                a -= 1
-            else:
+            j = a
+            while j > 0 and text[j - 1] in " \t\r":
+                j -= 1
+            crossed = j > 0 and text[j - 1] == "\n"
+            if crossed:
+                j -= 1
+                while j > 0 and text[j - 1] in " \t\r":
+                    j -= 1
+            if j == a or j == 0 or text[j - 1] not in enc and text[j - 1] != "=":
                 break
-        while b < len(text):
-            c = text[b]
-            if c in enc or c in " \t\r":
-                b += 1
-            elif c == "\n" and whole_line(b + 1, len(text) if (e := text.find("\n", b + 1)) < 0 else e):
-                b += 1
-            else:
-                while b < len(text) and text[b] == "=" and b - a < 10_000:  # padding ends it (base32: up to 6)
-                    b += 1
+            g = j
+            while g > 0 and text[g - 1] in enc | {"="}:
+                g -= 1
+            if j - g != width or crossed and not like_an_encoding(g):
+                break  # a name before the encoding
+            a = g
+        # Right: whole groups of that width; a shorter one ends the run, last on its line.
+        b = hi
+        while b < n:
+            j = b
+            while j < n and text[j] in " \t\r":
+                j += 1
+            crossed = j < n and text[j] == "\n"
+            if crossed:
+                j += 1
+                while j < n and text[j] in " \t\r":
+                    j += 1
+            if j == b or j >= n or text[j] not in enc:
                 break
-        while a < b and text[a] in " \t\r\n":
-            a += 1
-        while b > a and text[b - 1] in " \t\r\n":
-            b -= 1
+            g = group(j)
+            line_end = text.find("\n", g)
+            rest = text[g:n if line_end < 0 else line_end].strip()
+            if len(text[j:g]) > width or len(text[j:g]) < width and rest or crossed and not like_an_encoding(j):
+                break  # a name, a shorter group with more after it, or a word on a line of its own
+            b = g
+            if len(text[j:g]) < width:
+                break
         return a, b
 
     def _encoded_cores(self) -> list[tuple[str, bool | str]]:
@@ -280,7 +322,7 @@ class Passes:
             passed = getattr(self.detector, "pass_types", frozenset())
             released = getattr(self.detector, "lets_through", None)
             for value in list(self.vault._values.values()):
-                if not isinstance(value, str) or len(value) < SECRET_PIECE + 4 or self.vault.kind_of(value) != "SECRET":
+                if not isinstance(value, str) or len(value) <= SECRET_PIECE or self.vault.kind_of(value) != "SECRET":
                     continue
                 # What the settings let through now is no piece to mask either (the known pass's rule).
                 if "SECRET" in passed or released and released(value, self.vault.sources_of(value), "SECRET"):
@@ -328,6 +370,69 @@ class Passes:
                         out.append(Span(a + i, b, "SECRET", 1.0, "known"))
                     break
         return out
+
+    # The secrets the spelled pass looks for, the newest first: its pattern is built again when they change.
+    SPELLED_SECRETS = 500
+
+    def _spelled_pattern(self):
+        """Every SECRET_PIECE characters in a row of each secret the vault holds (the newest SPELLED_SECRETS), read
+        as _bare reads them, as one pattern (a prefix tree, vault._trie_pattern), and piece -> the secret so read.
+        Built again only when those secrets change."""
+        secrets = list(dict.fromkeys(self._secret_pieces().values()))[-self.SPELLED_SECRETS:]
+        key = hash(tuple(secrets))
+        if getattr(self, "_spelled_key", None) != key:
+            from ..vault import _compile, _trie_pattern
+
+            pieces: dict[str, str] = {}
+            for flat in secrets:
+                bare = _bare(flat, where=False)[0]
+                for i in range(len(bare) - SECRET_PIECE + 1):
+                    pieces.setdefault(bare[i:i + SECRET_PIECE], bare)
+            self._spelled_set = (_compile(_trie_pattern(sorted(pieces))) if pieces else None, pieces)
+            self._spelled_key = key
+        return self._spelled_set
+
+    def _spelled(self, scan: Scan, spans: list[Span]) -> list[Span]:
+        """A secret masked before, spelled out with marks between its characters: a script that looked
+        for a hidden character printed it as a list (`['g', 'h', 'p', …]`), a character a line, with
+        spaces between, as string pieces joined (`'ghp_Zq8v' + 'X2mN4pL7'`), or a row a character beside
+        its index and code (`0 'g' 0x67`: each column of a table is read down too); PHP's JSON writes `/`
+        as `\\/`, a shell escapes a password's marks (`Tr0ub4dor\\&3x`), and Compose, ConfigParser and SQL
+        double one (`$$`, `%%`, `''`). The text is read as _bare reads it, and each run of SECRET_PIECE
+        characters of a secret there or more is masked, from its first character to its last. Per text,
+        again only when the secrets change."""
+        text = scan.text
+        pattern, pieces = self._spelled_pattern() if self._secret_pieces() else (None, {})
+        if pattern is None:
+            return []
+        version = self._spelled_key
+        cached = scan.derived[4].get("spelled")
+        if cached is None or cached[0] != version:
+            found = []
+            readings = [(text, None)] + [(col, keep) for col, keep in _columns(text)]
+            for read, keep in readings:
+                if not pattern.search(_bare(read, where=False)[0] if keep is None else read):
+                    continue  # nothing of a secret there: read at C's speed
+                hay, at = _bare(read) if keep is None else (read, keep)
+                done = 0  # where the last run found ends: a piece inside it is part of it
+                for m in pattern.finditer(hay):
+                    i = m.start()
+                    if i < done:
+                        continue
+                    value = pieces[m.group()]
+                    a, k = i, value.find(m.group())
+                    while a > 0 and k > 0 and hay[a - 1] == value[k - 1]:
+                        a, k = a - 1, k - 1
+                    b, n = i + SECRET_PIECE, k + (i + SECRET_PIECE - a)
+                    while b < len(hay) and n < len(value) and hay[b] == value[n]:
+                        b, n = b + 1, n + 1
+                    start, end, done = at[a], at[b - 1] + 1, b
+                    # Spelled: a mark between its characters (as written, it is the known and pieces passes').
+                    if end - start > b - a and not _a_name(hay[a:b]) and (start, end) not in found:
+                        found.append((start, end))
+            cached = scan.derived[4]["spelled"] = (version, found)
+        return [Span(a, b, "SECRET", 1.0, "known") for a, b in cached[1]
+                if not any(s.start <= a and b <= s.end and not guessed(s) for s in spans)]
 
     def _email_locals(self) -> frozenset[str]:
         """The local parts of the emails the vault holds (a webmail address's is held alone), lowercase. Built

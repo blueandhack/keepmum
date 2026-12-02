@@ -457,6 +457,49 @@ def test_a_checksum_the_request_shows_is_no_secret_where_it_is_quoted_bare(comma
     assert not r.counts and "68RbgsSw" in out and "6xtPQCUS" in out
 
 
+# How a value is labeled a checksum (_CHECKSUM), and where the labeled copy turns up after the value went out
+# masked bare: whichever, the value goes under one placeholder in every message.
+CHECKSUM_LABELS = ["SHA256:", "sha256-", "sha512-", "h1:", 'integrity="sha256-', 'checksum = "']
+LABELED_IN = {
+    # The model writes it (an edit, its command): it wrote the placeholder, and the agent put the value back.
+    "its edit": lambda labeled: [{"role": "assistant", "content": [{"type": "tool_use", "id": "b", "name": "Edit", "input": {
+        "new_string": f"## Staging\n{labeled}\n"}}]},
+        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "b", "content": "updated"}]}],
+    "its command": lambda labeled: [{"role": "assistant", "content": [{"type": "tool_use", "id": "b", "name": "Bash", "input": {
+        "command": f"grep -F '{labeled}' docs/servers.md"}}]},
+        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "b", "content": "(no output)"}]}],
+    # A file read back, the user quoting it.
+    "a result": lambda labeled: [{"role": "assistant", "content": [{"type": "tool_use", "id": "b", "name": "Bash", "input": {
+        "command": "cat docs/servers.md"}}]},
+        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "b", "content": f"## Staging\n{labeled}\n"}]}],
+    "the user": lambda labeled: [{"role": "assistant", "content": "Done."}, {"role": "user", "content": f"Is {labeled} right?"}],
+}
+
+
+@pytest.mark.parametrize("label", CHECKSUM_LABELS)
+@pytest.mark.parametrize("where", LABELED_IN)
+def test_a_value_sent_masked_stays_masked_everywhere_when_later_labeled_a_checksum(label, where):
+    """srv-01 on Claude Code (Dec 1, twice): a fingerprint Claude computed bare (`... | sha256sum | xxd -r -p
+    | base64`) was guessed a secret and masked; it then wrote it labeled, `SHA256:<placeholder>`. First the
+    result it had read went again unmasked (the provider's copy of that message changed); then, that kept
+    masked, its own edit came back with the value in clear beside the placeholder it had read, and it took the
+    value for one it had made up, and deleted it. The value is masked everywhere, one placeholder."""
+    fp = "NDGSLU9+OpLDBOn0srgUQPogo0vHBs5QsA0q7hG5zdY"
+    turn = [{"role": "user", "content": "Note the key's fingerprint."},
+            {"role": "assistant", "content": [{"type": "tool_use", "id": "a", "name": "Bash", "input": {
+                "command": "awk '{print $2}' k.pub | base64 -d | sha256sum | cut -d' ' -f1 | xxd -r -p | base64 | tr -d ="}}]},
+            {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "a", "content": fp}]}]
+    rules = RulesDetector()
+    r = Redactor(Pipeline(rules, _Guesses(rules), pii=False), Vault(bytes(32)))
+    first = r.redact_request({"model": "m", "max_tokens": 10, "messages": turn})
+    assert fp not in json.dumps(first)
+    placeholder = PLACEHOLDER.search(first["messages"][2]["content"][0]["content"]).group(0)
+    again = r.redact_request({"model": "m", "max_tokens": 10, "messages": turn + LABELED_IN[where](label + fp)})
+    assert again["messages"][:3] == first["messages"]
+    later = json.dumps(again["messages"][3:])
+    assert fp not in later and label.replace('"', '\\"') + placeholder in later, later
+
+
 def test_a_token_a_rule_knows_is_masked_even_after_a_checksum_label():
     token = "ghp_" + "a1B2c3D4" * 4 + "Zz9q"
     rules = RulesDetector()
@@ -867,3 +910,102 @@ def test_a_secret_seen_before_with_characters_joined_on_is_masked(role, before, 
         out = r.redact_text(f"perl -pe 's/{before}{_JOINED_KEY}{after}/x/' app.py")
     assert _JOINED_KEY not in out and _JOINED_KEY[8:20] not in out, out
     assert not re.search(r"KEEPMUM_SECRET_[0-9a-f]{8}[0-9a-f]", out), out
+
+
+# --- A secret masked before, spelled out ----------------------------------------------------------
+
+# Secrets with marks of their own (the marks are read out of both), and one under 16 characters.
+_SPELLED_KEYS = [_JOINED_KEY, "kq7W$z2Lr/X9mB4vT8pN+Yc3Fh&6Jd1Ss0Ae5Gu/RiOx", "aZ3kP9qW2xL7mN4"]
+
+# Each way a script spells a secret out, marks between its characters. A new one is a line here.
+SPELLINGS = {
+    "a Python list": lambda v: str(list(v)),
+    "a JSON array": lambda v: json.dumps(list(v)),
+    "spaced": " ".join,
+    "a character a line": "\n".join,
+    "comma joined": ",".join,
+    "string pieces joined": lambda v: " + ".join(repr(v[i:i + 8]) for i in range(0, len(v), 8)),
+    "a tuple of 4s": lambda v: str(tuple(v[i:i + 4] for i in range(0, len(v), 4))),
+    "a row a character, with its index and code": lambda v: "\n".join(f"{i} {c!r} {hex(ord(c))}" for i, c in enumerate(v)),
+    "a row a character, numbered": lambda v: "\n".join(f"char {i:2}: {c}" for i, c in enumerate(v)),
+    "its first 14 characters spaced": lambda v: " ".join(v[:14]),
+    "PHP's JSON, `/` as `\\/`": lambda v: v.replace("/", "\\/"),
+    "a shell's escapes": lambda v: "".join(c if c.isalnum() else "\\" + c for c in v),
+    "Compose's, ConfigParser's doubled marks": lambda v: v.replace("$", "$$").replace("%", "%%").replace("&", "&&"),
+}
+
+
+@pytest.mark.parametrize("role", ["user", "assistant"])
+@pytest.mark.parametrize("value", _SPELLED_KEYS)
+@pytest.mark.parametrize("name", SPELLINGS)
+def test_a_secret_masked_before_and_spelled_out_is_masked(name, value, role):
+    """A script looking for a hidden character printed a token masked before as a list of its
+    characters, and as 8-character pieces joined: it went out (the gap analysis, Dec 1). The text is
+    read without the marks between a value's characters, and a table's columns down."""
+    r = Redactor(Pipeline(RulesDetector()), Vault(SALT))
+    r.vault.placeholder("SECRET", value, ["rules:secret-assignment"])
+    with r._as(role):
+        out = r.redact_text("out:\n" + SPELLINGS[name](value) + "\ndone")
+    flat = "".join(c for c in out if c.isalnum())
+    bare = "".join(c for c in value if c.isalnum())
+    assert not [bare[i:i + 10] for i in range(len(bare) - 9) if bare[i:i + 10] in flat], out
+    assert out.startswith("out:\n") and out.endswith("\ndone"), out
+
+
+@pytest.mark.parametrize("text", ["the quick brown fox, jumps over [the] lazy dog", " ".join("abcdefghijklmnopqrstuvwxyz"),
+                                  "\n".join("abcdefghijklmnopqrstuvwxyz"), "0 'a' 0x61\n1 'b' 0x62\n2 'c' 0x63\n" * 4,
+                                  "x" * 40, " ".join("0123456789") * 3])
+def test_text_spelled_out_that_is_no_secret_is_left_alone(text):
+    r = Redactor(Pipeline(RulesDetector()), Vault(SALT))
+    for value in _SPELLED_KEYS:
+        r.vault.placeholder("SECRET", value, ["rules:secret-assignment"])
+    assert r.redact_text(text) == text
+
+
+@pytest.mark.parametrize("length, cut", [(n, c) for n in (13, 14, 15, 16) for c in ("first", "last two", "glued", "both ends")
+                                         if n - {"first": 1, "last two": 2, "glued": 0, "both ends": 2}[c] >= 12])
+def test_a_piece_of_a_short_secret_is_masked(length, cut):
+    """Pieces were looked for in secrets of 16 characters or more: `cut -c2-` of a 15-character key
+    sent 14 of its characters (the gap analysis, Dec 1). A piece is SECRET_PIECE (12) characters:
+    fewer of a secret's are not looked for."""
+    value = "aZ3kP9qW2xL7mN4vB8cT"[:length]
+    shown = {"first": value[1:], "last two": value[:-2], "glued": "key=x" + value, "both ends": value[1:-1]}[cut]
+    r = Redactor(Pipeline(RulesDetector()), Vault(SALT))
+    r.vault.placeholder("SECRET", value, ["rules:secret-assignment"])
+    out = r.redact_text(f"got {shown} back")
+    assert value[2:11] not in out and "KEEPMUM_SECRET_" in out, out
+
+
+# How a script prints each name beside its value's encoding. A new style is a line here.
+_LABELED = {
+    "name space": "{k} {v}",
+    "name colon": "{k}: {v}",
+    "name equals": "{k}={v}",
+    "a YAML Secret": "  {k}: {v}",
+    "a table": "| {k} | {v} |",
+    "a tab": "{k}\t{v}",
+}
+
+
+@pytest.mark.parametrize("encode", ["base64", "hex"])
+@pytest.mark.parametrize("style", _LABELED)
+def test_values_encoded_a_line_each_beside_their_names_are_masked_one_by_one(style, encode):
+    """pi printed `DATABASE_URL <base64>` and `STRIPE_SECRET_KEY <base64>`, a line each: the names are
+    base64's characters too, and the two lines went as one value; the model put both back after one
+    name and the key bare after the other (k8s-01 on pi with gpt-6-luna, Dec 1). Each value is masked
+    alone, each name stays, and each placeholder restores its own value."""
+    import base64 as b64
+
+    values = {"DATABASE_URL": "postgres://orders:22uFjTAgsDeHm8SSaB@db.internal:5432/orders",
+              "STRIPE_SECRET_KEY": "sk_live_" + "SY3QUCKpVdYhhqV4y0Cd3b9k", "API_TOKEN": "Xk9mQ2vT7pLr4wZsY8bN"}
+    r = Redactor(Pipeline(RulesDetector()), Vault(SALT))
+    r.redact_text("".join(f"{k}={v}\n" for k, v in values.items()) + "LOG_LEVEL=info\n")
+    form = (lambda v: b64.b64encode(v.encode()).decode()) if encode == "base64" else (lambda v: v.encode().hex())
+    lines = [_LABELED[style].format(k=k, v=form(v)) for k, v in [*values.items(), ("LOG_LEVEL", "info")]]
+    out = r.redact_text("\n".join(lines) + "\n")
+    got = out.split("\n")
+    for k, line in zip(values, got):
+        assert line.startswith(_LABELED[style].split("{v}")[0].format(k=k)), out
+        ph = PLACEHOLDER.search(line)
+        assert ph and r.vault.value(ph.group(0)) == form(values[k]), out
+    assert got[3] == lines[3], out  # LOG_LEVEL's info: nothing secret

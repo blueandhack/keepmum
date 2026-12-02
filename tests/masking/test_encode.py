@@ -2,6 +2,8 @@
 or JSON reads exactly the value the user had: not `Xk9` for `Xk9$mQ2…`, not `c0rrecthorse`."""
 
 import json
+import random
+import string
 import subprocess
 from collections import Counter
 
@@ -201,3 +203,27 @@ def test_a_value_in_a_script_a_shell_runs_is_quoted_for_that_shell_too(template,
         assert (tmp_path / "out.txt").read_text().strip() in (pw, f"DB_PASSWORD={pw}")
     else:
         assert r.stdout == "hi\n"
+
+
+# How a command nests a script in another: each wraps the next. A new one is a line here; every two of
+# them nested, around a password, are tried.
+_WRAPPERS = ["sh -c '{}'", 'bash -c "{}"', "bash -lc '{}'", "docker exec app sh -c '{}'", 'ssh host "{}"',
+             "kubectl exec db-0 -- sh -c '{}'", "cat > /tmp/pg.env <<EOF\n{}\nEOF", "{}"]
+_NESTED = sorted({outer.format(inner.format("echo PGPASSWORD={ph}")) for outer in _WRAPPERS for inner in _WRAPPERS
+                  if not (outer[-2:-1] == inner[-2:-1] and outer[-2:-1] in "'\"")})
+_RANDOM_PASSWORDS = ["".join(random.Random(i).choice(string.ascii_letters + string.digits + string.punctuation)
+                             for _ in range(20)) for i in range(40)]
+
+
+@pytest.mark.parametrize("template", _NESTED)
+def test_a_value_restored_in_nested_quotes_comes_back_masked(template):
+    """keepmum quotes a value for each shell around it; nested (`docker exec app bash -c "cat <<EOF …"`),
+    the form went out of the list made ahead (escaped_forms), and 1 in 20 random passwords came back
+    unmasked in the model's own command (the gap analysis, Dec 1). What restore wrote is learned."""
+    for value in HARD + _RANDOM_PASSWORDS:
+        v, ph = vault_with(value)
+        ran = restore_tool("Bash", {"command": template.format(ph=ph)}, v, DEFAULT_POLICY, Counter())["command"]
+        r = Redactor(Pipeline(RulesDetector()), v)
+        with r._as("assistant"):
+            sent = r.redact_text(ran)
+        assert ph in sent and value not in sent, (value, ran, sent)

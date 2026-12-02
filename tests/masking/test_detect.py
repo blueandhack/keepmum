@@ -47,6 +47,43 @@ def test_hard_negatives(rules, text):
     assert rules.detect(text) == []
 
 
+# How a card number is written, and digits in other groups that happen to pass Luhn (one in ten do).
+def _card(head: str, n: int) -> str:
+    """head, digits after it, and the Luhn check digit: n digits."""
+    body = head + "3141592653589793"[:n - 1 - len(head)]
+    return next(body + d for d in "0123456789" if luhn_valid(body + d))
+
+
+def _grouped(digits: str, sizes, sep: str = " ") -> str:
+    out, at = [], 0
+    for n in sizes:
+        out.append(digits[at:at + n])
+        at += n
+    return sep.join(out)
+
+
+_MC, _AMEX, _VISA19 = _card("52", 16), _card("37", 15), _card("4", 19)
+CARD_SPELLINGS = [_MC, _grouped(_MC, (4, 4, 4, 4)), _grouped(_MC, (4, 4, 4, 4), "-"), _grouped(_AMEX, (4, 6, 5)),
+                  _grouped(_VISA19, (4, 4, 4, 4, 3))]
+NOT_CARDS = ["345 267 262 345 217 221",  # `od -c` of 已发 (i18n-01 on Claude Code, Dec 1)
+             _grouped(_MC, (2,) * 8), _grouped(_MC, (3, 3, 3, 3, 4)), _grouped(_MC, (4, 4), " ") + "-" + _grouped(_MC[8:], (4, 4)),
+             " ".join(_MC)]
+
+
+@pytest.mark.parametrize("text", CARD_SPELLINGS)
+def test_a_card_number_written_as_cards_are_is_found(text):
+    rules = RulesDetector()
+    line = f"card: {text}\n"
+    assert [line[s.start:s.end] for s in rules.detect(line) if "luhn" in s.source] == [text]
+
+
+@pytest.mark.parametrize("text", NOT_CARDS)
+def test_luhn_valid_digits_in_other_groups_are_no_card(text):
+    assert luhn_valid(text.replace(" ", "").replace("-", ""))
+    rules = RulesDetector()
+    assert not [s for s in rules.detect(f"bytes: {text}\n") if "luhn" in s.source]
+
+
 def test_luhn():
     assert luhn_valid("4242424242424242")
     assert not luhn_valid("4242424242424241")
@@ -175,10 +212,31 @@ def test_prose_is_not_an_assignment(rules):
     assert rules.detect("Append BACKUP_GITHUB_TOKEN= followed by exactly the same value") == []
 
 
+# The system's own errors (strerror, PAM) after a file or a command named for a secret. A new one is a line here.
+ERRORS = ["Permission denied", "Operation not permitted", "No such file or directory", "Is a directory",
+          "Read-only file system", "Authentication token manipulation error", "Authentication failure",
+          "Device or resource busy", "Too many open files", "Input/output error", "Bad file descriptor"]
+NAMED_FOR_A_SECRET = ["touch: cannot touch '/etc/passwd': {}", "/etc/passwd: {}", "rm: cannot remove 'keys/secret': {}",
+                      "chmod: changing permissions of '/run/secrets/db_password': {}", "passwd: {}",
+                      "open('config/api_key'): {}", "cat: ~/.config/gh/token: {}"]
+
+
+@pytest.mark.parametrize("where", NAMED_FOR_A_SECRET)
+@pytest.mark.parametrize("error", ERRORS)
+def test_an_error_after_a_name_for_a_secret_is_no_value(rules, where, error):
+    """`touch: cannot touch '/etc/passwd': Permission denied` masked `Permission` (srv-01 on opencode,
+    Dec 1): a capitalized word that more words follow is prose too."""
+    text = where.format(error)
+    assert rules.detect(text) == [], values(text, rules.detect(text))
+
+
 @pytest.mark.parametrize("text, value", [
     ("password: hunter2x", "hunter2x"),
     ('password = "correcthorse"', "correcthorse"),
     ("DB_PASSWORD=sunshineday\n", "sunshineday"),
+    ("password: Sunshineday", "Sunshineday"),
+    ("secrets/db_password:Xk9mP2qLw7", "Xk9mP2qLw7"),  # grep . secrets/*: a file's value after its name
+    ("PASSWORD=Welcome1 # the default", "Welcome1"),
 ])
 def test_real_assignments_still_caught(rules, text, value):
     assert value in values(text, rules.detect(text))
@@ -1159,3 +1217,44 @@ def test_a_guess_around_a_rules_find_gives_way_to_it(kind, value, pii, before, a
     out = r.redact_text(text)
     assert value not in out
     assert [v for v in r.vault._values.values()] in ([value], [value.split("@")[0]]), r.vault._values
+
+
+# Names a compiler or a tool built, which the entropy check took for keys. A new one is a line here.
+GENERATED = [
+    "0   MyApp   0x0000000100a3c4d8 $s5MyApp11ContentViewV4bodyQrvgyyXEfU_ + 120",
+    "  at _ZN4core3ptr85drop_in_place$LT$std..rt..lang_start$LT$$LP$$RP$$GT$..$u7b$$u7b$closure$u7d$$u7d$$GT$17h1d4f3a2b9c8e7d6fE",
+    "_RNvCs5ul3VzA5Gcp_7mycrate4main",
+    '<div class="css-1x9k2mq-Container sc-bdVaJa">',
+    '"arn": "arn:aws:ec2:us-east-1:123456789012:security-group/sg-0a1b2c3d4e5f67890"',
+    "ipfs://QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG",
+    "https://gateway.example.org/ipfs/QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG/readme",
+    'Go BuildID="QmVw3nK9xR7pL2mZ8tY4/bW6cD1fH5jA0eUiOgS3q/ab12CD34ef56GH78ij90/Kl12Mn34Op56Qr78St90"',
+]
+
+
+@pytest.mark.parametrize("text", GENERATED)
+def test_names_a_tool_built_are_no_secret_to_the_entropy_check(rules, text):
+    assert [s for s in rules.detect(text) if s.source == "rules:entropy"] == [], text
+
+
+@pytest.mark.parametrize("text", ["token: Xk9mQ2vT7pLr4wZs8YbNaZ3kP9qW", "key=prod-Xk9mQ2vT7pLr4wZs8YbN",
+                                  "_ZN_but_no_lengths Xk9mQ2vT7pLr4wZs8YbNaZ3kP9qWxx", "css-Xk9mQ2vT7pLr4wZs8YbN-Container"])
+def test_a_key_with_words_around_it_is_still_one(rules, text):
+    """A generated name's random piece is short; a key's is not."""
+    assert [s for s in rules.detect(text) if s.source == "rules:entropy"], text
+
+
+# What may start the next line after an escaped line break, in text that is a JSON string. A new one is a line here.
+NEXT_LINE_STARTS = ["app/billing/worker.py:11:    return x", "./app.py:3:import os", "11:    return x", "12-    # context",
+                    "LOG_LEVEL=info", "EOF", "    indented", "}"]
+
+
+@pytest.mark.parametrize("after", NEXT_LINE_STARTS)
+def test_a_value_ends_at_an_escaped_line_break_before_a_lines_start(rules, after):
+    """Codex's code-mode output is JSON: grep's lines joined by `\\n`. `stripe.api_key = STRIPE_KEY\\napp/
+    billing/worker.py:11:` ran on into the next line's location, and the name with it was no longer a
+    name (rotate-01 on Codex, Dec 1). A value ends where the next line starts; a name is still none."""
+    value = "Xk9mQ2vT7pLr4wZs"
+    for got, want in ((f'"output":"x.py:10:  api_key = {value}\\n{after}\\n"', [value]),
+                      (f'"output":"x.py:10:  api_key = STRIPE_KEY\\n{after}\\n"', [])):
+        assert values(got, rules.detect(got)) == want, got

@@ -121,6 +121,8 @@ class Redactor(Passes, Guesses, Requests):
         self._sent = ""
         self._wrote_joined: tuple[list[str] | None, int, str] = (None, 0, "")
         self._went: OrderedDict[bytes, tuple[tuple[int, int], ...]] = OrderedDict()
+        self._went_before: dict[bytes, tuple[tuple[int, int], ...]] = {}  # this request's texts sent before: `_went` then
+        self._masked_before: set[str] = set()  # the values those texts went with masked (_note_sent)
 
     @staticmethod
     def _key(text: str) -> bytes:
@@ -171,8 +173,8 @@ class Redactor(Passes, Guesses, Requests):
 
             blocks = encoded(text)
             # [has encoded blocks, the vault's mark at the known pass, its finds, the text's escapes
-            # decoded (decoded.view)]
-            derived = self._derived[key] = [bool(blocks), -1, [], view(text)]
+            # decoded (decoded.view), each later pass's own (positions, never text)]
+            derived = self._derived[key] = [bool(blocks), -1, [], view(text), {}]
             if len(self._derived) > self._cache_size:
                 self._derived.popitem(last=False)
         else:

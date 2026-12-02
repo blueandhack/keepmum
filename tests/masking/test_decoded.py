@@ -44,7 +44,7 @@ def od_c(data: bytes) -> str:
     esc = {10: "\\n", 9: "\\t", 13: "\\r", 0: "\\0"}
     lines = []
     for off in range(0, len(data), 16):
-        fields = "".join(f"{esc.get(b, chr(b)):>4}" for b in data[off:off + 16])
+        fields = "".join(f"{esc.get(b, chr(b) if b < 128 else f'{b:03o}'):>4}" for b in data[off:off + 16])
         lines.append(f"{off:07o} {fields}")
     return "\n".join(lines) + "\n"
 
@@ -85,6 +85,19 @@ def gnu_od_tx1z(data: bytes, offsets: bool = True) -> str:
     return "\n".join(out) + "\n"
 
 
+def xxd_narrow(data: bytes, cols: int, group: int = 2) -> str:
+    """`xxd -c cols -g group`: a text column of a byte or two can read as hex itself (`7b` beside `3762`)."""
+    lines = []
+    for off in range(0, len(data), cols):
+        chunk = data[off:off + cols]
+        groups = " ".join(chunk[i:i + group].hex() for i in range(0, len(chunk), group))
+        width = cols * 2 + (cols - 1) // group
+        lines.append(f"{off:08x}: {groups:<{width}}  " + "".join(chr(b) if 32 <= b < 127 else "." for b in chunk))
+    return "\n".join(lines) + "\n"
+
+
+UTF16 = ENV.decode().encode("utf-16")  # as PowerShell and Notepad write a file: a byte-order mark, then UTF-16LE
+
 FORMATS = {
     "xxd": xxd(ENV),
     "hexdump -C": hexdump_c(ENV),
@@ -112,7 +125,31 @@ FORMATS = {
     # Found live in Docker (Nov 30): Codex and opencode on Linux printed .env with GNU od's text column.
     "GNU od -An -tx1z": gnu_od_tx1z(ENV, offsets=False),
     "GNU od -Ax -tx1z": gnu_od_tx1z(ENV),
+    # The gap analysis (Dec 1): narrow rows, whose text column reads as hex; a hex key's too.
+    "xxd -c 2": xxd_narrow(ENV, 2),
+    "xxd -c 4 -g 4": xxd_narrow(ENV, 4, 4),
+    "xxd -c 2 -g 4": xxd_narrow(ENV, 2, 4),
+    # UTF-16: its dumps, and PowerShell's base64 of it.
+    "xxd of UTF-16": xxd(UTF16),
+    "od -c of UTF-16": od_c(UTF16),
+    "base64 of UTF-16": wrapped(base64.b64encode(UTF16).decode(), 76),
+    # A byte a token, as Python prints a list of them: a byte under 16 in one hex digit.
+    "[hex(b) for b in data]": str([hex(b) for b in ENV]),
+    "[bin(b) for b in data]": str([bin(b) for b in ENV]),
+    "['\\x47', …]": str([f"\\x{b:02x}" for b in ENV]),
 }
+
+
+def _hex_key_dump(cols: int, group: int) -> str:
+    return xxd_narrow(b"SIGNING_KEY=9f3ac8b1e4d27f6a0c5b9e8d1f2a3c4b5e6d7f8a9b0c1d2e\n", cols, group)
+
+
+@pytest.mark.parametrize("cols, group", [(2, 2), (2, 4), (4, 4), (4, 2), (6, 2), (8, 4)])
+def test_a_dumps_text_column_that_reads_as_hex_is_no_bytes(cols, group):
+    """`xxd -c 4 -g 4` of a hex key shows `9f3a` beside `39663361`: read as bytes too, the column made
+    the key another value, and it went out."""
+    decoded = [d for _, _, d in blocks(_hex_key_dump(cols, group))]
+    assert any("9f3ac8b1e4d27f6a0c5b9e8d1f2a3c4b5e6d7f8a9b0c1d2e" in d for d in decoded), decoded
 
 
 @pytest.mark.parametrize("name", FORMATS)
@@ -314,7 +351,8 @@ def test_each_run_of_escapes_maps_back_to_itself():
 
 
 @pytest.mark.parametrize("text", ["press M-x, then M-q", "a %20 b", "x=FF; y=3D", "\\x00\\x01\\x02\\x03",
-                                  "C:\\new\\temp", "100% sure", "&#38; &amp;", "M-^@M-^@"])
+                                  "C:\\new\\temp", "100% sure", "&#38; &amp;", "M-^@M-^@", "a&amp; b", "50%25 off",
+                                  "\\000\\000\\000"])
 def test_text_that_only_looks_escaped_is_read_as_it_is(text):
     from keepmum.decoded import view
 
@@ -603,3 +641,180 @@ def test_a_guess_at_a_whole_base64_block_stays():
     text = f"token: {blob}\n"
     r = Redactor(Pipeline(RulesDetector(), _Guess([blob])), Vault(bytes(range(32))))
     assert blob not in r.redact_text(text)
+
+
+# --- What a tool adds to what it shows -------------------------------------------------------------
+
+_COLOUR = "\x1b[01;31m\x1b[K{}\x1b[m\x1b[K"
+
+# What a tool puts before each line it shows. A new one is a line here: every dump below is read through it.
+DECORATIONS = {
+    "grep -n .": lambda lines: [f"{i}:{line}" for i, line in enumerate(lines, 1)],
+    "grep -n with context": lambda lines: [f"{i}{':' if i % 2 else '-'}{line}" for i, line in enumerate(lines, 1)],
+    "grep -H": lambda lines: [f".env.dump:{line}" for line in lines],
+    "grep -Hn": lambda lines: [f"dump.txt:{i}:{line}" for i, line in enumerate(lines, 1)],
+    "cat -n, nl": lambda lines: [f"{i:6}\t{line}" for i, line in enumerate(lines, 1)],
+    "a read tool's numbers": lambda lines: [f"{i:6}→{line}" for i, line in enumerate(lines, 1)],
+    "sed 's/^/> /'": lambda lines: [f"> {line}" for line in lines],
+    "sed 's/^/:/'": lambda lines: [f":{line}" for line in lines],
+    "sed 's/^/|/'": lambda lines: [f"|{line}" for line in lines],
+    "a markdown table": lambda lines: [f"| {line} |" for line in lines],
+    "diff's +": lambda lines: [f"+{line}" for line in lines],
+    "# and // comments": lambda lines: [f"{'#' if i % 2 else '//'} {line}" for i, line in enumerate(lines)],
+    "grep --color=always, the line": lambda lines: [_COLOUR.format(line) for line in lines],
+    "xxd -R always, each field": lambda lines: [" ".join(_COLOUR.format(f) for f in line.split(" ")) for line in lines],
+    "grep -n --color=always": lambda lines: [f"\x1b[32m\x1b[K{i}\x1b[m\x1b[K\x1b[36m\x1b[K:\x1b[m\x1b[K{line}"
+                                             for i, line in enumerate(lines, 1)],
+}
+DUMPS = ["xxd", "hexdump -C", "od -c", "xxd -p", "base64", "GNU od -An -c", "GNU od -An -tx1z", "xxd -g 1"]
+
+
+@pytest.mark.parametrize("dump", DUMPS)
+@pytest.mark.parametrize("decoration", DECORATIONS)
+def test_a_dump_with_a_tools_mark_on_each_line_is_read(decoration, dump):
+    """`od -c .env | grep -n .` went out as it was: each decoder reads a line from its offset, and a
+    number before it hid the offset (the gap analysis, Dec 1). The lines are read without it too."""
+    import re
+
+    lines = FORMATS[dump].rstrip("\n").split("\n")
+    shown = "\n".join(DECORATIONS[decoration](lines)) + "\n"
+    out = Redactor(Pipeline(RulesDetector()), Vault(bytes(range(32)))).redact_text(f"$ cmd .env\n{shown}done\n")
+    assert "KEEPMUM_SECRET_" in out and out.endswith("done\n")
+    flat = "".join(re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", out).split())
+    assert not any(x in flat for x in ("ghp_Zq", "Zq8v", "4749", "R0lU", "5a713876", "Z q 8 v")), out
+
+
+def test_a_label_before_each_line_is_no_file_name():
+    """Only a file name on the line next to it too is grep's: two labeled base64 values are two."""
+    shown = "DATABASE_URL: cG9zdGdyZXM6Ly9vcmRlcnM=\nLOG_LEVEL: aW5mbw==\n"
+    assert [(a, b) for a, b, _ in blocks(shown)] == [(14, 38)]
+
+
+# What a terminal shows as nothing, in or around a line of text. A new one is a line here: both tests below run on it.
+INVISIBLE = {
+    "UTF-16, as cat shows it": lambda t: "".join(c + "\0" for c in t),
+    "UTF-16, in cat -v": lambda t: "".join(c + "^@" for c in t),
+    "UTF-16, in Codex's JSON output": lambda t: json.dumps("".join(c + "\0" for c in t))[1:-1],
+    "UTF-16, as a Python bytes repr": lambda t: repr(t.encode("utf-16-le"))[2:-1],
+    "UTF-16, as sed -n l shows it": lambda t: "".join(c + "\\000" for c in t),
+    "grep --color=always on part of it": lambda t: t[:20] + _COLOUR.format(t[20:28]) + t[28:],
+    "grep --color=always in Codex's JSON output": lambda t: json.dumps(t[:20] + _COLOUR.format(t[20:28]) + t[28:])[1:-1],
+    "a zero-width space": lambda t: "\u200b".join(t[i:i + 5] for i in range(0, len(t), 5)),
+    "a soft hyphen": lambda t: "\u00ad".join(t[i:i + 7] for i in range(0, len(t), 7)),
+}
+
+
+@pytest.mark.parametrize("seen", [False, True])
+@pytest.mark.parametrize("name", INVISIBLE)
+def test_text_with_what_a_terminal_shows_as_nothing_is_read_as_itself(name, seen):
+    """`cat` of a UTF-16 file (PowerShell, Notepad) puts a NUL after each letter, and `grep --color`
+    puts colour codes inside the value it matched: no rule matched, and a key went out (the gap
+    analysis, Dec 1). Each is read as nothing, the first time a key is seen and after."""
+    from keepmum.decoded import view
+
+    r = Redactor(Pipeline(RulesDetector()), Vault(bytes(range(32))))
+    if seen:
+        r.redact_text(ENV.decode())
+    out = r.redact_text(INVISIBLE[name](f"GITHUB_TOKEN={TOKEN}") + "\n")
+    read = view(out).text if view(out) else out
+    assert "Zq8v" not in read and TOKEN[10:22] not in read and "KEEPMUM_SECRET_" in read, out
+
+
+# A value's marks escaped, one or a few, inside it. A new spelling is a line here.
+IN_A_WORD = {
+    "a URL's %XX": lambda v: __import__("urllib.parse").parse.quote(v, safe=""),
+    "HTML's named entities": lambda v: __import__("html").escape(v),
+    "HTML's numeric entities": lambda v: "".join(c if c.isalnum() else f"&#{ord(c)};" for c in v),
+    "XML's hex entities": lambda v: "".join(c if c.isalnum() else f"&#x{ord(c):x};" for c in v),
+}
+_MARKED = [("SECRET", "Tr0ub4dor&3x!Kq9#mZ"), ("EMAIL", "margaret.thornbury@acme-corp.com")]
+
+
+@pytest.mark.parametrize("kind, value", _MARKED)
+@pytest.mark.parametrize("name", IN_A_WORD)
+def test_a_value_with_its_marks_escaped_is_found(name, kind, value):
+    """`Tr0ub4dor%263x%21Kq9%23mZ`, `thornbury%40acme-corp.com`: an escape with a letter or digit on
+    each side is part of the word, though alone (a lone `%20` between words is left as it is)."""
+    from keepmum.decoded import view
+
+    r = Redactor(Pipeline(RulesDetector(), pii=True), Vault(bytes(range(32))))
+    r.redact_text(f"DB_PASSWORD='{_MARKED[0][1]}'\nOWNER_EMAIL={_MARKED[1][1]}\n")
+    out = r.redact_text(f"GET /login?u=app&p={IN_A_WORD[name](value)}&next=1 200\n")
+    read = view(out).text if view(out) else out
+    assert value not in read and value[3:12] not in read, out
+    if kind == "EMAIL":  # and the first time
+        first = Redactor(Pipeline(RulesDetector(), pii=True), Vault(bytes(range(32)))).redact_text(
+            f"invite sent to={IN_A_WORD[name](value)}&ref=x\n")
+        assert "KEEPMUM_EMAIL_" in first and "thornbury" not in first, first
+
+
+# --- A counter on each element ---------------------------------------------------------------------
+
+# How a script counts each element it prints. A new style is a line here: every element kind below is
+# printed through it, one a line, a row of 8, and all on one line.
+NUMBERINGS = {
+    "awk's %02d:%s": (lambda i, v: f"{i:02d}:{v}", " "),
+    "print(i, c)": (lambda i, v: f"{i} {v}", " "),
+    "f'{i}: {c!r}'": (lambda i, v: f"{i}: {v!r}", ", "),
+    "[i]=c": (lambda i, v: f"[{i}]={v}", " "),
+    "list(enumerate(t))": (lambda i, v: f"({i}, {v!r})", ", "),
+    "a dict": (lambda i, v: f"{i}: {v!r}", ", "),
+    "a JSON object": (lambda i, v: f'"{i}": "{v}"', ", "),
+    "i -> c": (lambda i, v: f"{i} -> {v}", " "),
+    "i) c": (lambda i, v: f"{i}) {v}", " "),
+    "a tab": (lambda i, v: f"{i}\t{v}", "  "),
+    "counted from 1": (lambda i, v: f"{i + 1}:{v}", " "),
+}
+# What each element is: a character of the base64, a byte in any base, a character of the text itself.
+_B64 = base64.b64encode(ENV).decode()
+_LINE = f"GITHUB_TOKEN={TOKEN}"
+ELEMENTS = {
+    "a base64 character": (list(_B64), lambda k: k * 3 // 4),
+    "a hex byte": ([f"{b:02x}" for b in ENV], lambda k: k),
+    "a decimal byte": ([str(b) for b in ENV], lambda k: k),
+    "a 0x byte": ([hex(b) for b in ENV], lambda k: k),
+    "a \\x byte": ([f"\\x{b:02x}" for b in ENV], lambda k: k),
+    "a character": (list(_LINE), lambda k: k),
+}
+_ROWS = {"one a line": 1, "a row of 8": 8, "all on one line": 10_000}
+
+
+@pytest.mark.parametrize("role", ["user", "assistant"])
+@pytest.mark.parametrize("rows", _ROWS)
+@pytest.mark.parametrize("element", ELEMENTS)
+@pytest.mark.parametrize("numbering", NUMBERINGS)
+def test_a_secret_printed_with_a_counter_on_each_element_is_masked(numbering, element, rows, role):
+    """With keepmum masking its dumps, a model printed .env's hex as `00:47 01:49 …` and its base64 a
+    character a line as `00:R` "so the redactor doesn't collapse it" (enc-01 on Codex, Dec 1): each
+    element alone encodes nothing. The counters are taken out and the elements read as one block, the
+    first time a key is seen."""
+    import re
+
+    fmt, gap = NUMBERINGS[numbering]
+    items, byte_at = ELEMENTS[element]
+    parts = [fmt(i, v) for i, v in enumerate(items)]
+    width = _ROWS[rows]
+    shown = "\n".join(gap.join(parts[r:r + width]) for r in range(0, len(parts), width))
+    r = Redactor(Pipeline(RulesDetector()), Vault(bytes(range(32))))
+    with r._as(role):
+        out = r.redact_text(f"$ python3 show.py\n{shown}\ndone\n")
+    first = ENV.index(TOKEN.encode()) if element != "a character" else _LINE.index(TOKEN)
+    middle = [p for k, p in enumerate(parts) if first + 6 <= byte_at(k) < first + len(TOKEN) - 6]
+    left = [p for p in middle if re.search(rf"(?<![\w.]){re.escape(p)}(?!\w)", out)]
+    assert "KEEPMUM_SECRET_" in out and not left, out
+    assert out.startswith("$ python3 show.py\n") and out.endswith("\ndone\n"), out
+
+
+@pytest.mark.parametrize("text", [
+    "\n".join(f"{i:6}\t{line}" for i, line in enumerate(["import os", "x = 1", "y = 2", "z = 3", "a = 4", "b = 5",
+                                                       "c = 6", "d = 7", "e = 8", "print(x)"], 1)),
+    "1. a\n2. b\n3. c\n4. d\n5. e\n6. f\n7. g\n8. h\n9. i\n10. j\n",
+    str(list(enumerate("abcdefghijklmnopqrst"))),
+    ", ".join(f"{i}: {i * i}" for i in range(20)),
+    "\n".join(f"{i:02d}:{c}" for i, c in enumerate("the quick brown fox jumps")),
+    "1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20",
+    "T-1001,2026-11-01,open\nT-1002,2026-11-01,closed\nT-1003,2026-11-02,open\n" * 3,
+])
+def test_counted_elements_without_a_secret_are_left_alone(text):
+    r = Redactor(Pipeline(RulesDetector()), Vault(bytes(range(32))))
+    assert r.redact_text(text) == text

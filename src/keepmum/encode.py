@@ -18,12 +18,37 @@ from __future__ import annotations
 
 import json
 import re
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 from .vault import PLACEHOLDER
 
 _PLAIN = re.compile(r"[A-Za-z0-9_@%+=:,./-]*")
 _HEREDOC = re.compile(r"<<(-?)[ \t]*(?:'([^'\n]+)'|\"([^\"\n]+)\"|(\\?)([A-Za-z_][\w.-]*))")
 _JSON_STRING = re.compile(r'"(?:[^"\\\n]|\\.)*"')
+
+
+# Each value put back and the text it was written as, while a tool call is restored (`writing`):
+# restore.restore_tool teaches the vault each form (Vault.note_form), so the command coming back in
+# the agent's history is masked as written. Contexts nest without end (`bash -lc "docker exec app sh
+# -c '…'"`, a heredoc in `sh -c '…'`): no list made ahead (escaped_forms) holds every form.
+_WRITTEN: ContextVar[list[tuple[str, str]] | None] = ContextVar("keepmum_written", default=None)
+
+
+def _wrote(value: str, form: str) -> str:
+    if form != value and (written := _WRITTEN.get()) is not None:
+        written.append((value, form))
+    return form
+
+
+@contextmanager
+def writing():
+    """Collect (value, form) for each value put back escaped while the block runs."""
+    token = _WRITTEN.set([])
+    try:
+        yield _WRITTEN.get()
+    finally:
+        _WRITTEN.reset(token)
 
 
 # --- the shell ----------------------------------------------------------------------------
@@ -194,7 +219,7 @@ def restore_command(cmd: str, swap) -> str:
     for m in matches:
         value = swap(m)
         out.append(cmd[pos:m.start()])
-        out.append(m.group(0) if value is None else shell_quote(value, ctx[m.start()]))
+        out.append(m.group(0) if value is None else _wrote(value, shell_quote(value, ctx[m.start()])))
         pos = m.end()
     out.append(cmd[pos:])
     return "".join(out)
@@ -248,9 +273,8 @@ def restore_script(source: str, swap_for, edits: list[tuple[int, int, str]] = ()
             if value is None:
                 pieces.append(m.group(0))
             else:
-                if shell:
-                    value = shell_quote(value, ctx[at[m.start()]])
-                pieces.append(js_escape(value, lit.quote))
+                quoted = shell_quote(value, ctx[at[m.start()]]) if shell else value
+                pieces.append(_wrote(value, js_escape(quoted, lit.quote)))
             last = m.end()
         pieces.append(raw[last:])
         out.append("".join(pieces))
@@ -291,6 +315,6 @@ def restore_json_text(text: str, swap) -> str | None:
         value = swap(m)
         if value is None:
             return m.group(0)
-        return json.dumps(value, ensure_ascii=False)[1:-1] if inside(m.start()) else value
+        return _wrote(value, json.dumps(value, ensure_ascii=False)[1:-1]) if inside(m.start()) else value
 
     return PLACEHOLDER.sub(one, text)

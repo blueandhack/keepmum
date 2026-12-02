@@ -74,11 +74,13 @@ def _word_before(text: str, at: int) -> bool:
 
 
 def occurrences(value: str, text: str) -> list[tuple[int, int]]:
-    """Where `value` is in `text` not inside a longer word, as the known pattern finds it."""
+    """Where `value` is in `text` not inside a longer word, as the known pattern finds it: a value
+    whose first or last character is a mark ends a word there itself."""
     out, at = [], text.find(value)
     while at >= 0:
         end = at + len(value)
-        if not _word_before(text, at) and not (end < len(text) and _WORD.match(text, end)):
+        if (not _WORD.match(value) or not _word_before(text, at)) and \
+                (not _WORD.match(value[-1]) or not (end < len(text) and _WORD.match(text, end))):
             out.append((at, end))
         at = text.find(value, at + 1)
     return out
@@ -177,7 +179,9 @@ class _Level:
 
     def compiled(self) -> re.Pattern[str]:
         if self.pattern is None:
-            self.pattern = _compile(rf"{_NOT_AFTER_WORD}(?:{_trie_pattern(self.values)})(?![A-Za-z0-9])")
+            # A value whose edge is a mark ends a word there itself: `!Tr0ub4dor&3x` in `pw!Tr0ub4dor&3x`.
+            self.pattern = _compile(rf"(?:(?![A-Za-z0-9])|{_NOT_AFTER_WORD})(?:{_trie_pattern(self.values)})"
+                                    r"(?:(?<![A-Za-z0-9])|(?![A-Za-z0-9]))")
         return self.pattern
 
 
@@ -323,6 +327,23 @@ class Vault:
         if len(self._kinds) > self._max:
             self._evict()
         return ph
+
+    def note_form(self, value: str, form: str) -> None:
+        """keepmum put `value` back into a tool call written as `form` (escaped for the shell contexts
+        around it, for a script's string: encode.writing). The call comes back in the agent's history:
+        `form`, and `form` in a JSON string, are masked as the value, under its own placeholder."""
+        kind = self._kinds.get(value)
+        ph = self._placeholders.get((kind, value)) if kind is not None else None
+        if ph is None:
+            return
+        import json
+
+        made = self._made.setdefault(value, [])
+        for f in (form, json.dumps(form, ensure_ascii=False)[1:-1]):
+            if len(f) >= MIN_KNOWN and f != value and f not in self._forms and f not in self._kinds:
+                self._forms[f] = ph
+                made.append(f)
+                self._learn(f)
 
     def _shared(self, items: frozenset[str]) -> frozenset[str]:
         if len(self._sets) > 4096:  # combinations of detectors and tool servers: a few, in practice

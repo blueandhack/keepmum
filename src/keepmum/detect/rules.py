@@ -46,8 +46,10 @@ class Rule:
 # What may follow the end of an unquoted value: the end, a space, punctuation, another escape, or
 # the next KEY= (in text that is itself a JSON or JavaScript string, after an escaped new line).
 # What may follow an escaped line break for the value to end there: the end, punctuation, the next name, or
-# a heredoc's last line (`DB_PASSWORD=…\nEOF`: val-02 on agy, Nov 19).
-_AFTER_VALUE = re.compile(r"""$|[\s,;)\]}>"'`\\+#*\[{<-]|[A-Za-z_][\w.-]*[ \t]*[=:]|[A-Z][A-Z0-9_]+(?:$|[\s\\"'`])""")
+# a heredoc's last line (`DB_PASSWORD=…\nEOF`: val-02 on agy, Nov 19), or where a tool shows the next line
+# came from: grep's file and line (`app/billing/worker.py:11:`, rotate-01 on Codex, Dec 1), a line number.
+_AFTER_VALUE = re.compile(r"""$|[\s,;)\]}>"'`\\+#*\[{<-]|[A-Za-z_][\w.-]*[ \t]*[=:]|[A-Z][A-Z0-9_]+(?:$|[\s\\"'`])"""
+                          r"""|[\w.~-]*/[\w./~-]*:|\d+[:-]""")
 _AFTER_QUOTE = re.compile(r"""$|[\s,;)\]}>"'`\\+]""")
 _UPPER_KEY = re.compile(r"[A-Z0-9_.-]*[A-Z][A-Z0-9_.-]*")
 
@@ -479,6 +481,55 @@ def after_nonce(text: str, start: int, end: int) -> bool:
             or value.startswith("-") and text[max(0, start - 5):start].lower() == "nonce")  # `nonce` | `-q7Xv…` (fe-01)
 
 
+# A symbol a compiler mangled: its prefix (Itanium C++ and Rust's legacy `_ZN`, Swift's `$s`, Rust's `_R`),
+# then names each after its length (`$s5MyApp11ContentViewV4body…`, `_ZN4core3ptr…17h1d4f3a2b9c8e7d6fE`).
+# A crash log or a backtrace is full of them, and the entropy check took their ends for keys.
+_MANGLED = re.compile(r"(?:_{1,2}Z|_?\$[sS]|_R)\w")
+_LENGTH = re.compile(r"[1-9]\d{0,3}")
+_SYMBOL_NAME = re.compile(r"[A-Za-z_][A-Za-z_$.]*")
+_WORD_IN_NAME = re.compile(r"[a-z]{3}")
+
+
+def in_mangled_symbol(text: str, start: int, end: int) -> bool:
+    """text[start:end] lies in a mangled symbol (_MANGLED) that holds two names or more, each after its length,
+    without digits and with three small letters in a row (`4core`, `11ContentView`). Of random tokens that
+    begin like a symbol, about 3% hold two such by chance (measured, Dec 1); a key seldom begins so."""
+    a = start
+    while a > 0 and not text[a - 1].isspace() and text[a - 1] not in "\"'`(<[,":
+        a -= 1
+    b = end
+    while b < len(text) and not text[b].isspace() and text[b] not in "\"'`)>],":
+        b += 1
+    token = text[a:b]
+    if not _MANGLED.match(token):
+        return False
+    i, names = 0, 0
+    while i < len(token) and names < 2:
+        m = _LENGTH.match(token, i)
+        if (m and _SYMBOL_NAME.fullmatch(name := token[m.end():m.end() + int(m.group())]) and len(name) == int(m.group())
+                and _WORD_IN_NAME.search(name)):
+            names, i = names + 1, m.end() + len(name)
+        else:
+            i += 1
+    return names >= 2
+
+
+_NAME_PARTS = re.compile(r"[-_.:/]+")
+_WORDLIKE = re.compile(r"[a-z]+|[A-Z]+|(?:[A-Z][a-z]+)+|[a-z]+(?:[A-Z][a-z]+)+|\d+|(?=[0-9a-f]*\d)[0-9a-f]+")
+
+
+def is_generated_name(value: str) -> bool:
+    """value is a name a tool built: words, numbers and hex ids joined by marks, with one short random piece
+    at most (8 characters or fewer: a hash a build or a styling library adds). CSS-in-JS's
+    `css-1x9k2mq-Container`, an ARN's `security-group/sg-0a1b2c3d4e5f67890`. A key's random part is longer.
+    For the entropy check only: a passphrase is words too."""
+    parts = [p for p in _NAME_PARTS.split(value) if p]
+    if len(parts) < 2:
+        return False
+    other = [p for p in parts if not _WORDLIKE.fullmatch(p)]
+    return len(other) <= 1 and all(len(p) <= 8 for p in other) and any(p.isalpha() and len(p) >= 3 for p in parts)
+
+
 def public_shape(text: str, start: int, end: int) -> bool:
     """A guess (entropy, the model) at text[start:end] is not a secret: it is a file name or path, a
     link a provider's search tool issued, a path on this Mac, a pin by hash, a commit or digest
@@ -679,9 +730,11 @@ def iban_valid(iban: str) -> bool:
 
 
 # '=' only as trailing base64 padding, so `NAME=value` never becomes one candidate.
-_PROSE_WORD = re.compile(r"[a-z]+")
-# A lowercase word that more words follow is prose; one an operator follows is a variable in code
-# (`secret = directory / 'secret.yaml'`, k8s-01 on Codex, Nov 18).
+_PROSE_WORD = re.compile(r"[A-Z]?[a-z]+(?:[-/][a-z]+)*")
+# A word that more words follow is prose; one an operator follows is a variable in code (`secret =
+# directory / 'secret.yaml'`, k8s-01 on Codex, Nov 18). Capitalized too: an error after a file or a
+# command named for a secret starts a sentence (`touch: cannot touch '/etc/passwd': Permission denied`,
+# `passwd: Authentication token manipulation error`; srv-01 on opencode, Dec 1).
 _PROSE_NEXT = re.compile(r" (?:[a-z]|[-+*/%|&] )")
 _ENTROPY_CANDIDATE = re.compile(r"[A-Za-z0-9+/_-]{20,}={0,2}")
 _URL_TOKEN_START = re.compile(r"[\s\"'`(<\[]")
@@ -740,6 +793,11 @@ _BYTES_MAGIC_HINT = re.compile(r"\\x(?:89PNG|ff|7fELF|1f)|GIF8|RIFF|%PDF-|PK\\")
 _ESCAPED_FILE = re.compile(r"(?<![\w])b?(?P<q>\\{0,3}['\"])" + _BYTES_MAGIC + r"(?:(?!(?P=q))[^\n])*")
 _ISSUED_LINK = re.compile(r"https?://vertexaisearch\.cloud\.google\.com/grounding-api-redirect/[A-Za-z0-9_=-]+")
 _CARD = re.compile(r"(?<![\d-])\d(?:[ -]?\d){12,18}(?![\d-])")
+# How a card number is written: unbroken, in fours (a last group shorter), or 4-6-5 (Amex) and 4-6-4
+# (Diners), one separator throughout. One in ten digit strings passes Luhn: `od -c`'s octal bytes of
+# Chinese text, `345 267 262 345 217 221`, were taken for a card (i18n-01 on Claude Code, Dec 1).
+_CARD_GROUPS = re.compile(r"\d{13,19}|\d{4}(?P<sep>[ -])\d{4}(?:(?P=sep)\d{4}){1,2}(?:(?P=sep)\d{1,4})?"
+                          r"|\d{4}(?P<amex>[ -])\d{6}(?P=amex)\d{4,5}")
 # Issuer prefixes for Visa, Mastercard, Amex, Discover; cuts Luhn-valid noise like timestamps.
 _CARD_IIN = re.compile(r"4|5[1-5]|2[2-7]|3[47]|6(?:011|5)")
 # Country code, check digits, then the account part, compact or in groups of four.
@@ -956,6 +1014,10 @@ class RulesDetector:
             if self.looks_like_placeholder(value, "all"):
                 continue
             start = m.start() + m.group().index(value)
+            # Shape alone: a compiler's symbol, or a name a tool built. Not for the model, which reads what a
+            # value is: a passphrase is words too (`hunter2-correct-horse`).
+            if is_generated_name(value) or in_mangled_symbol(text, start, start + n):
+                continue
             out.append(Span(start, start + n, "SECRET", e["confidence"], f"{SOURCE}:entropy"))
         return out
 
@@ -963,6 +1025,8 @@ class RulesDetector:
         out = []
         for m in _CARD.finditer(text):
             digits = re.sub(r"[ -]", "", m.group())
+            if not _CARD_GROUPS.fullmatch(m.group()):
+                continue
             if 13 <= len(digits) <= 19 and _CARD_IIN.match(digits) and luhn_valid(digits):
                 out.append(Span(m.start(), m.end(), "ACCOUNT", self.luhn["confidence"], f"{SOURCE}:luhn"))
         return out

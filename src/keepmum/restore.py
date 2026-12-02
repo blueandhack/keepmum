@@ -330,7 +330,19 @@ def _wrong_destinations(name: str, value, found: Counter, vault: Vault, policy: 
 
 def restore_tool(name: str, value, vault: Vault, policy: dict, counts: Counter | None, parse: bool = False):
     """A tool call's input with the real values its tool may receive, and its decisions in counts.
-    `parse`: value is a JSON document in a string (Responses API arguments), restored as JSON."""
+    `parse`: value is a JSON document in a string (Responses API arguments), restored as JSON.
+    Each value put back escaped teaches the vault how it was written (encode.writing): the agent
+    sends the call back in its history, and the value must be found there as written."""
+    from .encode import writing
+
+    with writing() as written:
+        out = _restore_tool(name, value, vault, policy, counts, parse)
+    for real, form in written:
+        vault.note_form(real, form)
+    return out
+
+
+def _restore_tool(name: str, value, vault: Vault, policy: dict, counts: Counter | None, parse: bool):
     tree = value
     if parse and isinstance(value, str):
         try:
@@ -390,7 +402,7 @@ def _restore_script_tool(name: str, source: str, vault: Vault, policy: dict, cou
     outside the literals, get only what every network tool the script names may receive, and
     nothing when the script can reach a tool it does not name."""
     from .codemode import SHELL_CALLS, _unescape, parse
-    from .encode import restore_script, shell_contexts, shell_quote
+    from .encode import _wrote, restore_script, shell_contexts, shell_quote
 
     script = parse(source)
     network = script.network(source, lambda n: rule_for(n, policy)[1])
@@ -462,7 +474,8 @@ def _restore_script_tool(name: str, source: str, vault: Vault, policy: dict, cou
             if real is None or ph in wrong:
                 pieces.append(m.group(0))
             else:
-                pieces.append((shell_quote(real, ctx[m.start()]) if ctx else real) + suffix)
+                pieces.append(_wrote(real, shell_quote(real, ctx[m.start()])) if ctx else real)
+                pieces.append(suffix)
                 if counts is not None:
                     counts[(TOOL, name, "restore", "local", ph.split("_")[1])] += 1
                     counts[ph.split("_")[1]] += 1

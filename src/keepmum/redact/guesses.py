@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import json
 import re
 
 from ..detect import Span
 from ..detect.merge import guessed
-from .shapes import _blanked, _flat
+from .shapes import _blanked, _flat, _strings
 
 
 def _exact(spans: list[Span]) -> list[Span]:
@@ -27,6 +26,8 @@ _CHECKSUM = re.compile(r"(?i)(?:\bh1:|\bsha(?:1|224|256|384|512)[-:]|\bintegrity
 
 
 CHECKSUMS = 4096  # checksum values kept, the newest
+
+MASKED_BEFORE_MIN = 8  # characters: a value masked before, kept masked wherever it is (Guesses._set_aside)
 
 
 # A checksum's label at the start of a guessed span (`sha512-oUsD…`, `h1:68Rb…`), and anything before it; or
@@ -136,11 +137,15 @@ class Guesses:
         """The texts of `body` an earlier request sent, as they went (what was masked in them blanked),
         joined, for `_sent_unmasked`. A text new in this request is not one, even after a walk of it."""
         sent = []
+        self._went_before = {}
+        self._masked_before = set()
 
         def walk(v):
             if isinstance(v, str):
-                if len(v) >= 8 and (masked := self._went.get(self._key(v))) is not None:
+                if len(v) >= 8 and (masked := self._went.get(key := self._key(v))) is not None:
                     sent.append(_blanked(v, masked))
+                    self._went_before[key] = masked
+                    self._masked_before.update(x for a, b in masked if len(x := v[a:b]) >= MASKED_BEFORE_MIN)
             elif isinstance(v, dict):
                 for x in v.values():
                     walk(x)
@@ -152,11 +157,10 @@ class Guesses:
         self._sent = "\0".join(sent)
 
     def _note_checksums(self, body) -> None:
-        """The values a request shows as checksums (_CHECKSUM), kept for the conversation."""
-        try:
-            raw = json.dumps(body, ensure_ascii=False)
-        except (TypeError, ValueError):
-            return
+        """The values a request shows as checksums (_CHECKSUM), kept for the conversation. Each string is
+        read as it is: in the request's JSON a label at a line's start follows `\\n`, and `nSHA256:` holds
+        no word's start (srv-01 on Claude Code, Dec 1: `## Staging\\nSHA256:<fingerprint>`)."""
+        raw = "\n".join(_strings(body))
         if not any(k in raw for k in ("h1:", "sha", "integrity", "checksum", "SHA", "Integrity", "Checksum")):
             return
         for m in _CHECKSUM.finditer(raw):
@@ -186,7 +190,40 @@ class Guesses:
         - one at a value a message already sent showed unmasked (`_sent`): the provider has it, and
           masked now it would change that message, and the prompt cache with it (debug-01, rotate-01);
         - a checksum the conversation shows (_CHECKSUM).
+
+        A value a message already sent went out masked stays masked, whatever was learned since, in that
+        text and in every other: the provider has that message so, and changed it would miss the prompt
+        cache from there on; and the model reads one value one way. A fingerprint Claude computed bare
+        was masked, and when it wrote it labeled (`SHA256:<it>`) the label made it a checksum: first the
+        result it had read went again unmasked, and then, that kept, its own edit came back with the
+        value it had written as a placeholder, which it took for one it had made up and deleted (srv-01
+        on Claude Code, Dec 1). Masked everywhere, it withholds no more than it did, and the model's own
+        `SHA256:<placeholder>` is restored to the value.
         """
+        went = self._went_before.get(scan.key)
+        found = spans
+        spans = self._setting_aside(scan, spans, authored)
+        if len(spans) < len(found) and (went or self._masked_before):
+            kept, text = set(spans), scan.text
+            back = []
+            for s in found:
+                if s in kept:
+                    continue
+                value = text[s.start:s.end]
+                if went and any(a < s.end and s.start < b for a, b in went) or value in self._masked_before:
+                    back.append(s)
+                    continue
+                # A span that took in more than the value (a label, a quote): the value alone, as it went.
+                for v in self._masked_before:
+                    i = value.find(v)
+                    while i >= 0:
+                        back.append(Span(s.start + i, s.start + i + len(v), s.type, s.confidence, s.source))
+                        i = value.find(v, i + len(v))
+            if back:
+                spans = sorted(spans + back, key=lambda s: (s.start, s.end))
+        return spans
+
+    def _setting_aside(self, scan, spans: list[Span], authored: bool) -> list[Span]:
         text, blocks = scan.text, scan.blocks
         spans = [s for s in spans if not (guessed(s) and encodes_nothing(text[s.start:s.end]))]
         if blocks:

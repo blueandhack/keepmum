@@ -23,10 +23,17 @@ What counts as a block, and what is decoded:
   read as one with every space and line break taken out. A live opencode run (Nov 17, 2026) printed
   .env as `base64 | fold -w8` and as `od -An -tx1 | fold -w24`, which splits a byte over two lines
   (`… 54  4` / `8  55 …`); both went out before this was read
+- any of these with what a tool put before each line (`grep -n`, `grep -H`, `cat -n`, `> `, colour
+  codes): the lines are read again without it (_undecorated)
+- characters or bytes with a counter on each (`00:R` a line, `00:47 01:49 …`, `(0, 'g')`): read without
+  the counters as one block, or as the text they spell (_unnumbered)
+- bytes as prefixed numbers in a list (`['0x47', '0x9', …]`, `bin()`, `'\\x47'`); a text column that
+  reads as hex itself (`xxd -c 2`) is no bytes; bytes of UTF-16 text (PowerShell, Notepad) are text
 
 Escapes inline are not blocks: `view()` decodes them in place, for every detector to read (`cat -A`
 shows 张伟 as `M-eM-<M- M-dM-<M-^_`, json.dumps as `\u5f20\u4f1f`, git as `\345\274\240…`; a model
-read `cat -A`'s escapes as names, Nov 30).
+read `cat -A`'s escapes as names, Nov 30), and takes out what a terminal shows as nothing: UTF-16's NUL
+after each letter, colour codes, zero-width characters.
 
 Only text comes out of decoding: bytes that are not mostly printable UTF-8 (a hash, an image) are
 left alone. The decoded text is scanned by the rules and the values masked before, never by the
@@ -37,6 +44,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import bisect
 import re
 
 # An offset starts a dump line, or follows a quote or a space there (`{"output": "00000000: …`): 4
@@ -57,7 +65,20 @@ _SPACED_HEX = re.compile(r"(?<![0-9A-Za-z])(?:[0-9a-fA-F]{2}[ \t]*[\r\n]?[ \t]*(
 # `','.join(str(b) for b in data)` (enc-01 on opencode, Nov 30: `DEC: 71,73,84,…`, a key in it).
 _BYTE_DEC = r"(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)"
 _DECIMAL = re.compile(rf"(?<![\d.]){_BYTE_DEC}(?:(?:[ \t]*[,;][ \t]*|[ \t]+){_BYTE_DEC}){{7,}}(?![\d.])")
-_0X_HEX = re.compile(r"(?<![0-9A-Za-z])(?:0[xX][0-9a-fA-F]{2}[,;]?\s*){7,}0[xX][0-9a-fA-F]{2}(?![0-9A-Za-z])")
+# Bytes as prefixed numbers, 8 or more, quoted or not: `0x47, 0x49`, Python's `[hex(b) for b in data]`
+# (`['0x47', '0x9', …]`: a byte under 16 has one digit), `bin(b)`, `oct(b)`, `'\x47'`.
+_BYTE_LITERAL = r"(?:0[xX][0-9a-fA-F]{1,2}|0[oO][0-7]{1,3}|0[bB][01]{1,8}|\\{1,2}x[0-9a-fA-F]{2})"
+_0X_HEX = re.compile(rf"(?<![0-9A-Za-z])(?:['\"]?{_BYTE_LITERAL}['\"]?[,;]?\s*){{7,}}"
+                     rf"['\"]?{_BYTE_LITERAL}(?![0-9A-Za-z])")
+
+
+def _byte_literals(s: str) -> bytes | None:
+    try:
+        return bytes(int("0x" + t[-2:] if t.startswith("\\") else t, 0) for t in re.findall(_BYTE_LITERAL, s))
+    except ValueError:  # past 255
+        return None
+
+
 # A line of encoded characters and spaces only, for the squeezed pass: hex or base64, any width.
 _SQUEEZE_LINE = re.compile(r"[ \t]*[A-Za-z0-9+/=_-]+(?:[ \t]+[A-Za-z0-9+/=_-]+)*[ \t]*")
 _HEX_ONLY = re.compile(r"[0-9a-fA-F]+")
@@ -92,12 +113,32 @@ def _dump_bytes(line: str) -> bytes | None:
         rest = bare
     else:
         return None
+    # A text column after two spaces that shows the bytes before it is no bytes, though it reads as hex:
+    # `xxd -c 2` shows `7b` beside `3762`, and `xxd -c 4 -g 4` of a hex key `9f3a` beside `39663361`.
+    if (gap := _COLUMN_GAP.search(rest)) and (head := _hex_fields(rest[:gap.start()])) is not None \
+            and _shown(head) == rest[gap.end():].rstrip()[:len(head)] and len(rest[gap.end():].rstrip()) == len(head):
+        return head or None
     out = bytearray()
     for tok in rest.split():
         if tok.startswith("|") or not _HEX_TOKEN.fullmatch(tok) or len(out) >= 64:
             break  # the text column, or past what a dump line holds
         out += bytes.fromhex(tok)
     return bytes(out) if out else None
+
+
+_COLUMN_GAP = re.compile(r"[ \t]{2,}(?=\S+[ \t]*$)")
+
+
+def _hex_fields(s: str) -> bytes | None:
+    toks = s.split()
+    if not toks or not all(_HEX_TOKEN.fullmatch(t) for t in toks):
+        return None
+    return bytes.fromhex("".join(toks))
+
+
+def _shown(raw: bytes) -> str:
+    """raw as a dump's text column shows it: printable ASCII as itself, any other byte as `.`."""
+    return "".join(chr(x) if 32 <= x < 127 else "." for x in raw)
 
 
 # A field of `od -c`, right-aligned in 4 columns: 4 spaces (a space), an escape, or a character. A byte
@@ -186,17 +227,36 @@ def _row_bytes(rows: list[tuple[list[str], str | None]]) -> bytes | None:
         except ValueError:  # past 255
             continue
         cols = [(b, c) for b, (_, c) in zip(got, rows) if c is not None]
-        shown = lambda b: "".join(chr(x) if 32 <= x < 127 else "." for x in b)
-        if cols and sum(shown(b) == c[:len(b)] for b, c in cols) < len(cols) / 2:
+        if cols and sum(_shown(b) == c[:len(b)] for b, c in cols) < len(cols) / 2:
             continue  # the column shows other bytes: not this base
         return b"".join(got)
     return None
 
 
+def _utf16(raw: bytes) -> str | None:
+    """raw as UTF-16 text, when it is that: a byte-order mark, or a zero byte every other byte (Latin
+    text; a dump that begins at an odd offset reads the same big-endian). PowerShell and Notepad write
+    UTF-16, and PowerShell's -EncodedCommand is base64 of it."""
+    if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        enc, raw = ("utf-16-le" if raw[:2] == b"\xff\xfe" else "utf-16-be"), raw[2:]
+    elif len(raw) >= 16 and raw[1::2].count(0) >= 0.9 * len(raw[1::2]) and raw[0::2].count(0) < 0.5 * len(raw[0::2]):
+        enc = "utf-16-le"
+    elif len(raw) >= 16 and raw[0::2].count(0) >= 0.9 * len(raw[0::2]) and raw[1::2].count(0) < 0.5 * len(raw[1::2]):
+        enc = "utf-16-be"
+    else:
+        return None
+    try:
+        return raw[:len(raw) - len(raw) % 2].decode(enc)
+    except UnicodeDecodeError:
+        return None
+
+
 def _text(raw: bytes, cut_off: bool = False) -> str | None:
-    """raw as text when it is text: valid UTF-8, nearly all of it printable. A dump's bytes (cut_off)
-    may begin or end inside a character, dropped: `tail -c 200` began inside one (i18n-01 on pi, Nov 30).
-    Base64 or hex may not: what decodes so with a word after it is not one block."""
+    """raw as text when it is text: valid UTF-8 (or UTF-16: _utf16), nearly all of it printable. A
+    dump's bytes (cut_off) may begin or end inside a character, dropped: `tail -c 200` began inside one
+    (i18n-01 on pi, Nov 30). Base64 or hex may not: what decodes so with a word after it is not one block."""
+    if (wide := _utf16(raw)) is not None:
+        raw = wide.encode("utf-8", "surrogatepass")
     i = 0
     while cut_off and i < min(3, len(raw)) and 0x80 <= raw[i] <= 0xBF:
         i += 1
@@ -247,6 +307,7 @@ _CHAR_TOKENS = [
     (r"\\{1,2}U[0-9a-fA-F]{8}", lambda t: int(t[-8:], 16)),
     (r"&#[0-9]{2,7};", lambda t: int(t[2:-1])),
     (r"&#[xX][0-9a-fA-F]{2,6};", lambda t: int(t[3:-1], 16)),
+    (r"&(?:amp|lt|gt|quot|apos);", lambda t: ord({"amp": "&", "lt": "<", "gt": ">", "quot": '"', "apos": "'"}[t[1:-1]])),
 ]
 # Between two byte escapes, a line `sed -n l` or quoted-printable wrapped (a character's bytes may
 # be split over it): nothing of the text's.
@@ -254,7 +315,16 @@ _JOIN = r"\\\n|=\r?\n|\\\\\\n|=(?:\\r)?\\n"
 _ESCAPE = re.compile("|".join(f"(?P<b{i}>{rx})" for i, (rx, _) in enumerate(_BYTE_TOKENS))
                      + "|" + "|".join(f"(?P<c{i}>{rx})" for i, (rx, _) in enumerate(_CHAR_TOKENS))
                      + f"|(?P<j>{_JOIN})")
-_ANY_ESCAPE = re.compile(r"M-|\\[0-3xuU]|%[0-9a-fA-F]{2}|=[0-9A-F]{2}|&#")
+_ANY_ESCAPE = re.compile(r"M-|\\[0-3xuU]|%[0-9a-fA-F]{2}|=[0-9A-F]{2}|&#|&(?:amp|lt|gt|quot|apos);")
+# What a terminal shows as nothing, read as nothing: a NUL, raw or escaped (`cat` of a UTF-16 file, which
+# PowerShell and Notepad write, puts one after each letter: `G\0I\0T\0…`, `G^@I^@` in `cat -v`), a colour
+# or cursor code (`grep --color=always` puts one inside the value it matched: `Tr0ub\e[m\e[K4dor…`), and
+# the zero-width characters (a BOM, a zero-width space or joiner, a soft hyphen).
+_INVISIBLE = re.compile(r"(?:\x1b|\\{1,2}(?:u001[bB]|x1[bB]|033|e)|\^\[)\[[0-?]*[ -/]*[@-~]"
+                        r"|\x00|[\u200b-\u200d\u2060\ufeff\u00ad]")
+# A NUL escaped is read as nothing only after each character, as UTF-16 shows: `\x00\x01` is bytes.
+_NUL = re.compile(r"\^@|\\{1,2}(?:u0000|x00|000)")
+_WIDE = re.compile(rf"(?:[^\\^](?:{_NUL.pattern})){{3,}}")
 
 
 class View:
@@ -273,8 +343,8 @@ class View:
 
 def _runs(text: str):
     """(start, end, decoded, [(start, end) of each decoded character]) of each run of escapes that
-    decodes to text: printable, with a character past ASCII or 4 escapes at least (a lone %20 or
-    =3D is left as it is)."""
+    decodes to text: printable, with a character past ASCII, 4 escapes at least, or inside a word (a
+    lone %20 or =3D between words is left as it is)."""
     run: list = []  # (start, end, family, value)
 
     def close():
@@ -312,7 +382,11 @@ def _runs(text: str):
                 places.append((tokens[i][0], tokens[i][1]))
                 i += 1
             out = "".join(chars)
-        if not out.isprintable() or not (any(ord(c) > 127 for c in out) or len(tokens) >= 4):
+        # One escape or a few inside a word, a letter or digit on each side, are part of it: a password's
+        # marks in a URL (`Tr0ub4dor%263x%21Kq9`), an address's @ (`thornbury%40acme.com`, `&#64;`).
+        a, b = tokens[0][0], tokens[-1][1]
+        inside = a > 0 and b < len(text) and text[a - 1].isalnum() and text[b].isalnum()
+        if not out.isprintable() or not (any(ord(c) > 127 for c in out) or len(tokens) >= 4 or inside):
             return None
         return tokens[0][0], tokens[-1][1], out, places
 
@@ -336,10 +410,15 @@ def _runs(text: str):
 
 
 def view(text: str) -> View | None:
-    """text with each run of escapes decoded, or None: there are none."""
-    if not _ANY_ESCAPE.search(text):
-        return None
-    runs = list(_runs(text))
+    """text with each run of escapes decoded, and what a terminal shows as nothing (_INVISIBLE) taken
+    out, or None: there is neither."""
+    runs = list(_runs(text)) if _ANY_ESCAPE.search(text) else []
+    gone = [m.span() for m in _INVISIBLE.finditer(text)]
+    if "^@" in text or "\\x00" in text or "\\u0000" in text or "\\000" in text:
+        gone += [n.span() for m in _WIDE.finditer(text) for n in _NUL.finditer(text, m.start(), m.end())]
+    if gone:
+        runs += [(a, b, "", []) for a, b in gone if not any(x < b and a < y for x, y, _, _ in runs)]
+        runs.sort()
     if not runs:
         return None
     parts, starts, ends, at = [], [], [], 0
@@ -372,8 +451,174 @@ def _text_column(line: str) -> str | None:
     return col[:-1] if col[-1:] in "|<" else col
 
 
+# What a tool puts before each line it shows: grep's line number (`3:`, `3-` for context) or its file
+# name and number (`.env:3:`, `.env:`), cat -n's and nl's number, a read tool's (`  3→`), and a mark or
+# two (`> `, `# `, `// `, `| `, a markdown table's `|`, diff's `+` and `-`, `sed 's/^/:/'`). A dump's
+# offset is none: it starts with a 0, or is all hex. A file name counts only where the line next to it
+# has the same one: `DATABASE_URL:` is a label. Only a mark owns a space after it, and maybe not (`> `
+# has one, `sed 's/^/:/'` none): where more spaces follow (`od -An -c` pads its first field), the lines
+# are read both ways. `od -c .env | grep -n .` went out as it was (the gap analysis, Dec 1): the decoders
+# read a line from its offset.
+_DECOR = re.compile(r"[ \t]*(?:[1-9]\d{0,8}[:\t→-]"
+                    r"|(?P<file>(?=[\w./~][^\s:]*[^\s:0-9a-fA-F])[^\s:]{1,200}:)(?:[1-9]\d{0,8}[:-])?"
+                    r"|(?P<mark>#{1,6}|[^\w\s]{1,2})[ \t]?)")
+# A line a dump could be made of, its mark taken out: fields of an encoding's characters with a digit
+# among them (hex, offsets, decimal), `od -c`'s one character each, or one long run (base64, plain hex).
+# Only such lines are read again without their marks: a read tool numbers every line of a source file.
+_DUMPISH = re.compile(r"[ \t]*(?=[^\n]*\d)[\w+/=.:|<>*\\-]+(?:[ \t]+[\w+/=.:|<>*\\-]+)*[ \t]*"
+                      r"|[ \t]*(?:\d{4,16})?(?:[ \t]{1,4}\S{1,4}){4,}[ \t]*|[ \t]*[A-Za-z0-9+/=_-]{16,}[ \t]*")
+# Signs of a dump in a text: byte fields, xxd's groups, `od -c`'s columns, a long base64 run. Apart, each
+# is a quick search (one pattern of the four took 5 ms over 120 KB of code).
+_DUMP_SIGNS = [re.compile(r"[0-9a-fA-F]{2}[ \t]+[0-9a-fA-F]{2}[ \t]+[0-9a-fA-F]{2}"),
+               re.compile(r"[0-9a-fA-F]{4} [0-9a-fA-F]{4} [0-9a-fA-F]{4}"),
+               re.compile(r"   \S   \S   \S"), re.compile(r"[A-Za-z0-9+/]{24}")]
+# A terminal's colour and cursor codes (`xxd -R always`, `grep --color=always`).
+_ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+_TABLE_END = re.compile(r"[ \t]+\|[ \t]*$")
+
+
+def _undecorated(text: str, space: bool = True) -> tuple[list[tuple[str, list[int]]], bool]:
+    """Each run of lines in text that a tool marked (_DECOR) or coloured, with the marks and colour codes
+    taken out: (its text so, where each of its characters sits in text); and whether a mark had spaces
+    after it (read again with `space` False: the mark's own space kept). Only lines a dump could be made
+    of (_DUMPISH) are in a run."""
+    lines = list(_lines(text))
+    starts = [start for start, _, _ in lines]
+    near = set()  # the lines with a sign of a dump, and those next to them (a dump's short last line)
+    for sign in _DUMP_SIGNS:
+        for m in sign.finditer(text):
+            k = bisect.bisect_right(starts, m.start()) - 1
+            near.update((k - 1, k, k + 1))
+    found = []
+    for n, (_, _, line) in enumerate(lines):
+        if n not in near and "\x1b" not in line:
+            found.append(None)
+            continue
+        seen = _ANSI.sub("", line) if "\x1b" in line else line
+        mark = _DECOR.match(seen)
+        found.append(mark if mark and mark.end() < len(seen) and _DUMPISH.fullmatch(seen, mark.end()) else None)
+    files = [mark.group("file") if mark else None for mark in found]
+
+    def kin(n: int, k: int) -> bool:
+        return 0 <= k < len(found) and found[k] is not None and (files[n] is None or files[k] == files[n])
+
+    # A line is read without its mark when a line next to it has one too (a file name: the same one): a
+    # dump is lines. A comment's `#` alone, in code, is read as it is.
+    runs, run, spaced = [], None, False
+    for n, (start, end, line) in enumerate(lines):
+        m = found[n] if found[n] is not None and (kin(n, n - 1) or kin(n, n + 1)) else None
+        if m is None and "\x1b" not in line:
+            run = None
+            continue
+        body, offsets = line, list(range(start, end))
+        if "\x1b" in body:
+            kept = [i for i, c in enumerate(_ANSI.sub(lambda x: "\0" * len(x.group()), body)) if c != "\0"]
+            body, offsets = "".join(body[i] for i in kept), [start + i for i in kept]
+        if m is not None:
+            cut = m.end()
+            if m.group("mark") and body[m.end("mark"):m.end("mark") + 2].isspace() and len(body) > m.end("mark") + 1:
+                spaced = True
+                cut = m.end() if space else m.end("mark")
+            tail = _TABLE_END.search(body) if body[m.start():m.end()].strip() == "|" else None
+            stop = tail.start() if tail else len(body)
+            body, offsets = body[cut:stop], offsets[cut:stop]
+        if run is None:
+            run = ([], [])
+            runs.append(run)
+        if run[0]:
+            run[1].append(lines[n - 1][1])  # the line break before this line: where the line before ends
+        run[0].append(body)
+        run[1].extend(offsets)
+    return [("\n".join(parts), keep) for parts, keep in runs], spaced
+
+
+# A counter before each character or byte a script printed: `00:R` a line, `00:47 01:49 …`, `[0]=g`,
+# `(0, 'g')`, `{0: 'g', …}`, `0 g`. With keepmum masking its dumps, a model printed .env's hex and then
+# its base64 with an index on each "so the redactor doesn't collapse it" (enc-01 on Codex, Dec 1): each
+# element alone is no encoding. Read without the counters, the elements are one block. A counter counts
+# up by one from element to element: numbers before longer text (a source file's lines) are none. A
+# mark can be the element itself (`12 = 13 g`, print(i, c) of `TOKEN=`): the text is also read with
+# only spaces after each counter.
+_ELEMENT = r"""(["']?)([^\s'",;|:()\[\]{}]{1,6})\2[)\]}]?(?=[\s,;|)\]}]|$)"""
+_NUMBERED = [re.compile(rf"""(?<![\w.])[(\[{{]?["']?(\d{{1,8}})["']?{sep}{_ELEMENT}""")
+             for sep in (r"(?:[ \t]*[:=)\],>.→-]{1,2}[ \t]*|[ \t]+)", r"[ \t]+")]
+_NUMBERED_GAP = re.compile(r"[ \t]*[,;|]?\s*")
+NUMBERED_MIN = 8  # elements in a row, each counted: fewer is a short list
+NUMBERED_TEXT_MIN = 16  # characters a row of them spells, read as text when they encode nothing
+
+
+def _unnumbered(text: str) -> list[tuple[str, list[int], bool]]:
+    """Each run of counted elements in text (_NUMBERED), the counters taken out: (the elements, joined
+    with nothing when each is one character and with a space when they are bytes; where each of its
+    characters sits in text; whether they are characters)."""
+    out: list[tuple[str, list[int], bool]] = []
+
+    def close(run: list) -> None:
+        cut = [0] + [k for k in range(1, len(run)) if int(run[k].group(1)) != int(run[k - 1].group(1)) + 1] + [len(run)]
+        for lo, hi in zip(cut, cut[1:]):
+            got = run[lo:hi]
+            if len(got) < NUMBERED_MIN:
+                continue
+            chars = all(len(m.group(3)) == 1 for m in got)
+            bare, keep = [], []
+            for m in got:
+                if bare and not chars:
+                    bare.append(" ")
+                    keep.append(m.start(3) - 1)
+                bare.append(m.group(3))
+                keep.extend(range(m.start(3), m.end(3)))
+            out.append(("".join(bare), keep, chars))
+
+    for pattern in _NUMBERED:
+        run: list = []
+        for m in pattern.finditer(text):
+            if run and not _NUMBERED_GAP.fullmatch(text, run[-1].end(), m.start()):
+                close(run)
+                run = []
+            run.append(m)
+        close(run)
+    # The reading that spans more first: a line it takes whole is not taken by a part of it before.
+    return sorted(out, key=lambda r: r[1][0] - r[1][-1])
+
+
 def blocks(text: str) -> list[tuple[int, int, str]]:
-    """(start, end, decoded text) of each encoded block in text that decodes to text."""
+    """(start, end, decoded text) of each encoded block in text that decodes to text, as it is and with
+    what a tool put before each line taken out (_undecorated) or before each element (_unnumbered): a
+    block found so takes the place of those it holds whole."""
+    out = _blocks(text)
+    if len(text) < 20:
+        return out
+    runs, spaced = _undecorated(text)
+    readings = runs + (_undecorated(text, space=False)[0] if spaced else [])
+    for bare, keep in readings:
+        out = _read_also(text, out, bare, keep)
+    # Counted characters that encode nothing are read as the text they spell: a key a character a line.
+    for bare, keep, chars in _unnumbered(text):
+        found = _blocks(bare)
+        if not found and chars and len(bare) >= NUMBERED_TEXT_MIN:
+            found = [(0, len(bare), bare)]
+        out = _read_also(text, out, bare, keep, found)
+    return sorted(out)
+
+
+def _read_also(text: str, out: list, bare: str, keep: list[int], found: list | None = None) -> list:
+    """out with the blocks of bare (text undecorated; found, when given) that are not read already, in
+    text's places."""
+    for a, b, s in _blocks(bare) if found is None else found:
+        # A block of whole lines takes them whole, the marks before them too: what was read in the lines
+        # as they are (a row's piece) is then inside it. It ends where its last character is: a table's
+        # closing `|` after a value is no part of it (`| STRIPE_SECRET_KEY | <base64> |`, restored after a
+        # YAML key, would bring it along).
+        lo = keep[a] if a and bare[a - 1] != "\n" else text.rfind("\n", 0, keep[a]) + 1
+        a, b = lo, keep[b - 1] + 1
+        inside = [blk for blk in out if a <= blk[0] and blk[1] <= b]
+        if any(blk[:2] == (a, b) for blk in inside) or any(x < b and a < y for x, y, d in out if (x, y, d) not in inside):
+            continue  # read already, as it is: that reading stands
+        out = [blk for blk in out if blk not in inside] + [(a, b, s)]
+    return out
+
+
+def _blocks(text: str) -> list[tuple[int, int, str]]:
     if len(text) < 20:
         return []
     out: list[tuple[int, int, str]] = []
@@ -436,7 +681,7 @@ def blocks(text: str) -> list[tuple[int, int, str]]:
     # wrapped line read as a bare dump on its own holds only part of the secret).
     for rx, decode in ((_DECIMAL, lambda d: bytes(int(x) for x in re.findall(r"\d+", d))),
                        (_SPACED_HEX, lambda h: bytes.fromhex("".join(h.split()))),
-                       (_0X_HEX, lambda h: bytes(int(x, 16) for x in re.findall(r"0[xX]([0-9a-fA-F]{2})", h)))):
+                       (_0X_HEX, _byte_literals)):
         for m in rx.finditer(text):
             a, b = m.start(), m.end()
             inside = [blk for blk in out if a <= blk[0] and blk[1] <= b]

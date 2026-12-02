@@ -329,3 +329,14 @@ def test_a_value_inside_a_longer_word_is_not(before, many):
     """`Anna` leaves `xAnna`, `a-pAnna` and `Annapolis` alone."""
     v = _vault([("PERSON", "Anna")], many)
     assert "Anna" not in _found(v, f"see {before}Anna here and Annapolis")
+
+
+@pytest.mark.parametrize("many", [False, True])
+@pytest.mark.parametrize("value, text", [("!Tr0ub4dor&3x", "pw!Tr0ub4dor&3x"), ("Tr0ub4dor&3x!", "Tr0ub4dor&3x!pgbouncer"),
+                                         ("-Hu7tR2kQ9vLm", "x-Hu7tR2kQ9vLm"), ("Hu7tR2kQ9vLm#", "Hu7tR2kQ9vLm#frag")])
+def test_a_value_whose_edge_is_a_mark_is_found_next_to_a_word(value, text, many):
+    """A value that begins or ends with a mark ends the word there itself: `Anna` stays out of
+    `Annapolis`, but `!Tr0ub4dor&3x` is found in `pw!Tr0ub4dor&3x` (the gap analysis, Dec 1)."""
+    v = _vault([("SECRET", value)], many)
+    assert value in _found(v, text)
+    assert vault_mod.occurrences(value, text)
