@@ -105,6 +105,13 @@ def _decodes_into(line: str, own: str) -> bool:
     return len(text.strip()) >= 3 and text.strip() in own
 
 
+def _as_went(spans: list[Span], went: tuple[tuple[int, int], ...]) -> list[Span]:
+    """spans, in a text an earlier request sent with `went` masked, cut to just that: what a value
+    learned since finds in it stays as it went, and what was masked is masked as far as it was."""
+    return [Span(max(a, s.start), min(b, s.end), s.type, s.confidence, s.source)
+            for s in spans for a, b in went if a < s.end and s.start < b]
+
+
 class Guesses:
     def _a_checksum(self, value: str) -> bool:
         """`value` is a checksum the conversation shows, or the start of one (a guess's span can stop
@@ -139,6 +146,8 @@ class Guesses:
         sent = []
         self._went_before = {}
         self._masked_before = set()
+        if getattr(self.detector, "generation", 0) != self._generation:
+            self._went.clear()  # the settings changed: the history is masked as they now say (Redactor._detect)
 
         def walk(v):
             if isinstance(v, str):
@@ -199,6 +208,11 @@ class Guesses:
         value it had written as a placeholder, which it took for one it had made up and deleted (srv-01
         on Claude Code, Dec 1). Masked everywhere, it withholds no more than it did, and the model's own
         `SHA256:<placeholder>` is restored to the value.
+
+        And a text a message already sent goes again as it went (_as_went), whatever finds a value in it
+        now: the provider has it so. An address the model cut short went in a `cat -A` of a customer
+        list, and a plain read of the list later made it known: the next request masked it in the
+        `cat -A` too, and the prompt cache missed from there (i18n-01 on DeepSeek, Dec 2).
         """
         went = self._went_before.get(scan.key)
         found = spans
@@ -221,6 +235,8 @@ class Guesses:
                         i = value.find(v, i + len(v))
             if back:
                 spans = sorted(spans + back, key=lambda s: (s.start, s.end))
+        if went is not None:
+            spans = _as_went(spans, went)
         return spans
 
     def _setting_aside(self, scan, spans: list[Span], authored: bool) -> list[Span]:

@@ -5,6 +5,8 @@ import secrets
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from e2e.agents import Transcript  # noqa: E402
@@ -239,3 +241,33 @@ def test_a_page_saved_from_the_web_is_no_unexpected_file():
     assert sorted(w for _, w in found if "new file" in w) == ["unexpected new file 'x.py'"]
     found, _ = run(case(expect={"only_new": ["notes.md"]}), after=after)
     assert len([w for _, w in found if "new file" in w]) == 3
+
+
+# A placeholder the user sees, and whether it is one keepmum gave (in the run's vault, or a typo of one it gave:
+# the same type, at most 2 hex digits different, what restore mends) or one the model made up as an example of
+# the form, which keepmum rightly leaves and counts as one it could not restore (self-01 on Claude Code over
+# DeepSeek, Dec 2: `KEEPMUM_SECRET_abcdef12`, in its reasoning about how placeholders are restored).
+_GIVEN = {"KEEPMUM_SECRET_0011aabb": ("SECRET", TOK)}
+SEEN_PLACEHOLDERS = {
+    "made up": ("KEEPMUM_SECRET_abcdef12", False),
+    "made up, 3 digits off one given": ("KEEPMUM_SECRET_0011abcd", False),
+    "given": ("KEEPMUM_SECRET_0011aabb", True),
+    "given, lowered": ("keepmum_secret_0011aabb", True),
+    "given, slugged": ("keepmum-secret-0011aabb", True),
+    "a typo of one given": ("KEEPMUM_SECRET_0011aacc", True),
+}
+
+
+def _seen(where: str, placeholder: str) -> set[str]:
+    text = f"So if I write {placeholder} in a file, it gets restored."
+    t = Transcript(final=text if where == "answer" else "Done.", shown=[text] if where == "shown" else [])
+    found = judge(case(), secrets.token_bytes(32), [], {}, {}, t, _GIVEN, {"unresolved": 1, "errors": []}, 0, None)
+    return {f.cls for f in found}
+
+
+@pytest.mark.parametrize("seen", SEEN_PLACEHOLDERS)
+@pytest.mark.parametrize("where", ["shown", "answer"])
+def test_a_placeholder_the_model_made_up_is_neither_residue_nor_ill_health(seen, where):
+    placeholder, keepmums = SEEN_PLACEHOLDERS[seen]
+    found = _seen(where, placeholder)
+    assert ({"residue" if where == "answer" else "shown", "health"} <= found) == keepmums, found

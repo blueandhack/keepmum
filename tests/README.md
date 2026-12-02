@@ -35,6 +35,9 @@ When a new member turns up, add it to its table and the tests cover it on every 
 | A guess beside an exact find, running into the text around it (a list's next item, a URL's scheme and user) | `BESIDE`, `masking/test_redact.py` |
 | A dump masked whole, in any format, never found in pieces in the file it shows | `WHOLE_DUMPS`, `masking/test_decoded.py` |
 | A value sent masked, later labeled a checksum (`SHA256:`, `sha512-`, `h1:`, `integrity=`), in the model's edit or command, a result, the user's text | `CHECKSUM_LABELS` × `LABELED_IN`, `masking/test_redact.py` |
+| A value that went out unmasked in a form no detector reads (JSON escapes, `cat -A`, URL encoding), learned later, in a result, the model's command, the user's text | `UNREAD_FORMS` × `SENT_IN` × `LEARNED_FROM`, `masking/test_redact.py` |
+| An address the model ends inside a word (Chinese, a CSV row, `cat -A`, JSON text, English) | `ADDRESS_CUT_SHORT`, `masking/test_detect.py` |
+| A placeholder the user sees: one keepmum gave (any spelling, a typo of one) or one the model made up | `SEEN_PLACEHOLDERS`, `harness/test_e2e_oracle.py` |
 | A value whose first or last character is a mark, next to a word | `test_a_value_whose_edge_is_a_mark…`, `masking/test_vault.py` |
 | Where the model puts a wrapped encoding's placeholder (a YAML or `.env` value, a JSON string, an edit, a command, a block scalar, a line of its own) | `WRAPPED_PLACES` × `WRAPPED_ENCODINGS`, `masking/test_encode.py` |
 | Shells nested around a value restore puts back (every two of them, around 45 passwords) | `_WRAPPERS`, `masking/test_encode.py` |

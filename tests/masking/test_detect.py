@@ -788,6 +788,29 @@ def test_personal_data_guesses_are_cut_or_dropped(rules, text, piece, kind, kept
     assert (kept in got and piece not in [g for g in got if g != kept]) if kept else not any(piece in g for g in got)
 
 
+# An address the model ended inside a word, and the address it is part of. A city and district alone is no
+# address (_plausible_address), so the cut one let the street and number through (i18n-01 on DeepSeek, Dec 2:
+# the last row of a `cat -A` of the customer list, decoded).
+ADDRESS_CUT_SHORT = {
+    "cat -A, last row": ("赵磊,+86 177 1122 3344,110102197911116789,北京,北京市西城区金融街15号$\n", "北京市西城区", "北京市西城区金融街15号"),
+    "csv, end of text": ("赵磊,北京,北京市西城区金融街15号", "北京市西城区", "北京市西城区金融街15号"),
+    "csv, next row": ("赵磊,北京,北京市西城区金融街15号\n王芳,上海", "北京市西城区", "北京市西城区金融街15号"),
+    "json text": ('"赵磊,北京,北京市西城区金融街15号\\n王芳"', "北京市西城区金融", "北京市西城区金融街15号"),
+    "a sentence": ("请寄到北京市西城区金融街15号。谢谢", "北京市西城区金融街", "北京市西城区金融街15号"),
+    "a room after it": ("北京市西城区金融街15号301室,张伟", "北京市西城区金融街15号", "北京市西城区金融街15号301室"),
+    "english": ("Ship to 10 Downing Street, London", "10 Downing Str", "10 Downing Street"),
+    "at a word's end": ("Ship to 10 Downing St, London", "10 Downing St", "10 Downing St"),
+}
+
+
+@pytest.mark.parametrize("case", ADDRESS_CUT_SHORT)
+def test_an_address_cut_inside_a_word_runs_to_the_word_end(rules, case):
+    text, cut, whole = ADDRESS_CUT_SHORT[case]
+    at = text.index(cut)
+    got = values(text, Pipeline(rules, _FakePF([Span(at, at + len(cut), "ADDRESS", 0.9, "pf-serve")]), pii=True).detect(text))
+    assert whole in got, got
+
+
 @pytest.mark.parametrize("text, guess", [
     # A Slack channel the model called a secret (doc-01 on pi, Nov 21).
     ("The rollout alerts will go to **#search-rollout**.", "#search-rollout"),

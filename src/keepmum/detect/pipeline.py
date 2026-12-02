@@ -115,6 +115,17 @@ def _plausible_address(value: str) -> bool:
     return value.rstrip("市") not in _PLACES
 
 
+def _to_word_end(text: str, b: int) -> int:
+    """The end of the word an address stops inside of. The model ends an address short of its street:
+    `北京市西城区` of `北京市西城区金融街15号` (i18n-01 on DeepSeek, Dec 2: the last row of a `cat -A`),
+    and a city and district alone is no address (_plausible_address), so the street and number went.
+    Chinese has no spaces: the field is one word, to its comma or the line's end."""
+    if 0 < b < len(text) and text[b - 1].isalnum() and text[b].isalnum():
+        while b < len(text) and text[b].isalnum():
+            b += 1
+    return b
+
+
 class Pipeline:
     def __init__(self, rules: RulesDetector | None, pf=None, pii: bool = False, refine: bool = True,
                  refine_pii: bool = True):
@@ -470,6 +481,8 @@ class Pipeline:
                 b -= 1
         if span.type == "PERSON" and a < b:
             a, b = _name_only(text, a, b)
+        if span.type == "ADDRESS" and a < b:
+            b = _to_word_end(text, b)
         return Span(a, b, span.type, span.confidence, span.source) if a < b else None
 
     @staticmethod

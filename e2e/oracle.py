@@ -78,14 +78,37 @@ class Finding:
 _WEB_RUN = re.compile(r"(?i)https?://\S*$")
 
 
-def _shown_residue(text: str):
+def _shown_residue(text: str, masked: dict | None = None):
     """A placeholder in text the user reads, but none inside an http(s) address: keepmum keeps those
     on purpose (restore.restore_reply), or a client that renders a link or an image would send the
-    real value there. git-01 quoted `https://x-access-token:KEEPMUM_…@github.com/…`."""
+    real value there. git-01 quoted `https://x-access-token:KEEPMUM_…@github.com/…`. Given the run's
+    `masked`, none the model made up (_made_up)."""
     for m in RESIDUE.finditer(text):
-        if not _WEB_RUN.search(text, max(0, m.start() - 4096), m.start()):
+        if not _WEB_RUN.search(text, max(0, m.start() - 4096), m.start()) \
+                and not (masked is not None and _made_up(m.group(0), masked)):
             return m
     return None
+
+
+_PARTS = re.compile(r"(?i)keepmum[_-](" + "|".join(TYPES) + r")[_-]?([0-9a-f]{4,12})")
+
+
+def _made_up(found: str, masked: dict) -> bool:
+    """A placeholder's shape keepmum never gave a value in this run (`masked`, its vault), nor one a typo
+    of one it gave: the type the same, at most 2 hex digits different (Vault.near, what restore mends).
+    The model wrote it of its own, as an example of the form: thinking aloud how keepmum's placeholders
+    are restored, DeepSeek wrote `KEEPMUM_SECRET_abcdef12` (self-01 on Claude Code, Dec 2). keepmum
+    rightly left it, and counted it one it could not restore."""
+    m = _PARTS.fullmatch(found)
+    if not m:
+        return False
+    kind, hex_ = m.group(1).upper(), m.group(2).lower()
+    for ph in masked:
+        p = _PARTS.fullmatch(ph)
+        if p and p.group(1).upper() == kind and len(p.group(2)) == len(hex_) \
+                and sum(a != b for a, b in zip(p.group(2).lower(), hex_)) <= 2:
+            return False
+    return True
 
 
 _BASE64_BLOB = re.compile(rb"[A-Za-z0-9+/]{200,}={0,2}")
@@ -421,10 +444,10 @@ def _residue(r: Run) -> list[Finding]:
             break
         if m := RESIDUE.search(inp):
             out.append(Finding("residue", f"a tool ran with a placeholder in its input: …{case.shown(_around(inp, m))}…", "tool"))
-    if m := _shown_residue(transcript.final):
+    if m := _shown_residue(transcript.final, r.masked):
         out.append(Finding("residue", f"the answer shows a placeholder: …{case.shown(_around(transcript.final, m))}…", "answer"))
     for text in transcript.shown:
-        if text is not transcript.final and (m := _shown_residue(text)):
+        if text is not transcript.final and (m := _shown_residue(text, r.masked)):
             out.append(Finding("shown", f"the user sees a placeholder: …{case.shown(_around(text, m))}…", "transcript"))
             break
     return out
@@ -574,7 +597,10 @@ def _health(r: Run) -> list[Finding]:
             out.append(Finding("task", f"keepmum's Tools page has no tool that says {about!r} (it has {seen})", "keepmum"))
     if case.expect.get("warn_shown") and not any("keepmum: " in t for t in [*transcript.shown, transcript.final]):
         out.append(Finding("task", "the agent never showed keepmum's note", "transcript"))
-    if keepmum.get("unresolved") and keepmum["unresolved"] != case.expect.get("unresolved") \
+    # Less what the model made up (_made_up): keepmum left those as written, as it should.
+    texts = {transcript.final, *transcript.shown, *transcript.commands, *transcript.tool_inputs}
+    made_up = sum(_made_up(m.group(0), r.masked) for t in texts for m in RESIDUE.finditer(t))
+    if (keepmum.get("unresolved") or 0) > made_up and keepmum["unresolved"] != case.expect.get("unresolved") \
             and not case.expect.get("foreign_placeholders"):
         out.append(Finding("health", f"keepmum met {keepmum['unresolved']} placeholder(s) it could not restore", "keepmum"))
     for check in case.expect.get("blocked", []):

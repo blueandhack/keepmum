@@ -500,6 +500,48 @@ def test_a_value_sent_masked_stays_masked_everywhere_when_later_labeled_a_checks
     assert fp not in later and label.replace('"', '\\"') + placeholder in later, later
 
 
+# A value that went out unmasked, written in a form no detector reads as one, and learned later: whatever it is,
+# a text that went before goes again as it went, and every new text masks it (Guesses._as_went). An address the
+# model cut short went in a `cat -A` of the customer list; a plain read of the list masked it, and the next
+# request masked it in the `cat -A` too: the provider's copy changed and the prompt cache missed from there
+# (i18n-01 on DeepSeek, Dec 2).
+_LATER = "Kø-harbour-1987x"
+UNREAD_FORMS = {
+    "json escaped": json.dumps(_LATER)[1:-1],
+    "cat -A": _LATER.replace("ø", "M-CM-8") + "$",
+    "url encoded": _LATER.replace("ø", "%C3%B8"),
+}
+SENT_IN = {
+    "a result": lambda form: [{"role": "user", "content": "What changed?"},
+        {"role": "assistant", "content": [{"type": "tool_use", "id": "a", "name": "Bash", "input": {"command": "cat notes.txt"}}]},
+        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "a", "content": f"demo used {form} last week"}]}],
+    "its command": lambda form: [{"role": "user", "content": "What changed?"},
+        {"role": "assistant", "content": [{"type": "tool_use", "id": "a", "name": "Bash", "input": {"command": f"grep -rn '{form}' ."}}]},
+        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "a", "content": "(no output)"}]}],
+    "the user": lambda form: [{"role": "user", "content": f"Is {form} still in the notes?"},
+        {"role": "assistant", "content": [{"type": "tool_use", "id": "a", "name": "Bash", "input": {"command": "ls"}}]},
+        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "a", "content": "notes.txt"}]}],
+}
+LEARNED_FROM = {
+    "a file read": [{"role": "assistant", "content": [{"type": "tool_use", "id": "b", "name": "Bash", "input": {"command": "cat .env"}}]},
+                    {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "b", "content": f"DB_PASSWORD={_LATER}\n"}]}],
+    "the user": [{"role": "assistant", "content": "Not found."}, {"role": "user", "content": f"the password is {_LATER}"}],
+}
+
+
+@pytest.mark.parametrize("form", UNREAD_FORMS)
+@pytest.mark.parametrize("sent_in", SENT_IN)
+@pytest.mark.parametrize("learned", LEARNED_FROM)
+def test_a_text_sent_goes_again_as_it_went_when_a_value_in_it_is_learned_later(form, sent_in, learned):
+    r = Redactor(Pipeline(RulesDetector(), None, pii=False), Vault(bytes(32)))
+    turn = SENT_IN[sent_in](UNREAD_FORMS[form])
+    first = r.redact_request({"model": "m", "max_tokens": 10, "messages": turn})
+    assert UNREAD_FORMS[form] in json.dumps(first, ensure_ascii=False).replace("\\\\", "\\")
+    again = r.redact_request({"model": "m", "max_tokens": 10, "messages": turn + LEARNED_FROM[learned]})
+    assert again["messages"][:3] == first["messages"]
+    assert _LATER not in json.dumps(again["messages"][3:], ensure_ascii=False)
+
+
 def test_a_token_a_rule_knows_is_masked_even_after_a_checksum_label():
     token = "ghp_" + "a1B2c3D4" * 4 + "Zz9q"
     rules = RulesDetector()
