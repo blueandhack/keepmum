@@ -86,11 +86,11 @@ def _gen(kind: str) -> str:
 
 
 @functools.cache
-def fixed_pieces(kind: str, n: int = 12) -> frozenset[str]:
+def fixed_pieces(kind: str, n: int = 12, norm=None) -> frozenset[str]:
     """The n characters in a row that every value of a generator's kind holds: its format's own text
     (`sk-ant-api03-`, a JWT's header, `-----BEGIN` in base64), which tells nothing of the value. Found
-    as the pieces four fresh values share."""
-    made = [_gen(kind) for _ in range(4)]
+    as the pieces four fresh values share, each read through norm when given."""
+    made = [norm(v) if norm else v for v in (_gen(kind) for _ in range(4))]
     shared = {made[0][i:i + n] for i in range(len(made[0]) - n + 1)}
     return frozenset(p for p in shared if all(p in m for m in made[1:]))
 

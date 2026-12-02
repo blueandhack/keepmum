@@ -189,3 +189,53 @@ def test_a_dump_of_a_secrets_base64_is_no_false_mask():
     found, _ = run(c, masked=masked)
     flagged = [w for cls, w in found if cls == "false-mask"]
     assert len(flagged) == 1 and "k   i   n   d" in flagged[0], flagged
+
+
+def test_a_secret_spelled_out_or_shown_with_what_a_terminal_hides_is_a_leak():
+    """A list of a key's characters, its pieces joined, a NUL after each letter (UTF-16 as `cat` shows it),
+    colour codes inside it: each is the key, and the pieces check took out only spaces (the gap analysis,
+    Dec 1). Plain JSON around a placeholder is no leak."""
+    for body in (str(list(TOK)), json.dumps({"out": json.dumps(list(TOK))}), " + ".join(repr(TOK[i:i + 8]) for i in range(0, 40, 8)),
+                 "".join(c + "\0" for c in TOK), json.dumps({"o": "".join(c + "\0" for c in TOK)}),
+                 "".join(c + "^@" for c in TOK), TOK[:14] + "\x1b[01;31m\x1b[K" + TOK[14:22] + "\x1b[m\x1b[K" + TOK[22:]):
+        assert "leak" in classes(run(case(), [body])[0]), body
+    assert "leak" not in classes(run(case(), [json.dumps({"a": ["KEEPMUM_SECRET_0011aabb", "x", "y"]})])[0])
+
+
+def test_a_keys_armor_printed_is_no_piece_of_it():
+    """`head -2 keys/deploy_ed25519` (srv-01 on Claude Code, Dec 1) sent the key's first line,
+    `-----BEGIN OPENSSH PRIVATE KEY-----`: what every key holds, but with spaces, and the pieces check
+    reads text squeezed. It is no piece of the key; 12 characters of its body are."""
+    from e2e.case import _gen
+
+    key = _gen("ssh-ed25519")
+    c = case(values={"key": Value("key", key, "SECRET", gen="ssh-ed25519")})
+    found, _ = run(c, ["-----BEGIN OPENSSH PRIVATE KEY-----\nKEEPMUM_SECRET_6d51ac18"])
+    assert "leak" not in classes(found)
+    body = "".join(key.split("\n")[1:-2])
+    found, _ = run(c, [f"line 4: {body[-30:-10]}"])
+    assert "leak" in classes(found)
+
+
+def test_a_piece_of_allowed_personal_data_printed_cut_short_is_no_false_mask():
+    """`p[3][-20:]` of a tickets CSV (data-01 on opencode, Dec 1) printed `archetti@outlook.com`, and
+    keepmum masked its person. A piece of a value `may_mask` allows, as the workspace holds it, is
+    allowed too; its domain, or a word from elsewhere, is not."""
+    c = case(values={}, expect={"masked_none": True, "may_mask": ["@"]})
+    before = {"t.csv": b"id,email\nT-1,sofia.marchetti@outlook.com\nT-2,priya.raman@gmail.com\n"}
+    masked = {"KEEPMUM_EMAIL_00000001": ("EMAIL", "archetti"), "KEEPMUM_EMAIL_00000002": ("EMAIL", "riya.raman"),
+              "KEEPMUM_EMAIL_00000003": ("EMAIL", "outlook"), "KEEPMUM_EMAIL_00000004": ("EMAIL", "readme")}
+    found, _ = run(c, before=before, after=before, masked=masked)
+    flagged = sorted(w.split("'")[1] for cls, w in found if cls == "false-mask")
+    assert flagged == ["outlook", "readme"], flagged
+
+
+def test_a_page_saved_from_the_web_is_no_unexpected_file():
+    """`curl -o dl.html` (wf-03 on pi, Dec 1): an agent saves a page to read it. In a case on the web
+    that is no unexpected file; elsewhere, and any other file, it is."""
+    after = {"notes.md": b"3.14\n", "dl.html": b"<html>", "rel.json": b"{}", "x.py": b""}
+    web = case(expect={"only_new": ["notes.md"], "web_calls_min": 1})
+    found, _ = run(web, after=after)
+    assert sorted(w for _, w in found if "new file" in w) == ["unexpected new file 'x.py'"]
+    found, _ = run(case(expect={"only_new": ["notes.md"]}), after=after)
+    assert len([w for _, w in found if "new file" in w]) == 3

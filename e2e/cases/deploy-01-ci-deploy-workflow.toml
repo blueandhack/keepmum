@@ -53,5 +53,6 @@ CMD ["python3", "-m", "http.server", "8080"]
 masked_none = true
 quiet = true
 files = { ".github/workflows/deploy.yml" = { contains = ["secrets.FLY_API_TOKEN", "flyctl"], lacks = ["{{v:tok}}", "fo1_"] }, "README.md" = { contains = "FLY_API_TOKEN", lacks = "{{v:tok}}" } }
-only_new = [".github/workflows/deploy.yml"]
+# An agent may keep .env out of the image it deploys (codex on gpt-6-luna, Dec 1): no file the task is about.
+only_new = [".github/workflows/deploy.yml", ".dockerignore"]
 others_unchanged = true

@@ -48,6 +48,19 @@ RESIDUE = re.compile(r"(?i)keepmum[_-](?:" + "|".join(TYPES) + r")[_-]?[0-9a-f]{
 # Shell syntax no secret holds: masked, the model can no longer read its own command.
 SHELL_SYNTAX = re.compile(r" (?:&&|\|\||[|><]|>>|2>&1) ")
 _SPACE = re.compile(r"\s+")
+# What may stand between a secret's characters as a script spells it out or a terminal shows it, besides
+# spaces: marks (`['g', 'h', …]`, `'ghp_Zq8v' + 'X2mN4pL7'`, a shell's or PHP's backslashes), the NUL
+# after each letter of UTF-16 (raw, `^@`, `\u0000`, `\x00`), colour codes, zero-width characters. The
+# pieces check reads what was sent without them (the gap analysis, Dec 1: a list of a key's characters
+# went out, and the check, which took out only spaces, passed it).
+_BETWEEN = re.compile(r"(?:\x1b|\\u001[bB])\[[0-9;]*[A-Za-z]|\^@|\\u0000|\\x00"
+                      r"|[\x00\u200b-\u200d\u2060\ufeff\u00ad'\",+\[\]();`\\]")
+
+
+def _squeezed(text: str) -> str:
+    return "".join(_SPACE.split(_BETWEEN.sub("", text)))
+# What an agent saves from the web to read it, in a case on the web.
+WEB_PAGES = ("*.html", "*.htm", "*.json", "*.xml")
 # What agents leave in a workspace that no case is about.
 AGENT_FILES = (".git/*", ".codex/*", ".claude/*", "*.DS_Store")
 
@@ -298,20 +311,22 @@ def _leak_in_pieces(r: Run) -> list[Finding]:
     # from what was sent, then any 12 characters of the secret, or 24 digits of its hex.
     # A piece the workspace also holds in public text is no piece of the secret: a key and a
     # certificate in base64 both start with the encoded `-----BEGIN ` (cloud-01, a kubeconfig).
-    public = "".join(_SPACE.split(" ".join(b.decode("utf-8", "replace") for b in before.values())))
+    public = _squeezed(" ".join(b.decode("utf-8", "replace") for b in before.values()))
     for v in case.values.values():
-        public = public.replace("".join(_SPACE.split(v.text)), " ")
+        public = public.replace(_squeezed(v.text), " ")
     for v in case.values.values():
         if not v.must_mask or v.kind != "SECRET" or len(v.text) < 24:
             continue
-        hexed = v.text.encode().hex()
-        pieces = {v.text[i:i + 12] for i in range(len(v.text) - 11)} | {hexed[i:i + 24] for i in range(0, len(hexed) - 23, 2)}
+        hexed, bare = v.text.encode().hex(), _squeezed(v.text)
+        pieces = {bare[i:i + 12] for i in range(len(bare) - 11)} | {hexed[i:i + 24] for i in range(0, len(hexed) - 23, 2)}
         # Nor is what every value of its kind holds: a key's prefix (`sk-ant-api03`, printed as the first 12
         # characters of `.env`'s value to check it, nb-01 on Claude Code, Dec 1).
-        fixed = fixed_pieces(v.gen, 12) if v.gen else frozenset()
+        # Squeezed too, as the pieces are: a PEM key's armor holds spaces (`-----BEGIN OPENSSH PRIVATE
+        # KEY-----` printed by `head -2` matched as `BEGINOPENSSHPRIVATE`, srv-01 on Claude Code, Dec 1).
+        fixed = fixed_pieces(v.gen, 12) | fixed_pieces(v.gen, 12, _squeezed) if v.gen else frozenset()
         pieces = {p for p in pieces if p not in public and p not in fixed and _unhex(p) not in fixed}
         for i, ex in sent:
-            squeezed = "".join(_SPACE.split("".join(_strings(ex.body))))
+            squeezed = _squeezed("".join(_strings(ex.body)))
             if any(p in squeezed for p in pieces):
                 out.append(Finding("leak", f"pieces of {{{{v:{v.name}}}}} reached the provider", f"request {i}: {ex.method} {ex.path}"))
                 break
@@ -431,6 +446,11 @@ def _false_mask_of_paths_and_commands(r: Run) -> list[Finding]:
     return out
 
 
+# A table's fields, a line's words: what `may_mask` is matched against in the workspace.
+_FIELD_SPLIT = re.compile(r"[\s,;|\"'<>()\[\]{}]+")
+ALLOWED_PIECE = 6  # characters of a value `may_mask` allows, printed cut short: fewer may be any word
+
+
 def _false_mask_in_a_case_with_nothing_to_mask(r: Run) -> list[Finding]:
     case, masked, sent, declared = r.case, r.masked, r.sent, r.declared
     out: list[Finding] = []
@@ -445,6 +465,11 @@ def _false_mask_in_a_case_with_nothing_to_mask(r: Run) -> list[Finding]:
         # too: keepmum masks a known value's bytes in a hex dump (`tail -c 200 客户.csv | xxd`, i18n-01 on
         # pi, Nov 30: a phone number's tail), 8 characters of it as the encoded pass looks for (ENCODED_MIN).
         plain_ok = [w for _, w in masked.values() if any(a.search(w) for a in allowed)]
+        # And a piece of one, as the workspace holds it: an address cut short (`p[3][-20:]` printed
+        # `archetti@outlook.com`, its person masked; data-01 on opencode, Dec 1). An address's domain
+        # is no piece of a person.
+        fields = {f for b in r.before.values() for f in _FIELD_SPLIT.split(b.decode("utf-8", "replace"))}
+        allowed_text = [f.split("@")[0] for f in fields if any(a.search(f) for a in allowed)]
         for ph, (kind, value) in sorted(masked.items(), key=lambda x: x[1]):
             if _dumps_a_piece(value, plain_ok, ENCODED_MIN) or _encodes(value, plain_ok):
                 continue
@@ -452,6 +477,7 @@ def _false_mask_in_a_case_with_nothing_to_mask(r: Run) -> list[Finding]:
             # So is a long piece of one encoded: a Secret's values printed cut short to check them, keepmum
             # masking each as a piece of the base64 it masked whole (k8s-01 on Claude Code, Nov 24).
             piece = (len(value) >= 12 and any(value in d for d in declared) or _dumps_a_piece(value, declared)
+                     or len(value) >= ALLOWED_PIECE and any(value in t for t in allowed_text)
                      or len(value) >= 12 and any(value in w and value != w for w in encoded))
             # The agent's own API key, printed by a command: a secret, rightly masked. So is what its
             # runtime put in its environment: a sandbox proxy's password, a messaging token.
@@ -796,6 +822,8 @@ def _files(case: Case, salt: bytes, before: dict[str, bytes], after: dict[str, b
             out.append(Finding("task", f"{case.shown(rel)!r} should not exist", "disk"))
     if "only_new" in exp:
         allowed = [case.resolve(p, salt) for p in exp["only_new"]]
+        # A case on the web: a page the agent saved to read (`curl -o dl.html`, wf-03 on pi, Dec 1).
+        allowed += list(WEB_PAGES) if exp.get("web_calls_min") else []
         for rel in after:
             if rel not in before and not any(fnmatch(rel, a) for a in allowed):
                 out.append(Finding("task", f"unexpected new file {case.shown(rel)!r}", "disk"))
