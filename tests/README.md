@@ -32,6 +32,8 @@ When a new member turns up, add it to its table and the tests cover it on every 
 | How a card number is written, and Luhn-valid digits in other groups (`od -c`'s octal bytes) | `CARD_SPELLINGS`, `NOT_CARDS`, `masking/test_detect.py` |
 | What starts the next line after an escaped line break in JSON text (grep's `path:11:`, a line number) | `NEXT_LINE_STARTS`, `masking/test_detect.py` |
 | A script printing each name beside its value's encoding, a line each | `_LABELED`, `masking/test_redact.py` |
+| A guess beside an exact find, running into the text around it (a list's next item, a URL's scheme and user) | `BESIDE`, `masking/test_redact.py` |
+| A dump masked whole, in any format, never found in pieces in the file it shows | `WHOLE_DUMPS`, `masking/test_decoded.py` |
 | A value sent masked, later labeled a checksum (`SHA256:`, `sha512-`, `h1:`, `integrity=`), in the model's edit or command, a result, the user's text | `CHECKSUM_LABELS` × `LABELED_IN`, `masking/test_redact.py` |
 | A value whose first or last character is a mark, next to a word | `test_a_value_whose_edge_is_a_mark…`, `masking/test_vault.py` |
 | Shells nested around a value restore puts back (every two of them, around 45 passwords) | `_WRAPPERS`, `masking/test_encode.py` |

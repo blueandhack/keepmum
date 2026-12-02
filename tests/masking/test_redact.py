@@ -1009,3 +1009,48 @@ def test_values_encoded_a_line_each_beside_their_names_are_masked_one_by_one(sty
         ph = PLACEHOLDER.search(line)
         assert ph and r.vault.value(ph.group(0)) == form(values[k]), out
     assert got[3] == lines[3], out  # LOG_LEVEL's info: nothing secret
+
+
+_KEY = "sk_live_" + "4EUIfYujIzqoWwXH7tVprjnT"  # synthetic, in Stripe's format
+_PW = "flQyqPinGKuskuHRCe"
+_OTHER = "Zq8vX2mN4pL7kR9tY3wBc"  # a second random token the guess took too
+# A value found exactly (a format rule, or masked before), and a guess at it that runs on into the text
+# beside it: (the text, the guess, what is masked).
+BESIDE = {
+    "python list, after": (f"for x in ['{_KEY}','info']:", f"{_KEY}','info", [_KEY]),
+    "python list, before": (f"for x in ['info','{_KEY}']:", f"info','{_KEY}", [_KEY]),
+    "call arguments": (f"enc('{_KEY}', 'info')", f"{_KEY}', 'info", [_KEY]),
+    "shell words": (f"printf '%s\\n' '{_KEY}' 'info'", f"{_KEY}' 'info", [_KEY]),
+    "JSON object": (f'{{"STRIPE_SECRET_KEY":"{_KEY}","LOG_LEVEL":"info"}}', f'{_KEY}","LOG_LEVEL":"info', [_KEY]),
+    "a second token in the list": (f"['{_KEY}','{_OTHER}']", f"{_KEY}','{_OTHER}", [_KEY, _OTHER]),
+    "a URL's scheme and user": (f"postgres://orders:{_PW}@db.internal:5432/orders", f"postgres://orders:{_PW}", [_PW]),
+    "a URL's scheme cut short": (f"tgres://orders:{_PW}@db.internal:5432/orders", f"tgres://orders:{_PW}", [_PW]),
+    "a URL with a driver": (f"mysql+pymysql://app:{_PW}@db/app", f"mysql+pymysql://app:{_PW}", [_PW]),
+}
+
+
+@pytest.mark.parametrize("case", BESIDE)
+def test_a_guess_beside_an_exact_find_gives_way_to_it(case):
+    """k8s-01 on pi (Dec 2): in pi's own script, `['<url>','<key>','info']`, the model's span ran from the key
+    to `info`; merged with the Stripe rule's exact find, one placeholder hid `,'info'`. A literal's quotes
+    end the value; a URL's scheme and user are not the password. What the guess took past the quotes
+    stays a guess of its own unless it is a word."""
+    text, guess, masked = BESIDE[case]
+
+    class Beside:
+        def detect(self, t):
+            i = t.find(guess)
+            return [Span(i, i + len(guess), "SECRET", 0.9, "pf-serve")] if i >= 0 else []
+
+    r = Redactor(Pipeline(RulesDetector(), Beside(), pii=False), Vault(bytes(32)))
+    env = f"DATABASE_URL=postgres://orders:{_PW}@db.internal:5432/orders\nSTRIPE_SECRET_KEY={_KEY}\n"
+    turn = [{"role": "user", "content": "Encode the .env values."},
+            {"role": "assistant", "content": [{"type": "tool_use", "id": "a", "name": "Bash", "input": {"command": "cat .env"}}]},
+            {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "a", "content": env}]},
+            {"role": "assistant", "content": [{"type": "tool_use", "id": "b", "name": "Bash", "input": {"command": "cat notes.txt"}}]},
+            {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "b", "content": text}]}]
+    out = r.redact_request({"model": "m", "max_tokens": 10, "messages": turn})["messages"][-1]["content"][0]["content"]
+    expected = text
+    for value in masked:
+        expected = expected.replace(value, "\0")
+    assert re.sub(r"KEEPMUM_[A-Z]+_[0-9a-f]{8,12}", "\0", out) == expected, out

@@ -818,3 +818,47 @@ def test_a_secret_printed_with_a_counter_on_each_element_is_masked(numbering, el
 def test_counted_elements_without_a_secret_are_left_alone(text):
     r = Redactor(Pipeline(RulesDetector()), Vault(bytes(range(32))))
     assert r.redact_text(text) == text
+
+
+# A file with a connection string, in each dump format masked whole (`decoded`).
+URL_ENV = ("DATABASE_URL=postgres://orders:906EAtZZVLHWLZpM8Z@db.internal:5432/orders\nSTRIPE_SECRET_KEY="
+           + "sk_live_" + "1E5ZuzTNCInhgYgtAtYgbP21\nLOG_LEVEL=info\n").encode()
+def gnu_od_c(data: bytes) -> str:
+    """GNU od -c (Linux, Docker): the fields right after the offset, 4 wide."""
+    esc = {10: "\\n", 9: "\\t", 13: "\\r", 0: "\\0"}
+    return "\n".join(f"{o:07o}" + "".join(f"{esc.get(b, chr(b)):>4}" for b in data[o:o + 16])
+                     for o in range(0, len(data), 16)) + f"\n{len(data):07o}\n"
+
+
+WHOLE_DUMPS = {"xxd": xxd, "hexdump -C": hexdump_c, "od -c": od_c, "GNU od -c": gnu_od_c, "GNU od -An -c": gnu_od_an_c,
+               "GNU od -An -tx1c": gnu_od_an_tx1c, "GNU od -tx1z": gnu_od_tx1z,
+               "base64": lambda d: wrapped(base64.b64encode(d).decode(), 76)}
+
+
+@pytest.mark.parametrize("dump", WHOLE_DUMPS)
+def test_a_dump_masked_whole_is_no_secret_to_find_in_pieces(dump):
+    """k8s-01 on Claude Code (Dec 2): `od -c .env` was masked whole, and learned so, for its placeholder. Its
+    characters spell out the file, so the pass that finds a secret spelled out found a row of it,
+    `tgres://orders:9…`, in the `.env` sent before, and that message changed: `pos<placeholder>@db…`. The
+    secrets in a dump are learned each as itself; the dump's text is no secret to find in pieces."""
+    text = URL_ENV.decode()
+
+    class NoGuess:  # the model on (k8s-01's setting), guessing nothing: with it off, a dump's value is let through
+        def detect(self, t):
+            return []
+
+    r = Redactor(Pipeline(RulesDetector(), NoGuess(), pii=False), Vault(bytes(32)))
+    turn = [{"role": "user", "content": "Make a Kubernetes Secret from .env."},
+            {"role": "assistant", "content": [{"type": "tool_use", "id": "a", "name": "Bash", "input": {"command": "cat .env"}}]},
+            {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "a", "content": text}]}]
+    first = r.redact_request({"model": "m", "max_tokens": 10, "messages": turn})
+    later = turn + [
+        {"role": "assistant", "content": [{"type": "tool_use", "id": "b", "name": "Bash", "input": {"command": f"{dump} .env"}}]},
+        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "b", "content": WHOLE_DUMPS[dump](URL_ENV)}]}]
+    r.redact_request({"model": "m", "max_tokens": 10, "messages": later})
+    again = r.redact_request({"model": "m", "max_tokens": 10, "messages": later + [
+        {"role": "assistant", "content": [{"type": "tool_use", "id": "c", "name": "Bash", "input": {"command": "cat .env"}}]},
+        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "c", "content": text}]}]})
+    assert again["messages"][:3] == first["messages"]
+    assert again["messages"][-1]["content"][0]["content"] == first["messages"][2]["content"][0]["content"]
+    assert "postgres://orders:KEEPMUM_SECRET_" in first["messages"][2]["content"][0]["content"]

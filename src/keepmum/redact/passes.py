@@ -325,12 +325,18 @@ class Passes:
                 if not isinstance(value, str) or len(value) <= SECRET_PIECE or self.vault.kind_of(value) != "SECRET":
                     continue
                 # What the settings let through now is no piece to mask either (the known pass's rule).
-                if "SECRET" in passed or released and released(value, self.vault.sources_of(value), "SECRET"):
+                sources = self.vault.sources_of(value)
+                if "SECRET" in passed or released and released(value, sources, "SECRET"):
                     continue
-                if True:
-                    flat = "".join(value.split())
-                    for i in range(len(flat) - SECRET_PIECE + 1):
-                        pieces.setdefault(flat[i:i + SECRET_PIECE], flat)
+                # Nor a dump masked whole (`decoded`): its characters spell out the file, the parts no secret
+                # too, and the secrets in it are learned each as itself (_encoded). `od -c .env` read so
+                # masked `tgres://orders:<password>` (a row of it) in the `.env` sent before (k8s-01 on Claude
+                # Code, Dec 2).
+                if "decoded" in sources:
+                    continue
+                flat = "".join(value.split())
+                for i in range(len(flat) - SECRET_PIECE + 1):
+                    pieces.setdefault(flat[i:i + SECRET_PIECE], flat)
             self._pieces, self._pieces_version = pieces, version
         return self._pieces
 

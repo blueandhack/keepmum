@@ -72,8 +72,10 @@ def _guessed_addresses(spans: list[Span], text: str) -> list[Span]:
 # script (rotate-01 on opencode, Nov 23).
 # And a name and `=` or `: ` before it, a flag's too (`val=<email>`, `--to=<email>`, `email: <email>`: the
 # model's span took the name with the address, data-01 on Codex, Dec 1), and the letter of an escape
-# or short flag joined on (`\Q<key>`, `-p<password>`: rotate-01 on Codex, Dec 1).
-_BEFORE = re.compile(r"(?:-{0,2}[\w.+%-]*[:=][ \t]*|s?[/|#]|[bBrRuUfF]{0,2}['\"])?(?:\\[A-Za-z]|(?<=[\\-])[A-Za-z])?")
+# or short flag joined on (`\Q<key>`, `-p<password>`: rotate-01 on Codex, Dec 1). And a URL's scheme with
+# the user, whole or cut short (`tgres://orders:`: an `od -c` row began inside `postgres`, k8s-01 on Claude
+# Code, Dec 2): the model's span took them with the password, learned so, and the `.env` sent before changed.
+_BEFORE = re.compile(r"(?:(?:[\w.+-]*://)?-{0,2}[\w.+%-]*[:=][ \t]*|s?[/|#]|[bBrRuUfF]{0,2}['\"])?(?:\\[A-Za-z]|(?<=[\\-])[A-Za-z])?")
 # A line's `$` after it too, a grep anchor's or `cat -A`'s (`^WEBHOOK_SECRET=whsec_…$`: the model ran its span one
 # past the key, long-01 and nb-01 on DeepSeek, Nov 30).
 # `cat -A` of a connection string puts both after its password: `…@db.internal:5432/orders$` (k8s-01 on DeepSeek, Nov 30).
@@ -84,14 +86,56 @@ def _guess_around_rule(spans: list[Span], text: str) -> list[Span]:
     """A guess (the model, entropy) over a value a format rule found exactly, or over part of it,
     plus only the user and host around it, gives way to the rule's span. The model masked `<password>@db.internal:5432/orders`
     from a connection string whose password the connection-string rule had found (k8s-01, Nov 18):
-    the placeholder stood for the host too, and the model could no longer say where the database is."""
+    the placeholder stood for the host too, and the model could no longer say where the database is.
+
+    So does one that runs out of a string literal the exact find fills (`'<key>','info'`): the quotes end
+    the value, and what is past them is other text. Merged, the model's span hid `,'info'` with a Stripe key
+    in pi's own script, under one placeholder (k8s-01 on pi, Dec 2). What the guess took past the quotes
+    stays a guess of its own unless it has a public shape (rules.public_shape: `info`, a word)."""
     exact = [s for s in spans if not guessed(s)]
     if not exact:
         return spans
-    return [s for s in spans if not (guessed(s) and any(
-        s.start < e.end and e.start < s.end and (e.start, e.end) != (s.start, s.end)  # overlapping, not the same
-        and _BEFORE.fullmatch(text, min(s.start, e.start), e.start)
-        and _AFTER.fullmatch(text, e.end, max(s.end, e.end)) for e in exact))]
+    out = []
+    for s in spans:
+        if not guessed(s):
+            out.append(s)
+            continue
+        for e in exact:
+            if not (s.start < e.end and e.start < s.end and (e.start, e.end) != (s.start, s.end)):
+                continue
+            lo, hi = min(s.start, e.start), max(s.end, e.end)
+            left = _BEFORE.fullmatch(text, lo, e.start) is not None
+            right = _AFTER.fullmatch(text, e.end, hi) is not None
+            rest = []
+            q = text[e.end:e.end + 1]
+            if q in ("'", '"') and text[e.start - 1:e.start] == q:  # the exact find fills a string literal
+                if not left and text[e.start - 1] == q and s.start < e.start - 1:
+                    left = True
+                    rest.append(_trimmed(text, s.start, e.start - 1))
+                if not right and hi > e.end:
+                    right = True
+                    rest.append(_trimmed(text, e.end + 1, hi))
+            if left and right:
+                from .rules import public_shape
+
+                out += [Span(a, b, s.type, s.confidence, s.source) for a, b in rest
+                        if b - a >= 4 and not public_shape(text, a, b)]
+                break
+        else:
+            out.append(s)
+    return sorted(out, key=lambda s: (s.start, -s.end))
+
+
+_LITERAL_EDGE = " \t\r\n,;:)]}([{'\""
+
+
+def _trimmed(text: str, a: int, b: int) -> tuple[int, int]:
+    """text[a:b] without the marks a literal list puts between its items (`','`, `", "`)."""
+    while a < b and text[a] in _LITERAL_EDGE:
+        a += 1
+    while b > a and text[b - 1] in _LITERAL_EDGE:
+        b -= 1
+    return a, b
 
 
 def _trailing_dollar(spans: list[Span], text: str) -> list[Span]:
