@@ -142,6 +142,17 @@ def _a_name(run: str) -> bool:
     return bool(parts) and all(p.isalpha() and (p.isupper() or p.islower()) for p in parts)
 
 
+def _a_pattern(piece: str) -> bool:
+    """piece, a run of a secret's characters found elsewhere, is a pattern, no piece of a key: one short unit
+    over and over, case aside (`FAKEfakeFAKEfake`, `abcabcabc`, `0000…`). A fake Slack token the model wrote,
+    `xoxb-1234…-1234…-FAKEfakeFAKEfake…`, was masked as a token, and its tail then masked
+    in the next fake it wrote, `xoxb-0000…-0000…-FAKEfakeFAKEfake…` (self-01 on pi over
+    DeepSeek, Dec 2). A key is no repetition; a weak password that is one is still found whole."""
+    v = piece.strip("-_.").lower()
+    n = len(v)
+    return n >= 8 and any(all(v[i] == v[i + p] for i in range(n - p)) for p in range(1, n // 2 + 1))
+
+
 def _flat(text: str) -> str:
     return "".join(text.split())
 

@@ -748,6 +748,31 @@ def test_a_value_with_its_marks_escaped_is_found(name, kind, value):
         assert "KEEPMUM_EMAIL_" in first and "thornbury" not in first, first
 
 
+# A value that starts with two hex digits, assigned: `=6F` there is the assignment and the value, never
+# quoted-printable, which escapes no letter or digit. Read as an escape, `JWT_SECRET=6FZw…` became
+# `JWT_SECREToZw…`, no assignment, and the name went masked with the value (be-01 on opencode over DeepSeek,
+# Dec 2). `3D` is quoted-printable's own `=`: read so, the value's first two characters went unmasked.
+HEX_STARTS = ["6FZwvI0mFd9cB6FvO3", "21h6kYVqTMV4jLXdhn", "3DkP9qLm2xVb7nRt4w", "C3A9pXq7Lm2Vb9nRt4"]
+ASSIGNED = {
+    "an .env line": lambda v: f"JWT_SECRET={v}\n",
+    "a numbered read": lambda v: f"Read file .env, lines 1-2\n1: JWT_SECRET={v}\n2: PORT=8080",
+    "export": lambda v: f"export API_TOKEN={v}",
+    "a flag": lambda v: f"psql --password={v} -h db",
+    "compose": lambda v: f"    environment:\n      - DB_PASSWORD={v}\n",
+    "a query": lambda v: f"GET /hook?token={v}&id=7 200",
+}
+
+
+@pytest.mark.parametrize("value", HEX_STARTS)
+@pytest.mark.parametrize("form", ASSIGNED)
+def test_a_value_starting_with_two_hex_digits_is_assigned_not_escaped(form, value):
+    r = Redactor(Pipeline(RulesDetector(), pii=False), Vault(bytes(range(32))))
+    text = ASSIGNED[form](value)
+    out = r.redact_text(text)
+    name = text[:text.index(value)].rsplit(None, 1)[-1].rsplit("?", 1)[-1]
+    assert value[:6] not in out and name + "KEEPMUM_SECRET_" in out, out
+
+
 # --- A counter on each element ---------------------------------------------------------------------
 
 # How a script counts each element it prints. A new style is a line here: every element kind below is
@@ -862,3 +887,30 @@ def test_a_dump_masked_whole_is_no_secret_to_find_in_pieces(dump):
     assert again["messages"][:3] == first["messages"]
     assert again["messages"][-1]["content"][0]["content"] == first["messages"][2]["content"][0]["content"]
     assert "postgres://orders:KEEPMUM_SECRET_" in first["messages"][2]["content"][0]["content"]
+
+
+def od_radix(data: bytes, radix: str, gnu: bool, fields: str) -> str:
+    """`od -A <radix> -c` or `-t x1`, as BSD od (macOS) or GNU od (Linux) prints it: 7 digits an offset,
+    6 in GNU od's hex; BSD od puts a space after it and pads each field to 4 columns, GNU od to 4 (`-c`)
+    or 3 (`-t x1`); the file's length on a line of its own at the end."""
+    width = 6 if gnu and radix == "x" else 7
+    esc = {10: "\\n", 9: "\\t", 13: "\\r", 0: "\\0"}
+    field = ((lambda b: f"{esc.get(b, chr(b)):>4}") if fields == "c"
+             else (lambda b: f"{b:02x}".rjust(3 if gnu else 4)))
+    return "".join(f"{o:0{width}{radix}}" + ("" if gnu else " ") + "".join(field(b) for b in data[o:o + 16]) + "\n"
+                   for o in range(0, len(data), 16)) + f"{len(data):0{width}{radix}}\n"
+
+
+OD_RADIXES = [(radix, gnu, fields) for radix in "odx" for gnu in (False, True) for fields in ("c", "x1")]
+
+
+@pytest.mark.parametrize("radix, gnu, fields", OD_RADIXES)
+def test_od_with_any_offset_radix_is_masked_whole(radix, gnu, fields):
+    """enc-01 on pi in Linux (Dec 2): `od -c -A d .env` printed decimal offsets, read as octal only; the
+    rows before `0000048` were masked, and that row, the token's last 5 characters in it, went out."""
+    dump = od_radix(ENV, radix, gnu, fields)
+    assert any(TOKEN in d for _, _, d in blocks(dump))
+    out = Redactor(Pipeline(RulesDetector()), Vault(bytes(range(32)))).redact_text(f"$ od -A {radix} -{fields} .env\n{dump}done\n")
+    assert "KEEPMUM_SECRET_" in out and out.endswith("done\n")
+    tail = " ".join(TOKEN[-5:]) if fields == "c" else " ".join(f"{ord(c):02x}" for c in TOKEN[-5:])
+    assert not any(x in out.replace("  ", " ").replace("  ", " ") for x in (tail, " ".join(TOKEN[:4]), "67 68 70")), out

@@ -52,7 +52,10 @@ import re
 # Code, Nov 30).
 _OFFSET = re.compile(r"(?:^|(?<=[\s\"'`]))([0-9a-fA-F]{4,16}):?(?=[ \t])")
 _HEX_TOKEN = re.compile(r"(?:[0-9a-fA-F]{2}){1,4}")
-_OD_C = re.compile(r"(?:^|(?<=[\s\"'`]))[0-7]{7}(?=  )")
+# `od -c`'s offset is 7 octal digits, unless `-A` asked for another radix: 7 decimal ones (`-A d`), 6 hex
+# ones in GNU od (`-A x`), 7 in BSD od. Read as octal only, `od -c -A d .env` went out from its row
+# `0000048` on, the token's end in it (enc-01 on pi in Linux, Dec 2).
+_OD_C = re.compile(r"(?:^|(?<=[\s\"'`]))0[0-9a-fA-F]{5,6}(?=  )")
 _PLAIN_HEX = re.compile(r"(?<![0-9A-Za-z])(?:[0-9a-fA-F]{2}){16,}(?![0-9A-Za-z])")
 _PLAIN_HEX_LINE = re.compile(r"(?:[0-9a-fA-F]{2}){8,}")
 # A run may follow an `=`: `URL=<base64>`, a name set to it (k8s-01 on opencode, Nov 24: the database
@@ -384,8 +387,13 @@ def _runs(text: str):
             out = "".join(chars)
         # One escape or a few inside a word, a letter or digit on each side, are part of it: a password's
         # marks in a URL (`Tr0ub4dor%263x%21Kq9`), an address's @ (`thornbury%40acme.com`, `&#64;`).
+        # Not quoted-printable's =HH, which escapes no letter, digit or mark but `=` itself: inside a word it
+        # is an assignment's `=` and a value that starts with two hex digits. `JWT_SECRET=6FZw…` read as
+        # `JWT_SECREToZw…` had no assignment left, and the name went masked with the value (be-01 on
+        # opencode over DeepSeek, Dec 2: one random password in 70 starts so); `=3Dk…` read as `=k…` would
+        # leave the value's first two characters out of its mask.
         a, b = tokens[0][0], tokens[-1][1]
-        inside = a > 0 and b < len(text) and text[a - 1].isalnum() and text[b].isalnum()
+        inside = a > 0 and b < len(text) and text[a - 1].isalnum() and text[b].isalnum() and text[a] != "="
         if not out.isprintable() or not (any(ord(c) > 127 for c in out) or len(tokens) >= 4 or inside):
             return None
         return tokens[0][0], tokens[-1][1], out, places
@@ -581,19 +589,21 @@ def _unnumbered(text: str) -> list[tuple[str, list[int], bool]]:
     return sorted(out, key=lambda r: r[1][0] - r[1][-1])
 
 
-def blocks(text: str) -> list[tuple[int, int, str]]:
+def blocks(text: str, spelled: bool = True) -> list[tuple[int, int, str]]:
     """(start, end, decoded text) of each encoded block in text that decodes to text, as it is and with
     what a tool put before each line taken out (_undecorated) or before each element (_unnumbered): a
-    block found so takes the place of those it holds whole."""
-    out = _blocks(text)
+    block found so takes the place of those it holds whole. spelled=False leaves out what only joins the
+    text a text shows: counted characters read as the text they spell (a key a character a line) and a
+    dump's text column alone (_text_column), which a numbered listing reads as (the checks)."""
+    out = _blocks(text, columns=spelled)
     if len(text) < 20:
         return out
     runs, spaced = _undecorated(text)
     readings = runs + (_undecorated(text, space=False)[0] if spaced else [])
     for bare, keep in readings:
-        out = _read_also(text, out, bare, keep)
+        out = _read_also(text, out, bare, keep, columns=spelled)
     # Counted characters that encode nothing are read as the text they spell: a key a character a line.
-    for bare, keep, chars in _unnumbered(text):
+    for bare, keep, chars in _unnumbered(text) if spelled else ():
         found = _blocks(bare)
         if not found and chars and len(bare) >= NUMBERED_TEXT_MIN:
             found = [(0, len(bare), bare)]
@@ -611,10 +621,10 @@ def _from_first_character(text: str, block: tuple[int, int, str]) -> tuple[int, 
     return a, b, decoded
 
 
-def _read_also(text: str, out: list, bare: str, keep: list[int], found: list | None = None) -> list:
+def _read_also(text: str, out: list, bare: str, keep: list[int], found: list | None = None, columns: bool = True) -> list:
     """out with the blocks of bare (text undecorated; found, when given) that are not read already, in
     text's places."""
-    for a, b, s in _blocks(bare) if found is None else found:
+    for a, b, s in _blocks(bare, columns) if found is None else found:
         # A block of whole lines takes them whole, the marks before them too: what was read in the lines
         # as they are (a row's piece) is then inside it. It ends where its last character is: a table's
         # closing `|` after a value is no part of it (`| STRIPE_SECRET_KEY | <base64> |`, restored after a
@@ -628,7 +638,7 @@ def _read_also(text: str, out: list, bare: str, keep: list[int], found: list | N
     return out
 
 
-def _blocks(text: str) -> list[tuple[int, int, str]]:
+def _blocks(text: str, columns: bool = True) -> list[tuple[int, int, str]]:
     if len(text) < 20:
         return []
     out: list[tuple[int, int, str]] = []
@@ -734,7 +744,7 @@ def _blocks(text: str) -> list[tuple[int, int, str]]:
             break
         run = []
     # Text columns last: only where nothing above read the lines (they decode what it shows).
-    for start, end, parts in runs(_text_column):
+    for start, end, parts in runs(_text_column) if columns else ():
         if len(parts) > 1 and free(start, end) and len(joined := "".join(parts)) >= 16:
             out.append((start, end, joined))
             taken.append((start, end))

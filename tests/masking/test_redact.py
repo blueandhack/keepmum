@@ -954,6 +954,42 @@ def test_a_secret_seen_before_with_characters_joined_on_is_masked(role, before, 
     assert not re.search(r"KEEPMUM_SECRET_[0-9a-f]{8}[0-9a-f]", out), out
 
 
+# --- A pattern shared by two fakes is no piece of a secret ---------------------------------------
+
+# A fake token masked by its format, and another fake that shares a pattern with it, as an agent writing a
+# scanner's tests writes them: the pattern is no piece of the first, whether cut off, spelled out or alone
+# (self-01 on pi over DeepSeek, Dec 2: `-FAKEfakeFAKEfakeFAKEfake` of one Slack fake masked in the next).
+_FAKE_TAIL = "FAKEfakeFAKEfakeFAKEfake"
+FAKES_SHARING = {
+    "slack": ("xoxb-123456789012-123456789012-" + _FAKE_TAIL, "xoxb-000000000000-000000000000-" + _FAKE_TAIL),
+    # The second has no format of its own (a `ghp_` or `sk_test_` one is masked whole by its rule).
+    "github": ("ghp_" + "FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE", "dev-" + "FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE"),
+    "stripe": ("sk_live_" + "abcabcabcabcabcabcabcabc", "demo-" + "abcabcabcabcabcabcabcabc"),
+}
+SHARED_IN = {
+    "a test file": lambda fake: f'SLACK = "{fake}"\n',
+    "its tail alone": lambda fake: f"s.replace('{fake[-16:]}', 'x')",
+    "spelled out": lambda fake: " ".join(fake[-16:]),
+}
+
+
+@pytest.mark.parametrize("fakes", FAKES_SHARING)
+@pytest.mark.parametrize("shared_in", SHARED_IN)
+def test_a_pattern_two_fakes_share_is_no_piece_of_a_secret(fakes, shared_in):
+    first, then = FAKES_SHARING[fakes]
+    r = Redactor(Pipeline(RulesDetector(), None, pii=False), Vault(bytes(32)))
+    r.redact_text(f'TOKEN = "{first}"\n')
+    text = SHARED_IN[shared_in](then)
+    assert r.redact_text(text) == text
+
+
+def test_a_real_secret_cut_off_is_still_found_in_pieces():
+    key = "sk_live_" + "4EUIfYujIzqoWwXH7tVprjnT"
+    r = Redactor(Pipeline(RulesDetector(), None, pii=False), Vault(bytes(32)))
+    r.redact_text(f"STRIPE_SECRET_KEY={key}\n")
+    assert key[-18:] not in r.redact_text(f"tail -c 30 .env\n...{key[-18:]}\n")
+
+
 # --- A secret masked before, spelled out ----------------------------------------------------------
 
 # Secrets with marks of their own (the marks are read out of both), and one under 16 characters.

@@ -9,7 +9,7 @@ from ..detect import Span
 from ..detect.merge import guessed
 from ..vault import MIN_KNOWN
 from .guesses import _exact
-from .shapes import (_ENCODED_CHARS, _JOINERS, _KEYLIKE_TOKEN, _LOCAL_TOKEN, EMAIL_PART, ENCODED_MIN, ROLE_MAILBOXES,
+from .shapes import (_ENCODED_CHARS, _a_pattern, _JOINERS, _KEYLIKE_TOKEN, _LOCAL_TOKEN, EMAIL_PART, ENCODED_MIN, ROLE_MAILBOXES,
                      SECRET_PIECE, _a_name, _bare, _columns, _layer)
 
 
@@ -340,6 +340,12 @@ class Passes:
             self._pieces, self._pieces_version = pieces, version
         return self._pieces
 
+    def _a_fake(self, piece: str) -> bool:
+        """A piece found of a secret masked before is no piece of a key: a pattern (_a_pattern), or what the
+        rules take for a placeholder (`FAKE…`, `example`), without a joiner at its edge."""
+        rules = getattr(self.detector, "rules", None)
+        return _a_pattern(piece) or bool(rules) and rules.looks_like_placeholder(piece.strip("-_."))
+
     def _known_pieces(self, scan: Scan, spans: list[Span]) -> list[Span]:
         """Pieces of a secret masked before, cut off by a command: `tail -c 200 .env` began in the
         middle of a key keepmum had masked whole a request earlier, and the rest of it went out (crypto-01
@@ -362,7 +368,8 @@ class Passes:
                 continue
             value = pieces.get(run[:SECRET_PIECE])
             if value is not None and run in value:
-                out.append(Span(a, b, "SECRET", 1.0, "known"))
+                if not self._a_fake(run):
+                    out.append(Span(a, b, "SECRET", 1.0, "known"))
                 continue
             # A secret with other characters joined on before it: a regex's `\Q` (`s/\Q<key>\E//`, rotate-01
             # on Codex, Dec 1), a short flag's letter (`-p<password>`), a prefix a script added. Masked
@@ -372,7 +379,7 @@ class Passes:
                     j = i + SECRET_PIECE
                     while j < len(run) and run[i:j + 1] in value:
                         j += 1
-                    if j - i >= min(len(value), SECRET_PIECE + 4):
+                    if j - i >= min(len(value), SECRET_PIECE + 4) and not self._a_fake(run[i:j]):
                         out.append(Span(a + i, b, "SECRET", 1.0, "known"))
                     break
         return out
@@ -434,7 +441,8 @@ class Passes:
                         b, n = b + 1, n + 1
                     start, end, done = at[a], at[b - 1] + 1, b
                     # Spelled: a mark between its characters (as written, it is the known and pieces passes').
-                    if end - start > b - a and not _a_name(hay[a:b]) and (start, end) not in found:
+                    if end - start > b - a and not _a_name(hay[a:b]) and not self._a_fake(hay[a:b]) \
+                            and (start, end) not in found:
                         found.append((start, end))
             cached = scan.derived[4]["spelled"] = (version, found)
         return [Span(a, b, "SECRET", 1.0, "known") for a, b in cached[1]
