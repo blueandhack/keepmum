@@ -598,7 +598,17 @@ def blocks(text: str) -> list[tuple[int, int, str]]:
         if not found and chars and len(bare) >= NUMBERED_TEXT_MIN:
             found = [(0, len(bare), bare)]
         out = _read_also(text, out, bare, keep, found)
-    return sorted(out)
+    return sorted(_from_first_character(text, blk) for blk in out)
+
+
+def _from_first_character(text: str, block: tuple[int, int, str]) -> tuple[int, int, str]:
+    """A block from its first character, not its line's indentation: base64 in a YAML block scalar went
+    out masked with the spaces before it, so the encoding keepmum put back there indented (restore.placed)
+    came back in the agent's history as another value, under another placeholder."""
+    a, b, decoded = block
+    while a < b and text[a] in " \t":
+        a += 1
+    return a, b, decoded
 
 
 def _read_also(text: str, out: list, bare: str, keep: list[int], found: list | None = None) -> list:

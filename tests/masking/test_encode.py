@@ -1,10 +1,12 @@
 """A real value goes back in the syntax around its placeholder (encode.py), so the shell, JavaScript
 or JSON reads exactly the value the user had: not `Xk9` for `Xk9$mQ2…`, not `c0rrecthorse`."""
 
+import base64
 import json
 import random
 import string
 import subprocess
+import textwrap
 from collections import Counter
 
 import pytest
@@ -14,7 +16,7 @@ from keepmum.detect.rules import RulesDetector
 from keepmum.encode import shell_contexts, shell_quote
 from keepmum.redact import Redactor
 from keepmum.restore import DEFAULT_POLICY, restore_text, restore_tool
-from keepmum.vault import Vault
+from keepmum.vault import PLACEHOLDER, Vault
 
 HARD = ["Xk9$mQ2vL7pZw4", "c0rrect\\horse9Zq", 'Tr0ub4dor"&\\3x', "it's `x` $(y) !z", "two\nlines"]
 
@@ -227,3 +229,70 @@ def test_a_value_restored_in_nested_quotes_comes_back_masked(template):
         with r._as("assistant"):
             sent = r.redact_text(ran)
         assert ph in sent and value not in sent, (value, ran, sent)
+
+
+_URL = "postgres://orders:QWOntQGuDgk0PD44DA@db.internal:5432/orders"  # synthetic
+WRAPPED_ENCODINGS = {
+    "base64, 76 a line": "\n".join(textwrap.wrap(base64.b64encode(_URL.encode()).decode(), 76)) + "\n",
+    "openssl base64, 64 a line": "\n".join(textwrap.wrap(base64.b64encode((_URL * 2).encode()).decode(), 64)),
+    "xxd -p, 60 a line": "\n".join(textwrap.wrap(_URL.encode().hex(), 60)) + "\n",
+}
+# Where the model puts a wrapped encoding's placeholder: (tool, input, how it goes back).
+WRAPPED_PLACES = {
+    "a YAML value": ("Write", {"file_path": "k8s/secret.yaml", "content": "data:\n  DATABASE_URL: {ph}\n  LOG_LEVEL: aW5mbw==\n"}, "one line"),
+    "an .env value": ("Write", {"file_path": ".env.b64", "content": "DATABASE_URL={ph}\n"}, "one line"),
+    "a JSON file's string": ("Write", {"file_path": "s.json", "content": '{{"data": {{"DATABASE_URL": "{ph}"}}}}'}, "one line"),
+    "an edit": ("Edit", {"file_path": "k8s/secret.yaml", "old_string": "DATABASE_URL: x", "new_string": "DATABASE_URL: {ph}"}, "one line"),
+    "a command": ("Bash", {"command": "printf '%s' '{ph}' | base64 -d"}, "one line"),
+    "a YAML block scalar": ("Write", {"file_path": "s.yaml", "content": "data: |\n    {ph}\n"}, "indented"),
+    "alone on its line": ("Write", {"file_path": "body.b64", "content": "{ph}\n"}, "as it was"),
+}
+
+
+@pytest.mark.parametrize("encoding", WRAPPED_ENCODINGS)
+@pytest.mark.parametrize("place", WRAPPED_PLACES)
+def test_a_wrapped_encoding_goes_back_as_its_place_holds_it(place, encoding):
+    """k8s-01 on Claude Code (Dec 2): `base64` wrapped a connection string's encoding at 76 characters;
+    keepmum masked both lines as one value, Claude wrote `DATABASE_URL: <placeholder>` into the Secret, and
+    the line break put back left `ZXJz` alone on the next line: a YAML file Kubernetes would not read.
+    After other text on its line a wrapped encoding goes back on one line (decoders skip the wrapping);
+    alone on an indented line, indented; alone at a line's start, as it was. Sent back in the agent's
+    history, the form put back is masked as the value, under its placeholder."""
+    from keepmum.detect.pipeline import Pipeline
+    from keepmum.detect.rules import RulesDetector
+    from keepmum.redact import Redactor
+
+    tool, template, how = WRAPPED_PLACES[place]
+    v = Vault(bytes(32))
+    r = Redactor(Pipeline(RulesDetector(), pii=False), v)
+    # The encoding as a command printed it, masked whole: its password is in it.
+    shown = r.redact_request({"model": "m", "max_tokens": 10, "messages": [
+        {"role": "user", "content": "Encode it."},
+        {"role": "assistant", "content": [{"type": "tool_use", "id": "e", "name": "Bash", "input": {"command": "base64 url.txt"}}]},
+        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "e", "content": WRAPPED_ENCODINGS[encoding]}]}]})
+    ph = PLACEHOLDER.search(shown["messages"][2]["content"][0]["content"]).group(0)
+    value = v.value(ph)
+    assert "\n" in value.strip(), value
+    call = {k: x.format(ph=ph) for k, x in template.items()}
+    got = restore_tool(tool, call, v, DEFAULT_POLICY, Counter())
+    core = value.rstrip("\n")
+    if how == "one line":
+        form = core.replace("\n", "") + value[len(core):]
+        form = form.rstrip("\n") if not value.endswith("\n") else form
+        assert "\n" not in form.rstrip("\n")
+    elif how == "indented":
+        form = core.replace("\n", "\n    ") + value[len(core):]
+    else:
+        form = value
+    key = next(k for k in template if "{ph}" in template[k])
+    if how == "one line":
+        assert core.replace("\n", "") in got[key] and core not in got[key], got[key]
+    else:
+        assert got[key] == template[key].format(ph=form), got[key]
+    # The agent sends the call back: masked under the placeholder the model wrote.
+    back = r.redact_request({"model": "m", "max_tokens": 10, "messages": [
+        {"role": "user", "content": "Write the Secret."},
+        {"role": "assistant", "content": [{"type": "tool_use", "id": "a", "name": tool, "input": got}]},
+        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "a", "content": "done"}]}]})
+    sent = back["messages"][1]["content"][0]["input"][key]
+    assert ph in sent and core.replace("\n", "")[:24] not in sent, sent

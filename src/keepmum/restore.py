@@ -540,10 +540,50 @@ _SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "fish"})
 _SHELL_FLAG = re.compile(r"-[a-z]*c[a-z]*")
 
 
+# A line of a wrapped encoding: base64 (standard or URL-safe) or hex, as `base64` (76), openssl (64) and
+# `xxd -p` (60) fold it.
+_ENCODED_LINE = re.compile(r"[A-Za-z0-9+/=_-]+")
+WRAPPED_MIN = 16  # characters a line of a wrapped encoding has, but its last
+
+
+def _unwrapped(value: str) -> str | None:
+    """value on one line, when it is an encoding wrapped at a width (every line but the last that
+    wide, each of base64's or hex's characters only); else None."""
+    if "\n" not in value:
+        return None
+    lines = [line.rstrip("\r") for line in value.rstrip("\r\n").split("\n")]
+    width = len(lines[0])
+    if (len(lines) < 2 or width < WRAPPED_MIN or not all(_ENCODED_LINE.fullmatch(line) for line in lines)
+            or any(len(line) != width for line in lines[:-1]) or len(lines[-1]) > width):
+        return None
+    return "".join(lines)
+
+
+def placed(value: str, text: str, start: int) -> str:
+    """A wrapped encoding (_unwrapped), as its placeholder's place in text holds it. After other text on
+    the line (`DATABASE_URL: <placeholder>` in a YAML file, `KEY=`, a JSON string, a command) it goes back on
+    one line: `base64` wrapped a connection string's encoding at 76 characters, keepmum masked both lines
+    as one value, and the line break it put back left `ZXJz` alone at the next line's start, a Secret
+    Kubernetes would not read (k8s-01 on Claude Code, Dec 2). Decoders skip the wrapping. Alone on an
+    indented line (a YAML block scalar) each line is indented so; alone at a line's start (a PEM's body)
+    it goes back wrapped, as it was. Anything else goes back as it is."""
+    one = _unwrapped(value)
+    if one is None:
+        return value
+    before = text[text.rfind("\n", 0, start) + 1:start]
+    if before.strip():
+        return one
+    if before:
+        core = value.rstrip("\r\n")
+        return core.replace("\n", "\n" + before) + value[len(core):]
+    return value
+
+
 def _tool_values(name: str, value, vault: Vault, counts: Counter | None, only: set[str] | None):
     """A tool's input with its real values, each encoded for where its placeholder sits (encode.py):
     quoted for the shell in a command, escaped in a code-mode script's literals or in a JSON
-    document being written, and as it is everywhere else."""
+    document being written, and as it is everywhere else. A wrapped encoding goes back as its place
+    holds it (`placed`), learned so: the call comes back in the agent's history."""
     from .destinations import COMMAND_KEYS, SHELL_TOOLS
     from .encode import restore_command, restore_json_text
 
@@ -557,6 +597,9 @@ def _tool_values(name: str, value, vault: Vault, counts: Counter | None, only: s
             return None
         if counts is not None:
             counts[ph.split("_")[1]] += 1
+        if (put := placed(real, m.string, m.start())) != real:
+            vault.note_form(real, put)
+            real = put
         return real + suffix
 
     def plain(text: str) -> str:

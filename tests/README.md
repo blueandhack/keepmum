@@ -36,6 +36,7 @@ When a new member turns up, add it to its table and the tests cover it on every 
 | A dump masked whole, in any format, never found in pieces in the file it shows | `WHOLE_DUMPS`, `masking/test_decoded.py` |
 | A value sent masked, later labeled a checksum (`SHA256:`, `sha512-`, `h1:`, `integrity=`), in the model's edit or command, a result, the user's text | `CHECKSUM_LABELS` × `LABELED_IN`, `masking/test_redact.py` |
 | A value whose first or last character is a mark, next to a word | `test_a_value_whose_edge_is_a_mark…`, `masking/test_vault.py` |
+| Where the model puts a wrapped encoding's placeholder (a YAML or `.env` value, a JSON string, an edit, a command, a block scalar, a line of its own) | `WRAPPED_PLACES` × `WRAPPED_ENCODINGS`, `masking/test_encode.py` |
 | Shells nested around a value restore puts back (every two of them, around 45 passwords) | `_WRAPPERS`, `masking/test_encode.py` |
 | Names a compiler or tool built, which the entropy check must pass over | `GENERATED`, `masking/test_detect.py` |
 
