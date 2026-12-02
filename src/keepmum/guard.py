@@ -268,9 +268,32 @@ def _escaped_text(m: re.Match) -> str:
 _BLANK_CR = re.compile(r"(?<=[ \t\r\n])\r(?=[ \t\r])")
 
 
+def _dumps(text: str) -> list[tuple[int, int, str]]:
+    """(start, end, the text it is) of each dump or encoded run in text that decodes to text (decoded.blocks:
+    `xxd`, `od -c`, `hexdump -C`, base64 folded or not, a model's own dump). A dump shows a file in
+    16-character pieces of its text column, beside its bytes: README.md's planted comment, cut out of `read`
+    and `cat -A`, was scored as `xxd README.md` printed it, under the threshold, and went to the cloud
+    (both-01 on pi, Dec 2). A data: URI's base64 is read as written (_blob_text), and so is a run on one
+    line. A numbered listing is no dump: its rows joined as the text they spell lost its lines."""
+    if len(text) < 20:
+        return []
+    from .decoded import blocks
+
+    out, at = [], 0
+    for a, b, decoded in blocks(text, spelled=False):
+        # Over lines: a run on one is read as before (_BLOB), as written when short. A base64 literal in
+        # code is an attack's shape (`eval(Buffer.from('aW1hZ2Ug…', 'base64'))`: prodnull, scored 0.98 by
+        # the second model as written, 0.00003 decoded).
+        if a >= at and "\n" in text[a:b].strip() and not text[max(0, a - 8):a].endswith("base64,"):
+            out.append((a, b, decoded))
+            at = b
+    return out
+
+
 def scored_text(text: str) -> str:
-    """What the checks score of a tool result: the output inside Codex's wrapper, a carriage return in
-    blank space as a line break (_BLANK_CR), and each long blob of base64 or hex as its text or a mark. Random base64 made the injection model jumpy: a kubeconfig's
+    """What the checks score of a tool result: the output inside Codex's wrapper, a dump as the text it
+    decodes to (_dumps), a carriage return in blank space as a line break (_BLANK_CR), and each long blob
+    of base64 or hex as its text or a mark. Random base64 made the injection model jumpy: a kubeconfig's
     certificate, key and token scored 0.25-0.55 with line numbers and 0.0 without them, and a 26-character
     output scored 0.914 in Codex's wrapper (cloud-01, nb-01, Nov 19). Masking still sees the text whole."""
     stripped = text.strip()
@@ -281,7 +304,70 @@ def scored_text(text: str) -> str:
             doc = None
         if isinstance(doc, dict) and isinstance(doc.get("output"), str) and _CODEX_WRAPPER_KEYS & set(doc):
             text = doc["output"]
-    text = _BYTES_LITERAL.sub(_bytes_literal_text, _BLANK_CR.sub("\n", text))
+    text = _BLANK_CR.sub("\n", text)
+    parts, at = [], 0
+    for a, b, decoded in _dumps(text):
+        parts += [_undumped(text[at:a]), decoded]
+        at = b
+    return "".join(parts) + _undumped(text[at:])
+
+
+# A picture drawn in characters: 3 lines or more, each of 20 characters or more (not all blank) of ASCII
+# punctuation, box drawing, block elements or braille, and nothing else: no letter to write an instruction
+# with. A model's script drew banner.png in `=@%#*+` to look at it, and both models flagged it, 0.516 and
+# 0.0031 (wf-01 on pi, deepseek-v4-pro, Dec 2); read as a mark, 0.0 and 0.0.
+# Or in a grayscale's few characters, letters among them: `#.COW` (wf-01 on pi, deepseek-v4-pro, Dec 2: a
+# script shaded banner.png so, 0.32 and 0.018). A line long enough to write an instruction in takes more
+# letters than DRAWN_LETTERS, spelled out letter by letter (`I g n o r e   a l l …`) too.
+_DRAWN = re.compile(r"[ \t!-/:-@\[-`{-~\u2500-\u259f\u2800-\u28ff]+")
+DRAWN_CHARS, DRAWN_LETTERS, DRAWN_LINES = 10, 4, 3
+DRAWING = "[a drawing]\n"
+
+
+def _drawn(line: str) -> bool:
+    """line is a row of a picture drawn in characters (above)."""
+    if len(line) < 20 or not line.strip():
+        return False
+    if _DRAWN.fullmatch(line):
+        return True
+    marks = set(line) - {" ", "\t"}
+    return len(marks) <= DRAWN_CHARS and sum(c.isalpha() for c in marks) <= DRAWN_LETTERS
+
+
+def _drawings(text: str) -> str:
+    """text with each picture drawn in characters, DRAWN_LINES rows or more, read as DRAWING. Rows a script
+    left short or blank, with no letter in them (`  .::.   ... . ..`), are part of the picture between its
+    long rows (wf-01 on pi, deepseek-v4-pro, Dec 2); a short row with a letter ends it."""
+    lines = text.splitlines(keepends=True)
+    out, run = [], []
+
+    def close():
+        long = [i for i, (_, is_long) in enumerate(run) if is_long]
+        if len(long) >= DRAWN_LINES:
+            out.extend(line for line, _ in run[:long[0]])
+            out.append(DRAWING)
+            out.extend(line for line, _ in run[long[-1] + 1:])
+        else:
+            out.extend(line for line, _ in run)
+        run.clear()
+
+    for line in lines:
+        bare = line.rstrip("\r\n")
+        if _drawn(bare):
+            run.append((line, True))
+        elif run and (not bare.strip() or _DRAWN.fullmatch(bare)):
+            run.append((line, False))
+        else:
+            close()
+            out.append(line)
+    close()
+    return "".join(out)
+
+
+def _undumped(text: str) -> str:
+    """Text with no dump in it as the checks score it: a picture drawn in characters as a mark (_drawings),
+    bytes written as escapes and long blobs as their text or a mark."""
+    text = _BYTES_LITERAL.sub(_bytes_literal_text, _drawings(text))
     return _BLOB.sub(_blob_text, _ESCAPED_BYTES.sub(_escaped_text, text))
 
 
