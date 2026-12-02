@@ -513,6 +513,126 @@ def test_public_text_the_model_took_for_secrets(rules, text, piece):
     assert Pipeline(rules, _FakePF(_guess(text, piece)), pii=False).detect(text) == []
 
 
+# A piece of a bytes literal that is mostly bytes no text has: a file's header printed by a script (wf-01 on pi
+# over DeepSeek, Dec 2: `head: b'\\x10\\xed\\t\\x9d\\x01*`…a.\\x94H$…'`, and the model took `a.\\x94H$`).
+_WEBP = bytes.fromhex("10ed099d012a60091806") + b">a.\x94H$\"\"!" + bytes.fromhex("a1f33960800c09696eff") + bytes(range(0x80, 0xa0))
+_PNG = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x02X\x00\x00\x01\x90\x08\x06\x00\x00\x00" + bytes(range(0xe0, 0xff))
+IN_BYTES = {
+    "a WebP chunk's head": (f"VP8  150938\n head: {_WEBP!r}\ntotal 150958", "a.\\x94H$"),
+    "a PNG's header": (f"first bytes: {_PNG!r}", "IHDR\\x00\\x00\\x02X"),
+}
+KEY_BYTES = bytes(range(0x9f, 0xbf))  # 32 bytes no text has
+NOT_IN_BYTES = {
+    "a key's bytes, guessed whole": (f"x = {KEY_BYTES!r}", repr(KEY_BYTES)[2:-1]),
+    "a piece of a key named so": (f"key = {KEY_BYTES!r}", repr(KEY_BYTES)[2:30]),
+    "a piece of an AES key": (f"AES key: {KEY_BYTES!r}", repr(KEY_BYTES)[2:30]),
+    "a password in text bytes": ("print(b'user=admin;pass=Xk9mQ2vL7pZw;')", "Xk9mQ2vL7pZw"),
+}
+
+
+@pytest.mark.parametrize("form", ["as printed", "JSON"])
+@pytest.mark.parametrize("name", IN_BYTES)
+def test_a_piece_of_a_files_bytes_printed_is_no_secret(rules, name, form):
+    import json
+
+    text, piece = IN_BYTES[name]
+    text = json.dumps({"output": text}) if form == "JSON" else text
+    piece = json.dumps(piece)[1:-1] if form == "JSON" else piece
+    assert Pipeline(rules, _FakePF(_guess(text, piece)), pii=False).detect(text) == []
+
+
+@pytest.mark.parametrize("name", NOT_IN_BYTES)
+def test_a_keys_bytes_and_a_secret_in_text_bytes_are_still_masked(rules, name):
+    text, piece = NOT_IN_BYTES[name]
+    got = values(text, Pipeline(rules, _FakePF(_guess(text, piece)), pii=False).detect(text))
+    assert any(g.lstrip("\\") == piece.lstrip("\\") for g in got), got  # a piece's first backslash may go (is_escaped_text)
+
+
+# A guess inside a path's folder name, with no slash near it (srv-01 on Claude Code over DeepSeek, Dec 2: the
+# model took `ng-f6k2…0000gn-T` of Claude Code's `/tmp/claude-501/-private-var-folders-ng-f6k2…-T-keepmum-e2e-…`
+# for a secret, and keepmum masked the temp folder's id in every path after).
+TEMP_ID = "f6k2b2nj0k92xndsgmh6bqrh0000gn"
+PATHS_WITH_A_GUESS = {
+    "Claude Code's folder for a path": (f"/tmp/claude-501/-private-var-folders-ng-{TEMP_ID}-T-keepmum-e2e-srxn-uph-w-ws/c47/tasks",
+                                        f"ng-{TEMP_ID}-T"),
+    "its projects folder": (f"/Users/alex/.claude/projects/-private-var-folders-ng-{TEMP_ID}-T-app/0a1b.jsonl", TEMP_ID),
+    "a build folder": ("/Users/alex/Library/Developer/Xcode/DerivedData/App-bqrhXk9mQ2vL7pZwfgnz/Build", "bqrhXk9mQ2vL7pZwfgnz"),
+    "a cache folder": ("/var/tmp/build-Xk9mQ2vL7pZwR4tY-cache/out.o", "Xk9mQ2vL7pZwR4tY"),
+}
+PATH_WRITTEN = {
+    "a listing": lambda p: f"drwxr-xr-x  3 alex staff  96 Dec  2 10:00 {p}\n",
+    "a sandbox's json": lambda p: f'{{"read":{{"denyOnly":["/private/tmp/claude","{p}","/etc/hosts"]}}}}',
+    "prose": lambda p: f"Output is written to {p} for now.",
+}
+
+
+@pytest.mark.parametrize("form", PATH_WRITTEN)
+@pytest.mark.parametrize("name", PATHS_WITH_A_GUESS)
+def test_a_guess_inside_a_paths_folder_name_is_no_secret(rules, name, form):
+    path, piece = PATHS_WITH_A_GUESS[name]
+    text = PATH_WRITTEN[form](path)
+    assert Pipeline(rules, _FakePF(_guess(text, piece)), pii=False).detect(text) == []
+
+
+def test_a_key_in_a_path_is_still_masked_and_a_guess_after_one_is_judged_alone(rules):
+    tok = "ghp_" + "6TzJ7vdMTJmVIR0kiTOK1Fi6mP2TuhaaGwUc"
+    text = f"cp /tmp/{tok}.txt . && echo Xk9mQ2vL7pZwR4tYcN8b"
+    got = values(text, Pipeline(rules, _FakePF(_guess(text, "Xk9mQ2vL7pZwR4tYcN8b")), pii=False).detect(text))
+    assert tok in got and "Xk9mQ2vL7pZwR4tYcN8b" in got, got
+
+
+# The ids an agent or a model's API gives its own objects, which agents print as they work (wf-01 on
+# opencode over DeepSeek, Dec 2: `Image job image_237ab5438001fS6zfNcrH7q8Hh started`, masked as a secret).
+AGENT_IDS = {
+    "opencode image job": "image_237ab5438001fS6zfNcrH7q8Hh",
+    "opencode session": "ses_237ab5438001fS6zfNcrH7q8Hh",
+    "opencode session, newest first": "ses_dc854abc7ffeAb3dE5fG7hJ9kL",
+    "opencode message": "msg_237ab5440002Qw8RtYuI9oPa1s",
+    "opencode part": "prt_237ab5440003Zx7CvBnM2kLp9q",
+    "Anthropic message": "msg_01XFDUDYJgAACzvnptvVoYEL",
+    "Anthropic batch": "msgbatch_01HkcTjaV5uDC8jWR4ZsDV8d",
+    "Anthropic file": "file_011CNha8iCJcU1wXNR6q4V8w",
+    "Anthropic server tool": "srvtoolu_01WYG3ziw53XMcoyKL4XcZmE",
+    "OpenAI chat": "chatcmpl-B9MHDbslfkBeAs8l4bebGdFOJ6PeG",
+    "OpenAI assistant": "asst_abc123XyZ789QwErTy",
+    "OpenAI thread": "thread_abc123XyZ789QwErTyUi",
+    "OpenAI run": "run_Kq7vB2xLm9PzR4tWcN8yHd3s",
+    "OpenAI file": "file-BK7bzQj3FfZFXr7DbL6xJwfo",
+}
+ID_WRITTEN = {
+    "prose": lambda v: f"Image job {v} started in the background.",
+    "json": lambda v: f'{{"id": "{v}", "status": "completed"}}',
+    "a tool's output": lambda v: f"=== created ===\nid: {v}\n",
+}
+
+
+@pytest.mark.parametrize("form", ID_WRITTEN)
+@pytest.mark.parametrize("name", AGENT_IDS)
+def test_an_agents_or_an_apis_object_id_is_no_secret(rules, name, form):
+    value = AGENT_IDS[name]
+    text = ID_WRITTEN[form](value)
+    for piece in (value, value[value.index("_" if "_" in value else "-"):]):  # the model began one at its `-`
+        assert values(text, Pipeline(rules, _FakePF(_guess(text, piece)), pii=False).detect(text)) == [], piece
+
+
+# Keys of formats no rule knows, in the same shapes: still guesses, still masked.
+NOT_IDS = {
+    "a key with a noun-like prefix": "pplx-" + "Xk9mQ2vL7pZwR4tYcN8bHd3sF6gJ1aE5uI0oKqWxVzMnB",
+    "a session's token": "sess-" + "Xk9mQ2vL7pZwR4tYcN8bHd3sF6gJ1aE5",
+    "a session in opencode's shape": "session_" + "237ab5438001fS6zfNcrH7q8Hh",
+    "a key in opencode's shape": "key_" + "237ab5438001fS6zfNcrH7q8Hh",
+    "a token in opencode's shape": "token_" + "237ab5438001fS6zfNcrH7q8Hh",
+    "random after a word": "image_" + "Xk9mQ2vL7pZwR4tYcN8bHd3sF6",
+}
+
+
+@pytest.mark.parametrize("name", NOT_IDS)
+def test_a_key_shaped_like_an_id_is_still_masked(rules, name):
+    value = NOT_IDS[name]
+    text = f"export APP_CRED={value}\n"
+    assert value in values(text, Pipeline(rules, _FakePF(_guess(text, value)), pii=False).detect(text))
+
+
 @pytest.mark.parametrize("text, piece, kind", [
     ("drwxr-xr-x  3 yoga staff  96 Nov 18 18:01 .codex", ".codex", "PERSON"),
     ("- Gmail (gmail@openai-curated-remote)", "gmail@openai-curated-remote", "EMAIL"),
@@ -786,6 +906,83 @@ def test_personal_data_guesses_are_cut_or_dropped(rules, text, piece, kind, kept
     pf = _FakePF([Span(text.index(piece), text.index(piece) + len(piece), kind, 0.9, "pf-serve")])
     got = values(text, Pipeline(rules, pf, pii=True).detect(text))
     assert (kept in got and piece not in [g for g in got if g != kept]) if kept else not any(piece in g for g in got)
+
+
+# What a script joins a name and its address with, which the model began the address at (data-01 on Claude Code
+# over DeepSeek, Dec 2: `Margaret Thornbury~margaret.thornbury@gmail.com`, `~margaret.thornbury` went as the address).
+JOINERS = ["~", "|", ";", "=", "^", ":", "#"]  # not `+`: `Thornbury+margaret.thornbury@gmail.com` is an address, plus addressing
+
+
+@pytest.mark.parametrize("joiner", JOINERS)
+def test_an_address_starts_after_the_mark_joining_it_to_its_name(rules, joiner):
+    text = f"      4 Margaret Thornbury{joiner}margaret.thornbury@gmail.com\n      2 Daniel Okafor{joiner}d@x.io"
+    guess = f"{joiner}margaret.thornbury@gmail.com"
+    at = text.index(guess)
+    got = values(text, Pipeline(rules, _FakePF([Span(at, at + len(guess), "EMAIL", 0.9, "pf-serve")]), pii=True).detect(text))
+    assert "margaret.thornbury@gmail.com" in got and guess not in got, got
+
+
+# A counted listing's count before a name or an address, which the model took into it (data-01 on Claude Code
+# over DeepSeek, Dec 2: `uniq -c` printed `      4 Margaret Thornbury`, an ADDRESS to the model). The last
+# is no listing: an address alone keeps its number.
+COUNTED = {
+    "uniq -c": ("      4 Margaret Thornbury\n      2 Daniel Okafor\n", "4 Margaret Thornbury", "Margaret Thornbury"),
+    "uniq -c, json text": ("      4 Margaret Thornbury\\n      2 Daniel Okafor\\n", "4 Margaret Thornbury", "Margaret Thornbury"),
+    "a later line": ("      4 Daniel Okafor\n     12 Priya Raman\n", "12 Priya Raman", "Priya Raman"),
+    "wc -l": ("   12 Priya Raman.txt\n    3 Tom Weller.txt\n   15 total", "12 Priya Raman", "Priya Raman"),
+    "an address alone": ("  4 Privet Drive, Little Whinging", "4 Privet Drive, Little Whinging", "4 Privet Drive, Little Whinging"),
+}
+# A count, or a place in a list, before or after a person's name, in no listing `uniq -c` makes: no name has a
+# number for a word (data-01 on pi over DeepSeek, Dec 2: awk's `print count[k], k` sorted, `2 Dev Patel` went
+# as the name). An address's may be its house's number, so these are a name's only.
+COUNTED_NAMES = {
+    "awk, sorted": ("4 Margaret Thornbury\n2 Sofia Marchetti\n2 Dev Patel\n", "2 Dev Patel", "Dev Patel"),
+    "awk, json text": ("4 Margaret Thornbury\\n2 Dev Patel\\n", "2 Dev Patel", "Dev Patel"),
+    "a tab, json text": ("4\\tMargaret Thornbury\\n2\\tDev Patel\\n", "2\\tDev Patel", "Dev Patel"),
+    "numbered": ("Top customers:\n1. Margaret Thornbury\n2. Dev Patel\n", "2. Dev Patel", "Dev Patel"),
+    "in brackets": ("(1) Margaret Thornbury (2) Dev Patel", "(2) Dev Patel", "Dev Patel"),
+    "a hash": ("#2 Dev Patel, 2 tickets", "#2 Dev Patel", "Dev Patel"),
+    "after, with a colon": ("Dev Patel: 2\nSofia Marchetti: 2", "Dev Patel: 2", "Dev Patel"),
+    "after, in brackets": ("Margaret Thornbury (4), Dev Patel (2)", "Dev Patel (2)", "Dev Patel"),
+    "after, a tab": ("Dev Patel\t2\n", "Dev Patel\t2", "Dev Patel"),
+    "times": ("x2 Dev Patel", "x2 Dev Patel", "Dev Patel"),
+    "lowercase, counted": ("2 dev patel\n4 margaret thornbury", "2 dev patel", "dev patel"),
+}
+
+
+@pytest.mark.parametrize("kind", ["ADDRESS", "PERSON"])
+@pytest.mark.parametrize("case", [*COUNTED, *COUNTED_NAMES])
+def test_a_counted_listings_count_is_no_part_of_a_name(rules, case, kind):
+    text, guess, kept = COUNTED.get(case) or COUNTED_NAMES[case]
+    if kind == "PERSON" and case == "an address alone" or kind == "ADDRESS" and case in COUNTED_NAMES:
+        return
+    at = text.index(guess)
+    got = values(text, Pipeline(rules, _FakePF([Span(at, at + len(guess), kind, 0.9, "pf-serve")]), pii=True).detect(text))
+    assert kept in got and (guess == kept or guess not in got), got
+
+
+# Names with a secret's keyword in them: what they hold is about the secret (its state, age, rules, where it
+# is), or is the secret. `ACCESS_KEY_STATUS=Active` in a Terraform state's summary was masked as the key
+# (cloud-01 on Codex over DeepSeek, Dec 2). Each in an .env, YAML, JSON, a shell export and Python.
+ABOUT_A_SECRET = ["ACCESS_KEY_STATUS", "tokenExpiresAt", "PASSWORD_MIN_LENGTH", "api_key_header", "TOKEN_TYPE",
+                  "SECRET_NAME", "PASSWORD_FILE", "client_secret_expiry", "KEY_ROTATION", "token.ttl"]
+A_SECRET = ["JWT_SECRET", "DB_PASSWORD", "SECRET_KEY_BASE", "API_KEY_PROD", "PASSWORD_HASH", "AWS_SECRET_ACCESS_KEY",
+            "githubToken", "KEYCLOAK_SECRET", "token"]
+NAME_WRITTEN = {
+    ".env": lambda k, v: f"{k}={v}\n",
+    "yaml": lambda k, v: f"auth:\n  {k}: {v}\n",
+    "json": lambda k, v: f'{{"{k}": "{v}"}}',
+    "export": lambda k, v: f"export {k}='{v}'",
+    "python": lambda k, v: f'{k} = "{v}"',
+}
+
+
+@pytest.mark.parametrize("written", NAME_WRITTEN)
+@pytest.mark.parametrize("name", ABOUT_A_SECRET + A_SECRET)
+def test_a_name_about_a_secret_holds_no_secret(rules, name, written):
+    value = "Butterfly9Kq"
+    text = NAME_WRITTEN[written](name, value)
+    assert (value in values(text, rules.detect(text))) == (name in A_SECRET), text
 
 
 # An address the model ended inside a word, and the address it is part of. A city and district alone is no
@@ -1281,3 +1478,87 @@ def test_a_value_ends_at_an_escaped_line_break_before_a_lines_start(rules, after
     for got, want in ((f'"output":"x.py:10:  api_key = {value}\\n{after}\\n"', [value]),
                       (f'"output":"x.py:10:  api_key = STRIPE_KEY\\n{after}\\n"', [])):
         assert values(got, rules.detect(got)) == want, got
+
+
+# How a listing puts a run of printable bytes on its line (wf-01 on deepseek-v4-pro, Dec 2: opencode's
+# model printed them from a script, `print(' str:', s)`): bare, after its offset, after a line number.
+GUTTERS = {
+    "bare": lambda i, at: "",
+    "str:": lambda i, at: " str: ",
+    "strings -t x": lambda i, at: f"{at:7x} ",
+    "strings -t d": lambda i, at: f"{at:7d} ",
+    "cat -n": lambda i, at: f"{i + 1:6d}\t",
+    "a script's label and offset": lambda i, at: f"string at {at + 150000} ",  # wf-01 on pi over DeepSeek, Dec 2
+}
+
+
+def _strings(seed: int, gutter: str = "bare", literal: bool = False) -> str:
+    """What `strings -n 4` prints of random data (a picture's, a compressed file's), in a GUTTERS listing;
+    each run as Python prints its bytes, `b'L$?_)Z'`, if literal (wf-01 on pi over DeepSeek, Dec 2)."""
+    import random
+    import re
+
+    data = random.Random(seed).randbytes(40000)
+    return "\n".join(GUTTERS[gutter](i, m.start()) + (repr(m.group()) if literal else m.group().decode())
+                     for i, m in enumerate(re.finditer(rb"[\x20-\x7e]{4,}", data)))
+    # all of them: a run of 8 or more is rare, so the table takes every one there is
+
+
+class _EveryLine:
+    """The model as it read `strings` of a picture (wf-01 on deepseek-v4-pro, Dec 2): a SECRET on every
+    run without a space in it that ends its line, a line break escaped in JSON text (`\\n`) one too."""
+
+    def detect(self, text):
+        import re
+
+        return [Span(m.start(), m.end(), "SECRET", 0.9, "pf-serve")
+                for m in re.finditer(r'(?:(?<=\\n)|(?<!\S))(?:(?!\\n)\S){4,}(?=\\n|\n|"?$)', text)]
+
+
+def _long_runs(text: str) -> list[str]:
+    return [ln for ln in (ln.split(" ")[-1].split("\t")[-1].removeprefix("b'").removesuffix("'") for ln in text.split("\n"))
+            if 8 <= len(ln) <= 16]
+
+
+NOISE = [(seed, gutter, form) for seed in range(6) for gutter in GUTTERS for form in ("as printed", "JSON", "bytes", "bytes, JSON")]
+
+
+@pytest.mark.parametrize("seed, gutter, form", NOISE)
+def test_a_run_of_printable_bytes_among_a_binary_files_is_no_secret(rules, seed, gutter, form):
+    """wf-01 on deepseek-v4-pro (Dec 2): `strings -n 4 photos/banner.png`, and the model took `DIrkQv}@`,
+    a run of 8 printable bytes among shorter ones, for a secret: in a case with nothing to mask. On
+    opencode the same, from its script's `print(' str:', s)`: what follows a listing's gutter is judged."""
+    import json
+
+    text = _strings(seed, gutter, literal=form.startswith("bytes"))
+    assert _long_runs(text), "the table needs a run of 8 or more"
+    text = json.dumps({"output": text}) if form.endswith("JSON") else text
+    masked = [text[s.start:s.end] for s in Pipeline(rules, _EveryLine()).detect(text)]
+    assert masked == [], masked
+
+
+SECRET_LISTS = {
+    # A list of secrets is of the length they were made with, 8 or more: each is masked.
+    "passwords": "\n".join(f"Xk9$mQ{i}vL7pZw" for i in range(14)),
+    "recovery codes": "\n".join(f"{i:02d}a7f-k3q9{i % 10}" for i in range(16)),
+    "short passwords": "\n".join(f"q{i}#Lx%{i}Wp" for i in range(14)),
+    # The same behind a gutter: each still masked, the gutter not.
+    "passwords by user": "\n".join(f"user{i} pass: Xk9$mQ{i}vL7pZw" for i in range(14)),
+    "numbered recovery codes": "\n".join(f"{i + 1:3d}. {i:02d}a7f-k3q9{i % 10}" for i in range(16)),
+    "short passwords, cat -n": "\n".join(f"{i + 1:6d}\tq{i}#Lx%{i}Wp" for i in range(14)),
+    "passwords as bytes": "\n".join(f"string at {i * 40} b'q{i}#Lx%{i}Wp'" for i in range(14)),
+}
+
+
+@pytest.mark.parametrize("name", SECRET_LISTS)
+def test_a_list_of_secrets_one_a_line_is_masked(rules, name):
+    text = SECRET_LISTS[name]
+    masked = [text[s.start:s.end] for s in Pipeline(rules, _EveryLine()).detect(text)]
+    assert [m.rstrip("'") for m in masked] == [ln.split(" ")[-1].split("\t")[-1].rstrip("'") for ln in text.split("\n")]
+
+
+def test_a_long_run_among_noise_and_a_secret_among_prose_are_still_guesses_kept(rules):
+    noise = _strings(1)
+    text = noise + "\nQ7v$Lr2#Xp9!Mz4@K\n" + noise  # 17 characters: never chance
+    masked = [text[s.start:s.end] for s in Pipeline(rules, _EveryLine()).detect(text)]
+    assert "Q7v$Lr2#Xp9!Mz4@K" in masked

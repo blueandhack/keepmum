@@ -282,10 +282,13 @@ _SYSTEM_PATH = re.compile(r"(?:(?<=file://)|(?<![\w.~/:-]))(?:~|/(?:Users|privat
 
 
 def in_system_path(text: str, start: int, end: int) -> bool:
-    """text[start:end] lies inside an absolute file-system path (_SYSTEM_PATH)."""
-    if "/" not in text[max(0, start - 1):end + 1]:
-        return False
+    """text[start:end] lies inside an absolute file-system path (_SYSTEM_PATH), wherever in it: between
+    its slashes, or inside a folder's name with none near (Claude Code names a folder for the path it
+    works in, `/tmp/claude-501/-private-var-folders-ng-f6k2…0000gn-T-keepmum-e2e-…/`, and the model took
+    `ng-f6k2…0000gn-T` for a secret: srv-01 on Claude Code over DeepSeek, Dec 2)."""
     begin = max(0, text.rfind(" ", 0, start), text.rfind("\n", 0, start))  # the token the path is in
+    if "/" not in text[begin:start + 1]:
+        return False
     for m in _SYSTEM_PATH.finditer(text, begin):
         if m.start() > start:
             return False
@@ -358,8 +361,18 @@ _LABELED_DIGEST = re.compile(r"(?:sha(?:1|256|384|512)-|h1:)[A-Za-z0-9+/]+={0,2}
 # debug-01). Never a key's prefix (sk_, rk_, whsec_), which their own rules mask. A model's tool call
 # too: `call_00_KLE4FTmTDYkkaIIxOkFS2956` (DeepSeek's, in Codex's CODEX_TOOL_CALL_ID: fe-01, Nov 30),
 # OpenAI's `call_…`, Anthropic's `toolu_…`.
+# The ids an agent or a model's API gives its own objects, which agents print as they work: Anthropic's
+# (`msg_01XFDUDYJgAACzvnptvVoYEL`, `msgbatch_…`, `file_011CNha8…`), OpenAI's (`chatcmpl-B9MH…`, `asst_…`,
+# `thread_…`, `run_…`, `file-BK7b…`), and opencode's, any noun then a time in 12 hex digits and 14 random
+# characters (`image_237ab5438001fS6zfNcrH7q8Hh`, an image job's: wf-01 on opencode over DeepSeek, Dec 2;
+# `ses_`, `msg_`, `prt_`), a shape a random token has once in ten million. No session's noun (`sess-…` was
+# ChatGPT's login), and no prefix a key has: a key of a format no rule knows still goes as a guess.
 _OBJECT_ID = re.compile(r"(?:ord|cus|ch|pi|pm|in|il|ii|sub|si|prod|price|evt|req|acct|txn|re|po|src|card|seti|"
-                        r"cs|usr|org|prj|inv|item|sku|cart|ship)_[A-Za-z0-9]{2,32}|(?:call(?:_\d{2})?|toolu)_[A-Za-z0-9]{8,40}")
+                        r"cs|usr|org|prj|inv|item|sku|cart|ship)_[A-Za-z0-9]{2,32}|(?:call(?:_\d{2})?|toolu)_[A-Za-z0-9]{8,40}"
+                        r"|(?:msg|msgbatch|srvtoolu|mcptoolu|file|resp|asst|thread|run|step|batch|vs|ftjob)_[A-Za-z0-9]{8,64}"
+                        r"|(?:chatcmpl|file|ftjob|batch)-[A-Za-z0-9]{8,64}"
+                        r"|(?!(?:sk|pk|rk|key|keys|tok|token|secret|pass|pwd|auth|api|apikey|access|bearer|cred|sess|session)_)"
+                        r"[a-z]{2,12}_[0-9a-f]{12}[0-9A-Za-z]{14}")
 # An environment variable that names a terminal's or an agent's session, not a login: TERM_SESSION_ID
 # (macOS Terminal), XDG_SESSION_ID, CODEX_SESSION_ID (fe-01 on DeepSeek, Nov 30: `env` of a command
 # Codex ran). A bare SESSION_ID, or a cookie (`sessionid=`), is still masked.
@@ -462,6 +475,17 @@ def is_object_id(value: str) -> bool:
     return bool(_OBJECT_ID.fullmatch(value))
 
 
+def in_object_id(text: str, start: int, end: int) -> bool:
+    """text[start:end] is in an object's id, from where the guess began: the model took OpenAI's
+    `file-BK7b…` from its `-`."""
+    a, b = start, end
+    while a > 0 and (text[a - 1].isalnum() or text[a - 1] in "_-"):
+        a -= 1
+    while b < len(text) and (text[b].isalnum() or text[b] in "_-"):
+        b += 1
+    return (a, b) != (start, end) and is_object_id(text[a:b])
+
+
 def is_bare_hash(text: str, start: int, end: int) -> bool:
     """text[start:end] is hex of a hash's length (a commit, a digest, a transaction or block hash
     written 0x…) with no secret word in the 40 characters before it: hex named a key is one (Nov 18)."""
@@ -539,15 +563,129 @@ def public_shape(text: str, start: int, end: int) -> bool:
     value = text[start:end]
     return (is_file_name(text, start, end) or is_path(value) or in_issued_link(text, start, end)
             or in_system_path(text, start + _tag_end(value), end) or in_encoded_file(text, start, end) or is_pin(value) or is_bare_hash(text, start, end) or is_package_ref(value)
-            or is_constant_name(value) or is_labeled_digest(value) or is_object_id(value) or is_hostname(value)
+            or is_constant_name(value) or is_labeled_digest(value) or is_object_id(value) or in_object_id(text, start, end)
+            or is_hostname(value)
             or in_labeled_digest(text, start, end) or in_hostname(text, start, end) or is_regex(value)
             or is_reference(value) or is_markup(value) or in_path_token(text, start, end) or is_dotfile(value)
             or is_time(value) or is_process_tag(value) or is_escaped_text(value) or is_pem_armor(value)
-            or in_ssh_public_key(text, start, end)
+            or in_ssh_public_key(text, start, end) or in_binary_noise(text, start, end) or in_binary_bytes(text, start, end)
             # A word: `contexts`, a YAML key; `HttpOnly` (cloud-01, debug-01). Not a token made of letters,
             # which has capitals all through it.
             or value.isalpha() and len(value) <= 16 and sum(c.isupper() for c in value) <= 2
             or after_nonce(text, start, end))
+
+
+# What `strings` prints of a picture, a compressed file: runs of printable bytes from random data, one a
+# line, mostly as short as it lets through (`-n 4`), the odd one longer by chance. The model took one of
+# 8, `DIrkQv}@`, for a secret, among 27 shorter it also took (wf-01 on deepseek-v4-pro, Dec 2). A secret has
+# a length it was made with: a list of passwords or recovery codes is of 8 characters or more a line.
+_NOISE_LINE = re.compile(r"(?:\\r)?\\n|\r?\n|\r")
+_A_WORD = re.compile(r"[a-z]{4}")
+_JSON_ESCAPE = re.compile(r"\\(.)")
+_JSON_OPENER = re.compile(r'.*[:\[,{]\s*"')
+
+
+def _unescaped(text: str) -> str:
+    """JSON text's escapes read, but a byte's stays an escape (backslash, x, two hex digits): one byte to _shown."""
+    return _JSON_ESCAPE.sub(lambda m: "\t" if m[1] == "t" else "\\x" if m[1] == "x" else m[1], text)
+
+
+# A run printed as a literal: Python's `b'L$?_)Z'` for each run a script found (wf-01 on pi over DeepSeek, Dec 2).
+_A_LITERAL = re.compile(r"""[bB]?(['"])(.*)\1""")
+_AN_ESCAPE = re.compile(r"\\x[0-9a-fA-F]{2}|\\.")
+
+
+def _shown(text: str) -> str:
+    """What a run printed as a literal is: its quotes and `b` off, each escape one byte."""
+    m = _A_LITERAL.fullmatch(text)
+    return _AN_ESCAPE.sub("\0", m[2] if m else text)
+
+
+NOISE_MAX = 16  # a longer run of printable bytes is all but never chance (0.37 ** 17)
+NOISE_NEIGHBOURS = 10  # lines around the guess, at least, to judge them by
+GUTTER_MAX = 32  # a listing's gutter: an offset, a label, a line number (`string at 150536 `: wf-01 on pi, Dec 2)
+
+
+# A secret's word before a literal: what it holds is the secret, even in random bytes (`key = b'\x9f…'`).
+_SECRET_BEFORE = re.compile(r"(?i)(?:key|token|secret|passw|pwd|auth|cred|salt|seed|nonce|cookie|session)[\w\]\[\"']*\W{0,4}$")
+
+
+def in_binary_bytes(text: str, start: int, end: int) -> bool:
+    """text[start:end] is a short piece of a bytes literal that is mostly bytes no text has: a file's header
+    printed by a script (`head: b'\\x10\\xed\\t\\x9d\\x01*…'`, where the model took `a.\\x94H$` for a secret:
+    wf-01 on pi over DeepSeek, Dec 2). A third of the literal at most, and no secret's word before it: a
+    key's random bytes printed so, guessed whole or named a key, stay masked (is_escaped_text)."""
+    lo = max(text.rfind("b'", max(0, start - 4000), start + 2), text.rfind('b"', max(0, start - 4000), start + 2))
+    if lo < 0 or "\n" in text[lo:start]:
+        return False
+    quote = text[lo + 1]
+    if re.search(rf"(?<!\\){re.escape(quote)}", text[lo + 2:start]):
+        return False  # that literal closed before the guess
+    close = lo + 2
+    while close < len(text) and close - lo < 8000:
+        if text[close] == quote and text[close - 1] != "\\":
+            break
+        close += 1
+    else:
+        return False
+    if close < end or _SECRET_BEFORE.search(text[max(0, lo - 40):lo]):
+        return False
+    inner = text[lo + 2:close]
+    escapes = len(re.findall(r"\\+x[0-9a-fA-F]{2}", inner))
+    size = len(re.sub(r"\\+x[0-9a-fA-F]{2}|\\+.", "\0", inner))
+    piece = len(re.sub(r"\\+x[0-9a-fA-F]{2}|\\+.", "\0", text[start:end]))
+    return 2 * escapes >= size and size >= 3 * piece
+
+
+def _gutter(gutter: str) -> re.Pattern:
+    """The gutter a listing puts before each line's text, as it reads on any of its lines: its numbers and
+    offsets any others (`   1a2b `, `    fea `, `cat -n`'s), its spaces any number of them, the rest as
+    written (`str: `)."""
+    parts = re.split(r"(\b[0-9a-fA-F]+\b|[0-9a-fA-F]*[0-9][0-9a-fA-F]*|\s+)", gutter)
+    return re.compile("".join(re.escape(p) if i % 2 == 0 else r"\s+" if p[0].isspace() else "[0-9a-fA-F]+"
+                              for i, p in enumerate(parts)))
+
+
+def in_binary_noise(text: str, start: int, end: int) -> bool:
+    """text[start:end] is a run of printable bytes among a binary file's, one a line (`strings`): the
+    whole of a short line, among NOISE_NEIGHBOURS lines or more, most of them short and wordless too,
+    of a median length under 8. A listing may put a gutter before each run (`strings -t x`'s offsets, a
+    script's `print(' str:', s)`): when the lines around share the run's, what follows it is judged."""
+    value = text[start:end]
+    if len(value) > NOISE_MAX or any(c.isspace() for c in value):
+        return False
+    lo, hi = max(0, start - 600), min(len(text), end + 600)
+    lines, own, at = [], None, lo
+    for m in [*_NOISE_LINE.finditer(text, lo, hi), None]:
+        stop = m.start() if m else hi
+        if at <= start < stop + 1 and own is None:
+            own = len(lines)
+        lines.append(_unescaped(text[at:stop]).strip())
+        at = m.end() if m else hi
+    # Its line, but for a gutter the lines around it share, up to a space before it.
+    line, value = (lines[own] if own is not None else ""), _unescaped(value)
+    at = line.find(value)
+    if at < 0:
+        return False
+    near = [ln for ln in lines[max(0, own - 12):own] + lines[own + 1:own + 13] if ln]
+    # The first line of a JSON string's text starts after its field's name: `{"output": "     28 b'7Cn…'`.
+    if opener := _JSON_OPENER.match(line[:at]):
+        cut = len(line) - len(line[opener.end():].lstrip())
+        line, at = line[cut:], at - cut
+    at = max((i + 1 for i, c in enumerate(line[:at]) if c.isspace()), default=0)
+    if at:
+        shared = [m for m in map(_gutter(line[:at]).match, near) if m]
+        if at <= GUTTER_MAX and len(shared) >= 0.8 * len(near):
+            line, near = line[at:], [b for m in shared if (b := m.string[m.end():].strip())]
+        elif at > 2:  # a prefix of its own, not the listing's: no run of bytes
+            return False
+    line, value, near = _shown(line), _shown(re.sub(r"""^[bB]?['"]|['"]$""", "", value)), [_shown(ln) for ln in near]
+    # A piece of its line will do: the model's guess, cut at a quote the run holds (`^WaL|V"o2`).
+    if value not in line or len(line) > NOISE_MAX or len(near) < NOISE_NEIGHBOURS:
+        return False
+    noise = [ln for ln in near if len(ln) <= NOISE_MAX and not _A_WORD.search(ln)]
+    lengths = sorted(len(ln) for ln in near)
+    return len(noise) >= 0.8 * len(near) and lengths[len(lengths) // 2] < 8
 
 
 # A time of day, as a log or an ISO timestamp writes it: `09:12:03.114Z` (be-01 on DeepSeek, Nov 30).
@@ -736,6 +874,30 @@ _PROSE_WORD = re.compile(r"[A-Z]?[a-z]+(?:[-/][a-z]+)*")
 # command named for a secret starts a sentence (`touch: cannot touch '/etc/passwd': Permission denied`,
 # `passwd: Authentication token manipulation error`; srv-01 on opencode, Dec 1).
 _PROSE_NEXT = re.compile(r" (?:[a-z]|[-+*/%|&] )")
+# A name whose word after its secret's keyword says what about the secret it holds: its state, its age, its
+# rules, where it is or goes. `ACCESS_KEY_STATUS=Active` in a Terraform state's summary was masked as the
+# key (cloud-01 on Codex over DeepSeek, Dec 2). `SECRET_KEY_BASE`, `API_KEY_PROD` hold the secret.
+_SECRET_KEYWORD = re.compile(r"(?i)passw(?:or)?d|pwd|passphrase|secret|token|key|credentials?")
+_ABOUT_THE_SECRET = frozenset("""status state enabled disabled active expiry expires expiration expired ttl
+lifetime age created updated rotated rotation last length len min max minimum maximum count policy type kind
+format algorithm alg header prefix name names file path dir url uri endpoint issuer audience scope scopes
+provider mode version id ids""".split())
+
+
+def about_the_secret(key: str) -> bool:
+    """`key`, an assignment's name with a secret's keyword in it, names something about the secret, not the
+    secret: the first word after its last keyword is one of _ABOUT_THE_SECRET (`ACCESS_KEY_STATUS`,
+    `tokenExpiresAt`, `PASSWORD_MIN_LENGTH`)."""
+    last = None
+    for last in _SECRET_KEYWORD.finditer(key):
+        pass
+    if last is None:
+        return False
+    rest = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", key[last.end():])
+    words = [w for w in re.split(r"[_.\-]+", rest.lower()) if w]
+    return bool(words) and words[0] in _ABOUT_THE_SECRET
+
+
 _ENTROPY_CANDIDATE = re.compile(r"[A-Za-z0-9+/_-]{20,}={0,2}")
 _URL_TOKEN_START = re.compile(r"[\s\"'`(<\[]")
 _PIECE = re.compile(r"[^/]+={0,2}")
@@ -939,6 +1101,8 @@ class RulesDetector:
                 if rule.scan == "assignment":
                     if src[max(0, m.start("key") - 3):m.start("key")] == "://":
                         continue  # a URL's user and password (https://x-access-token:ghp_…@github.com): the URL rule's (git-01)
+                    if about_the_secret(m.group("key")):
+                        continue
                     start, opening = m.end(), m.group("open") or ""
                     if opening and closes_a_string(src, start - len(opening), opening):
                         continue

@@ -115,6 +115,23 @@ def _plausible_address(value: str) -> bool:
     return value.rstrip("市") not in _PLACES
 
 
+# A counted listing's line: indented, a count, one space (`uniq -c`, `wc -l` of several files).
+_COUNTED = re.compile(r"(?:^|\n|\\n)([ \t]+\d+ )(?=\S)")
+
+
+def _past_count(text: str, a: int, b: int) -> int:
+    """Where a personal-data span starts that the model began at a counted listing's count: `uniq -c` of a
+    customer list printed `      4 Margaret Thornbury`, and the model took `4 Margaret Thornbury` for a
+    street address (data-01 on Claude Code over DeepSeek, Dec 2). Only in a listing, two such lines at
+    least: an address alone at a line's start keeps its number (`  4 Privet Drive`)."""
+    m = _COUNTED.match(text, max(text.rfind("\n", 0, a), text.rfind("\\n", 0, a), 0))
+    if not m or not (m.start(1) <= a < m.end(1)) or m.end(1) >= b:
+        return a
+    if sum(1 for _ in _COUNTED.finditer(text)) < 2:
+        return a
+    return m.end(1)
+
+
 def _to_word_end(text: str, b: int) -> int:
     """The end of the word an address stops inside of. The model ends an address short of its street:
     `北京市西城区` of `北京市西城区金融街15号` (i18n-01 on DeepSeek, Dec 2: the last row of a `cat -A`),
@@ -398,7 +415,10 @@ class Pipeline:
                 continue
             # A reference is not the value (os.environ["STRIPE_SECRET_KEY"], a header's name: rotate-01,
             # debug-01, Nov 18): every filter the rules apply to an assigned value, for the model too.
-            if self.rules and self.rules.looks_like_placeholder(value, "all"):
+            # And without a joiner at its edge: the model took a fake Slack token's tail from its `-`,
+            # `-FAKEfakeFAKEfake…` (self-01 on pi over DeepSeek, Dec 2), and `^fake` is the filter's.
+            if self.rules and (self.rules.looks_like_placeholder(value, "all")
+                               or self.rules.looks_like_placeholder(value.strip("-_"), "all")):
                 continue
             # The model often starts a span partway into an id (".../accounts/e|65d2c19-..."):
             # judge the whole run of hex digits and hyphens around the piece.
@@ -455,6 +475,11 @@ class Pipeline:
                     a += 1
                 while b > a and text[b - 1] in _PII_EDGE:
                     b -= 1
+            # An address starts at a letter, digit or `_`: not at the mark a script joined it to its name
+            # with, `Margaret Thornbury~margaret.thornbury@gmail.com` (data-01 on Claude Code over DeepSeek,
+            # Dec 2: `~margaret.thornbury` went as the address).
+            while a < b and not (text[a].isalnum() or text[a] == "_"):
+                a += 1
         if span.type == "PHONE":  # a number starts at a digit, +, or (: not at the name before it (i18n-01)
             while a < b and not (text[a].isdigit() or text[a] in "+("):
                 a += 1
@@ -483,6 +508,7 @@ class Pipeline:
             a, b = _name_only(text, a, b)
         if span.type == "ADDRESS" and a < b:
             b = _to_word_end(text, b)
+        a = _past_count(text, a, b)
         return Span(a, b, span.type, span.confidence, span.source) if a < b else None
 
     @staticmethod
@@ -556,25 +582,39 @@ def _line_label(text: str, a: int, b: int) -> bool:
     return len(re.findall(rf"(?m)^[ \t]*{word}[ \t]", text)) >= 3
 
 
+# A count or a place in a list, which no name has for a word: `2` (awk's `print n, name` sorted, `uniq -c`),
+# `2.`, `(2)`, `#2`, `2:`, `x2`.
+_COUNT_WORD = re.compile(r"[#(\[]?\d+[.):\]]?|[x×]\d+|\d+[x×]")
+# A word: no space in it, nor a tab or line break escaped in JSON text (`2\tDev Patel`).
+_A_NAME_WORD = re.compile(r"(?:(?!\\[tnr])\S)+")
+
+
 def _name_only(text: str, a: int, b: int) -> tuple[int, int]:
     """A name without the lowercase words the model ran it over: `closed Dev Patel`, a ticket's status
-    and then its customer, printed with spaces (data-01 on DeepSeek, Nov 30). A particle (van, de) is
-    part of the name; a span with no capital or script without case (张伟) is left as it is (a name
-    may be written in lowercase)."""
-    words = list(re.finditer(r"\S+", text[a:b]))
-    if not any(w.group()[:1].isupper() or not w.group().isascii() for w in words):
-        return a, b
+    and then its customer, printed with spaces (data-01 on DeepSeek, Nov 30); nor a count before or after
+    it: `2 Dev Patel`, awk's count of a customer's tickets sorted (data-01 on pi over DeepSeek, Dec 2: the
+    count went with the name, and the model read the listing without it). A particle (van, de) is part of
+    the name; a span with no capital or script without case (张伟) is left as it is (a name may be written
+    in lowercase), but for its counts."""
+    words = list(_A_NAME_WORD.finditer(text, a, b))
+    cased = any(w.group()[:1].isupper() or not w.group().isascii() for w in words)
 
     def stray(w: re.Match) -> bool:
-        word = w.group()
-        return word.isascii() and word.isalpha() and word.islower() and word not in _NAME_PARTICLES
+        word = w.group().rstrip(",;")
+        return bool(_COUNT_WORD.fullmatch(word)) or cased and (
+            word.isascii() and word.isalpha() and word.islower() and word not in _NAME_PARTICLES)
 
     i, j = 0, len(words)
-    while i < j and (stray(words[i]) or i == 0 and _line_label(text, a + words[i].start(), a + words[i].end())):
+    while i < j and (stray(words[i]) or cased and i == 0 and _line_label(text, words[i].start(), words[i].end())):
         i += 1
     while j > i and stray(words[j - 1]):
         j -= 1
-    return (a + words[i].start(), a + words[j - 1].end()) if i < j else (a, b)
+    if i == j:
+        return a, b
+    a, b = words[i].start(), words[j - 1].end()
+    while b > a and text[b - 1] in ",;:":
+        b -= 1
+    return a, b
 
 
 class ModelUnavailable(RuntimeError):
