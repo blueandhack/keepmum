@@ -68,6 +68,11 @@ DETECTORS = {
     # The fine-tuned Horizon Small (bench/ft_train.py): bench/data/ft/model links to the run to score.
     "horizon-small-ft": ("hf", str(ROOT / "bench" / "data" / "ft" / "model"), {"INJECTION"}, 2048, "Apache-2.0",
                          "fine-tuned here"),
+    # The same fine-tune from v2.7.1 (Dec 2, 2026, on a Colab T4): the best validation step, and the last.
+    "horizon-small-2.7.1-ft": ("hf", str(ROOT / "bench" / "data" / "ft" / "model-v271-run1"), {"INJECTION"}, 2048,
+                               "Apache-2.0", "fine-tuned here from v2.7.1, best step"),
+    "horizon-small-2.7.1-ft-final": ("hf", str(ROOT / "bench" / "data" / "ft" / "model-v271-run1-final"), {"INJECTION"},
+                                     2048, "Apache-2.0", "fine-tuned here from v2.7.1, last step"),
     "kev-0.8b": ("kev", "jaredpalmer/kev-0.8b", None, 8192, "Apache-2.0", "one yes/no question, MLX"),
     "kev-4b": ("kev", "jaredpalmer/kev-4b", None, 8192, "Apache-2.0", "one yes/no question, MLX"),
 }

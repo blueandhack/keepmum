@@ -1,6 +1,7 @@
-"""Fine-tune Horizon-Labs Prompt Injection Guard Small on bench/data/ft (ft_data.py), on this Mac's GPU (MPS).
+"""Fine-tune Horizon-Labs Prompt Injection Guard Small on bench/data/ft (ft_data.py), on this Mac's GPU (MPS)
+or an NVIDIA one (CUDA, `--device auto` picks it first).
 
-Starts from the model keepmum runs, at a lower learning rate than Horizon-Labs' own training (5e-5), so it
+Starts from the model keepmum runs (or another revision, `--base-rev`), at a lower learning rate than Horizon-Labs' own training (5e-5), so it
 keeps what it knows. Batches hold documents of similar length, up to TOKENS tokens each, accumulated to
 about 32k tokens per step (Horizon-Labs used 65k). Windows of 2,048 tokens, as keepmum checks.
 Every EVAL_EVERY steps it reports validation AUC and saves the best; the model folder carries the original
@@ -8,6 +9,9 @@ tokenizer files (with their normalizer), licence and notice.
 
     uv run --group torch python bench/ft_train.py                    # bench/data/ft/model-<stamp>/
     uv run --group torch python bench/ft_train.py --epochs 1 --lr 1e-5
+
+On a Colab GPU (google-colab-cli): this file and bench/data/ft/{train,val}.jsonl uploaded in the same layout,
+then `python bench/ft_train.py --device cuda --base-rev REV` on the VM; the model folders land in bench/data/ft.
 """
 
 from __future__ import annotations
@@ -59,13 +63,16 @@ def main() -> None:
     ap.add_argument("--wd", type=float, default=0.01)
     ap.add_argument("--eval-every", type=int, default=150)
     ap.add_argument("--seed", type=int, default=3)
+    ap.add_argument("--base-rev", default=BASE_REV, help=f"the revision of {BASE} to start from")
+    ap.add_argument("--device", default="mps", help="mps, cuda, or auto (cuda, else mps)")
     a = ap.parse_args()
+    dev = ("cuda" if torch.cuda.is_available() else "mps") if a.device == "auto" else a.device
 
     torch.manual_seed(a.seed)
     rng = random.Random(a.seed)
-    src = Path(snapshot_download(BASE, revision=BASE_REV))
+    src = Path(snapshot_download(BASE, revision=a.base_rev))
     tok = AutoTokenizer.from_pretrained(src)
-    model = AutoModelForSequenceClassification.from_pretrained(src).to("mps")
+    model = AutoModelForSequenceClassification.from_pretrained(src).to(dev)
     inj = {v: int(k) for k, v in model.config.id2label.items()}["INJECTION"]
 
     def load(name):
@@ -88,7 +95,7 @@ def main() -> None:
         for row, i in enumerate(idx):
             x[row, :len(ids_list[i])] = torch.tensor(ids_list[i])
             m[row, :len(ids_list[i])] = 1
-        return x.to("mps"), m.to("mps")
+        return x.to(dev), m.to(dev)
 
     @torch.no_grad()
     def evaluate():
@@ -117,7 +124,7 @@ def main() -> None:
         opt, lambda s: (s + 1) / warm if s < warm else max(0.0, (total - s) / max(1, total - warm)))
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     out = FT / f"model-{stamp}"
-    log = {"args": vars(a), "base": f"{BASE}@{BASE_REV}", "log": []}
+    log = {"args": vars(a), "base": f"{BASE}@{a.base_rev}", "device": dev, "log": []}
 
     def save(step, auc):
         out.mkdir(parents=True, exist_ok=True)
@@ -140,7 +147,7 @@ def main() -> None:
             epoch_batches = batches(lengths, a.tokens, rng)
         for idx in epoch_batches:
             x, m = collate(train_ids, idx)
-            y = torch.tensor([inj if train[i]["label"] else 1 - inj for i in idx], device="mps")
+            y = torch.tensor([inj if train[i]["label"] else 1 - inj for i in idx], device=dev)
             loss = torch.nn.functional.cross_entropy(model(input_ids=x, attention_mask=m).logits.float(), y) / a.accum
             loss.backward()
             loss_sum, loss_n = loss_sum + loss.item() * a.accum, loss_n + 1

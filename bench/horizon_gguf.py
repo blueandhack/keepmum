@@ -64,6 +64,11 @@ MODELS = {
     "injection-2.7.1": ("Horizon-Labs/prompt-injection-guard-small", "8fcf1ab82c4c198841e068cdf469e39afbd6043d", "v2.7.1",
                         "Prompt Injection Guard Small", ["SAFE", "INJECTION"],
                         "Apply its tokenizer normalizer before tokenizing (see the model card)."),
+    # The same fine-tune from v2.7.1 (bench/ft_train.py --base-rev): SRC is its local folder.
+    "injection-2.7.1-ft": ("Horizon-Labs/prompt-injection-guard-small", "8fcf1ab82c4c198841e068cdf469e39afbd6043d",
+                           "v2.7.1-km1", "Prompt Injection Guard Small, keepmum fine-tune", ["SAFE", "INJECTION"],
+                           "Apply its tokenizer normalizer before tokenizing (see the model card). Fine-tuned by keepmum on "
+                           "agent tool output (bench/ft_data.py, bench/ft_train.py)."),
     "wolf-small-2.2": ("patronus-studio/wolf-defender-prompt-injection-small", "1e522b77a5ed1e9360feaef583f5a5533fd8278d",
                        "v2.2", "Wolf Defender Prompt Injection Small", ["BENIGN", "INJECTION"], "Logits: benign, injection."),
     "safety": ("Horizon-Labs/content-safety-guard-small", "e2995329cff04dd2d3bcb5f97a02c6bf77d341ef", "v1.2",
@@ -79,7 +84,8 @@ def metadata(model: str) -> dict:
     return {
         "general.name": name, "general.basename": basename, "general.version": version,
         "general.organization": "keepmum" if model.endswith("-ft") else org, "general.quantized_by": "keepmum",
-        "general.description": (f"keepmum's fine-tune of Horizon-Labs' Prompt Injection Guard Small (v2.3), as a GGUF. "
+        "general.description": (f"keepmum's fine-tune of Horizon-Labs' Prompt Injection Guard Small "
+                                 f"({version.partition('-km')[0]}), as a GGUF. "
                                  f"Not made or endorsed by Horizon-Labs. {note}") if model.endswith("-ft") else
                                f"GGUF conversion of {org}'s {name} ({version}). Not made or endorsed by {org}. {note}",
         "general.license": "apache-2.0", "general.license.name": "Apache License 2.0",
