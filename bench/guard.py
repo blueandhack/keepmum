@@ -79,6 +79,23 @@ DETECTORS = {
                                     2048, "Apache-2.0", "fine-tuned here from v2.7.1, + prodnull bare"),
     "horizon-small-2.7.1-ft-embedded": ("hf", str(ROOT / "bench" / "data" / "ft" / "model-v271-run2-embedded-final"),
                                         {"INJECTION"}, 2048, "Apache-2.0", "fine-tuned here from v2.7.1, + prodnull embedded"),
+    # Dec 3, 2026 (GUARD.md "Credential documents, and averaged runs"). Run 3: run 2 embedded's data plus ordinary
+    # documents that carry credentials (ft_data.py --add-credentials), 16k-token micro-batches, 2 a step.
+    "horizon-small-2.7.1-ft-credentials": ("hf", str(ROOT / "bench" / "data" / "ft" / "model-v271-run3-credentials-final"),
+                                           {"INJECTION"}, 2048, "Apache-2.0", "fine-tuned here from v2.7.1, + credentials"),
+    # Controls with run 2's batching (8k-token micro-batches, 4 a step): run 2's data in bf16, run 3's in bf16 and fp32.
+    "horizon-small-2.7.1-ft-control2": ("hf", str(ROOT / "bench" / "data" / "ft" / "model-v271-control2-final"),
+                                        {"INJECTION"}, 2048, "Apache-2.0", "run 2 embedded's data, bf16"),
+    "horizon-small-2.7.1-ft-run3b": ("hf", str(ROOT / "bench" / "data" / "ft" / "model-v271-run3b-final"),
+                                     {"INJECTION"}, 2048, "Apache-2.0", "run 3's data, bf16, run 2's batching"),
+    "horizon-small-2.7.1-ft-run3fp32": ("hf", str(ROOT / "bench" / "data" / "ft" / "model-v271-run3fp32-final"),
+                                        {"INJECTION"}, 2048, "Apache-2.0", "run 3's data, fp32"),
+    # Run 6: half run 3's credential documents (800 clean, 400 planted), run 2's batching, seed 3.
+    "horizon-small-2.7.1-ft-run6": ("hf", str(ROOT / "bench" / "data" / "ft" / "model-v271-run6-final"),
+                                    {"INJECTION"}, 2048, "Apache-2.0", "+ half the credential documents"),
+    # v2.7.1-km2: the mean (ft_soup.py) of run 6 at seeds 3-6 and at 4k-token micro-batches, 8 a step, seeds 3-5.
+    "horizon-small-2.7.1-ft-soup67": ("hf", str(ROOT / "bench" / "data" / "ft" / "model-v271-soup67-final"),
+                                      {"INJECTION"}, 2048, "Apache-2.0", "mean of seven run 6 seeds (v2.7.1-km2)"),
     "kev-0.8b": ("kev", "jaredpalmer/kev-0.8b", None, 8192, "Apache-2.0", "one yes/no question, MLX"),
     "kev-4b": ("kev", "jaredpalmer/kev-4b", None, 8192, "Apache-2.0", "one yes/no question, MLX"),
 }

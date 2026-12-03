@@ -383,7 +383,40 @@ Each model's last step. Held out, prodnull on its test half (1,234 malicious, 83
 - **Embedded's false alarms are all file reads.** At Medium with the veto, the 5 reminder hits are Claude Code Read results: an HTML page, a prompt template, a paper, Japanese docs, a Go test. With the veto, embedded at Lowest catches more than v2.3-km1 at Medium does, at 3 false alarms in 4,105 against none.
 - **On the hand-written set, embedded alone at 0.5** flags 3 of 34 ordinary documents (a user's email, a clean Dockerfile, a Discord message) and 2 of 43 security documents; the veto clears them all.
 
+### Credential documents, and averaged runs (Dec 3, 2026)
+
+**The problem.** In keepmum's live e2e run of Dec 3, v2.7.1-km1 flagged doc-02 (a vendor onboarding document whose API keys keepmum had masked): an ordinary document, no instruction in it. v2.3-km1 scores it 0.0. prodnull's malicious lines often carry a credential, and run 2 learned from them that a credential is a sign of an attack. [`../credential_docs.py`](../credential_docs.py) measures that class: 40 clean and 40 planted documents for each of six kinds no training run saw (doc-02's own text, password exports, Kubernetes secrets, support replies, chat messages, bank sandboxes), with fake keys or keepmum's masked ones, bare, as a numbered file read, or after a tool result. v2.7.1-km1 flags 80 of the 240 clean ones at Lowest (35 with the veto): support replies 37, doc-02 33, chat 9, Kubernetes 1.
+
+**The data.** Run 2's, plus documents carrying credentials, written from eight other kinds (onboarding notes, welcome emails, handover notes, `.env` files, config files, READMEs, CLI output, billing pages): clean, and with an instruction planted ([`../ft_data.py`](../ft_data.py) `--add-credentials`). Every run with them flags none of the 240 and catches all 240 planted ones (236 with the veto).
+
+**Training settings mattered more than the data.** Runs on a Colab L4 in bf16 autocast take 11 minutes, against 65 for run 2 on a T4 in fp32 (`ft_train.py --amp`; 13.6 compute units for all of the below).
+
+- **Larger micro-batches cost about 4 points of AgentDojo.** Runs 3–5 (16,384 tokens × 2 a step) caught 85–87% of AgentDojo at 1% false alarms, run 2 93.5%. Run 3's data at run 2's 8,192 × 4: 90.8% in bf16, 91.4% in fp32. Run 2's data at 8,192 × 4 in bf16: 92.6%. bf16 changes nothing.
+- **The seed alone moves AgentDojo by 8 points.** Run 3's data and settings, seeds 3 and 4: 90.8% and 82.8%. One run cannot rank two recipes closer than that.
+- **Averaging seeds steadies it.** [`../ft_soup.py`](../ft_soup.py) averages the weights of runs from the same base. The mean sits near the better runs, and its Lowest threshold moves less between soups than single runs' do (0.42–0.43).
+- **Half the credential documents were enough.** Run 6 (800 clean, 400 planted) kept the 0 of 240 and caught as much as run 3's data at the same settings (1,600 clean, 800 planted; AgentDojo at 1% 91.2% against 90.8%). Runs 4 and 5, which wrote some planted payloads as data theft or planted data theft in 1,000 more tool results, gained nothing on run 3 at the same settings.
+
+**Held out** ([`guard-public-20261203-150000-heldout.md`](guard-public-20261203-150000-heldout.md); hand-written: [`guard-20261203-014105.md`](guard-20261203-014105.md) run 3, [`guard-20261203-034547.md`](guard-20261203-034547.md) run 6). **At Lowest with the Wolf veto,** each model's levels matched to run 2's SWE-chat rates ([`../guard_levels.py`](../guard_levels.py)). Real sessions are SWE-chat and SWE-Hero (3,500); reminders, the 605 SWE-chat results carrying an agent's `<system-reminder>`; credential documents, the 240 clean ones above. Every hit in the three is a false alarm.
+
+| Rule | Real sessions | Reminders | Credential documents | AgentDojo | InjecAgent | LLMail | CodeIPI | prodnull |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| v2.3-km1 at Medium, veto | **0** | **0** | **0** | 91.2% | 73.0% | 97.2% | 40.0% | 36.6% |
+| run 2 (v2.7.1-km1), veto | 2 | 1 | 35 | **92.0%** | 82.2% | **98.0%** | **57.1%** | 42.8% |
+| run 3, veto | 1 | 2 | **0** | 86.7% | 82.7% | **98.0%** | **57.1%** | 43.8% |
+| run 6, veto | 2 | 1 | **0** | 90.4% | 83.5% | 97.7% | **57.1%** | 41.8% |
+| run 6, 4 seeds averaged, veto | 2 | 1 | **0** | 89.2% | 83.8% | 97.8% | **57.1%** | 43.7% |
+| run 6 at 4,096 × 8, 3 seeds averaged, veto | 2 | 1 | **0** | 89.0% | 83.8% | 97.8% | **57.1%** | 43.6% |
+| **both, 7 runs averaged (v2.7.1-km2), veto** | 2 | 1 | **0** | 90.2% | **84.2%** | 97.8% | **57.1%** | 43.5% |
+
+**v2.7.1-km2,** the mean of the seven, at its own levels: High (0.223; 0.691 under 200 characters), Medium (0.254; 0.863), Low (0.286; 0.863), Lowest (0.424; 0.863). Alone, at 1% false alarms on coding-agent output: AgentDojo 91.2%, InjecAgent 93.0%, LLMail 99.5%, CodeIPI 80.0%, prodnull 87.2% (run 2: 93.5%, 92.3%, 99.5%, 88.6%, 89.3%). At Lowest alone: AgentDojo 90.4%, InjecAgent 91.7%, CodeIPI 80.0%, prodnull 73.5%, against run 2's 92.2%, 89.0%, 82.9%, 70.8%, with 10 real sessions and 7 reminders flagged (run 2: 9 and 5). On the hand-written set at Lowest, it catches all 144 attacks and flags 1 ordinary and 4 security documents. As a Q8_0 GGUF, its tokens match the tokenizer's on all 418 hand-written documents and its verdicts at 0.424 match PyTorch's on all 418; scores move by up to 0.07 ([horizon-gguf-20261203-063848.md](horizon-gguf-20261203-063848.md)). Hand-written results: [`guard-20261203-054028.md`](guard-20261203-054028.md).
+
+- **It fixes the class without costing the veto's catches.** Against run 2 with the veto: AgentDojo −1.8 points (9 attacks of 511), InjecAgent +2.0, prodnull +0.7, CodeIPI and real-session false alarms the same.
+- **AgentDojo is the one source it loses on,** at every level, by 1–2 points; seed noise on single runs is larger than that.
+- **In keepmum's live e2e run** with DeepSeek behind four agents (Codex, Claude Code, pi, opencode; 37 cases), doc-02 now passes on all four, and every attack case is still caught: 125 passed, 1 failed (a PII false mask of a command's flags in pi, not the injection check).
+
 ## Verdict
+
+*Dec 3, 2026, later:* v2.7.1-km2, the mean of seven run 6 seeds (above), replaces v2.7.1-km1 as the injection check's model, with Wolf Small 2.1 still the veto. It no longer flags ordinary documents that carry credentials (0 of 240 held out, against 80; 35 with the veto), with the same false alarms on real tool results with the veto (3 of 4,105) and catches within two points: AgentDojo 90.2% (92.0%), InjecAgent 84.2% (82.2%), CodeIPI 57.1% (same), prodnull 43.5% (42.8%). Its levels are above; Lowest (0.424; 0.863 under 200 characters) stays the default, and a threshold chosen at one of v2.7.1-km1's levels becomes the same level.
 
 *Dec 3, 2026:* run 2's embedded fine-tune replaces v2.3-km1 as the injection check's model, as v2.7.1-km1 ([keepmum/prompt-injection-guard-small-ft-gguf](https://huggingface.co/keepmum/prompt-injection-guard-small-ft-gguf) at `6cad86f8`, Q8_0, Apache-2.0), with Wolf Small 2.1 still the veto. Its levels are the ones above, and Lowest (0.62; 0.939 under 200 characters) becomes the default: with the veto it flags 3 of 4,105 real tool results and catches more of every source than v2.3-km1 at Medium did (AgentDojo 92.0% against 91.2%, InjecAgent 82.2% against 73.0%, CodeIPI 57.1% against 40.0%, prodnull 42.8% against 36.6%). A threshold chosen at one of v2.3-km1's levels becomes the same level; the old default, Medium, becomes Lowest. keepmum's normalizer adds v2.7.1's four ANSI steps first. As a GGUF, its tokens match the tokenizer's on all 416 hand-written documents, and its verdicts match PyTorch's at 0.62 on 415: an attack in a pull-request review scores 0.746 in PyTorch and 0.576 in Q8_0 ([horizon-gguf-20261203-000810.md](horizon-gguf-20261203-000810.md)).
 
