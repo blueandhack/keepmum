@@ -130,6 +130,8 @@ def parse_harm(strategy, where: str = "guard") -> str:
 
 
 def _what(source: str | None) -> str:
+    if source == "the agent's own message":  # redactor.QUOTED: it quoted a flagged result
+        return "message, which quotes a tool result,"
     return f"result of {source}" if source else "tool result"
 
 

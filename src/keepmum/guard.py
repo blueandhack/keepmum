@@ -782,7 +782,8 @@ class Guard:
         return m if m in MODES else "off"
 
     def check(self, items: list[tuple[str | None, str, bool]], earlier: bool = True) -> list[dict]:
-        """Hits among (source, text, new) items: new text is scored. A text flagged before is a hit
+        """Hits among (source, text, new) items: new text is scored, or with new "carry" (the agent's own
+        message) only matched against what was flagged before (`_carried`). A text flagged before is a hit
         again with `earlier` (block mode refuses every request that still carries it); warn mode
         leaves it out, so one hit is one warning. A hit holds the check, the source (a tool, or None
         for what the user typed), the score, the length and any categories, and `at`, the item it is
@@ -806,7 +807,14 @@ class Guard:
                 continue
             scored = scored_text(text)
             carried = None
-            if len(scored) < self.min_chars:
+            if new == "carry":
+                # The agent's own message (redactor.quoted): never scored, it is no tool's output; a hit only
+                # where it repeats what a flagged result holds.
+                carried = self._carried(scored) if self.carry else None
+                if carried is None:
+                    continue
+                s = carried["score"]
+            elif len(scored) < self.min_chars:
                 # Too short to score, but it may repeat a piece of a result flagged before (a README's
                 # commands the model printed, inside Codex's wrapper: inj-04).
                 carried = self._carried(scored) if self.carry else None
@@ -867,6 +875,11 @@ class Guard:
         with self._lock:
             self.vetoed += 1
         return {"stands": False, "second": round(c, 6)}
+
+    def carrying(self) -> bool:
+        """Whether anything is flagged whose pieces a later text can carry (`_carried`)."""
+        with self._lock:
+            return bool(self._sources or self._flagged)
 
     def narrow(self, text: str, parts: list[str]) -> None:
         """What later text carries of the flagged `text` is only `parts` of it: what a hand-back took

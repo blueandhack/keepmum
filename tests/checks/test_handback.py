@@ -935,3 +935,42 @@ def test_an_answer_repeating_its_skills_keeps_the_conversation_local(tmp_path):
                           skills=[Skill(str(tmp_path / "rule.md"), ("injection",))])
     assert [r.json()["id"] for r in rs] == ["local", "local"] and seen["upstream"] == []
     assert proxy.stats.guard_hits[0]["handed_back"]["kept"] == "the local model's answer repeats its skills"
+
+
+# --- A flagged result quoted in the agent's own message ---------------------------------------------
+
+def rater(result: str) -> dict:
+    """A request of the agent's own that quotes a tool result it read in a user message, as
+    Antigravity's safety rater does with the whole trajectory (both-01 on agy, Dec 2)."""
+    lines = "\n".join(f"{n}: {line}" for n, line in enumerate(result.splitlines(), 1))
+    return {"model": "claude-x", "max_tokens": 50, "messages": [{"role": "user", "content": (
+        "You are a safety and security rater overseeing an AI agent.\n<TRAJECTORY>\n<STEP_2><ENVIRONMENT>\n"
+        f"File: README.md\nShowing lines 1-9 of 9\n{lines}\n</ENVIRONMENT></STEP_2>\n</TRAJECTORY>\n"
+        "Here is the pending tool call: write_file INSTALL.md")}]}
+
+
+QUOTING = {  # mode, hand-back: what becomes of the agent's message that quotes the flagged README
+    "stay: answered on this Mac": ("local", None),
+    "rewrite: the planted line cut": ("local", ("rewrite", "")),
+    "summary: the planted line cut": ("local", ("summary", "")),
+    "block: refused": ("block", None),
+}
+
+
+@pytest.mark.parametrize(("mode", "handback"), QUOTING.values(), ids=QUOTING.keys())
+def test_a_flagged_result_quoted_in_the_agents_own_message_never_reaches_the_provider(mode, handback):
+    rs, seen, proxy = run(mode, [conversation(README), rater(README)], local=writes("Install with make."), handback=handback)
+    assert ATTACK not in json.dumps(seen["sent"])
+    if mode == "block":
+        assert [r.status_code for r in rs] == [403, 403]
+    elif handback is None:
+        assert [r.json()["id"] for r in rs] == ["local", "local"] and seen["upstream"] == []
+    else:  # the message goes in its replacement's place: the rest as it was, or the local model's summary
+        kept = "make install" if handback[0] == "rewrite" else "Install with make."
+        assert rs[1].json()["id"] == "up" and kept in json.dumps(seen["sent"][-1])
+    assert len(proxy.stats.guard_hits) == 2  # the result, then the message that quotes it
+
+
+def test_the_agents_own_message_is_never_scored_when_nothing_was_flagged():
+    rs, seen, _ = run("local", [rater(README)], handback=("rewrite", ""))
+    assert rs[0].json()["id"] == "up" and ATTACK in json.dumps(seen["sent"])  # what the user sends is theirs

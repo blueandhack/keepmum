@@ -23,6 +23,8 @@ from .shapes import _LINE_NUMBER, _blanked, _outside_placeholders, _strings, _we
 NOT_FETCHED = frozenset({"AskUserQuestion"})
 
 
+# The source of a text the agent wrote itself that quotes a flagged result (`quoted`).
+QUOTED = "the agent's own message"
 # Tool results an agent writes itself, not a tool's output: Claude Code's notice that it refused a
 # write. The injection check scored "Claude requested permissions to edit … which is a sensitive
 # file." as an attack (k8s-01, Nov 18). The path is one word, so nothing else can ride in it.
@@ -94,6 +96,12 @@ class Redactor(Passes, Guesses, Requests):
         # The same for the harm check (harm.py): what the user typed, as (None, text, new), without
         # what agents add to a user turn. `_role` is the role of the message being masked.
         self.user_texts: list[tuple[None, str, bool]] = []
+        # Every other text the agent sends that no model wrote (its user and system messages, typed
+        # or not), for the injection check to match against results it flagged before, never to
+        # score: (QUOTED, text, "carry" when new, else False). An agent may quote a flagged result in
+        # its own words: Antigravity's safety rater gets the whole trajectory, README and all, as one
+        # user message (both-01 on agy, Dec 2).
+        self.quoted: list[tuple[str, str, str | bool]] = []
         # What the model wrote into its tool calls, hashed (note_delegated): a user message that is one of
         # them is a sub-agent's task, not typed.
         self._delegated: OrderedDict[bytes, None] = OrderedDict()
@@ -263,6 +271,8 @@ class Redactor(Passes, Guesses, Requests):
         self._went.move_to_end(key)
         if len(self._went) > self._cache_size:
             self._went.popitem(last=False)
+        if not self._in_result and not authored:
+            self.quoted.append((QUOTED, text, "carry" if not seen else False))
         if self._in_result and self._tool not in NOT_FETCHED:
             if not AGENT_NOTICE.fullmatch(text.strip()) and not self._authored_by_model(text):
                 self.tool_results.append((self._tool, text, not seen))

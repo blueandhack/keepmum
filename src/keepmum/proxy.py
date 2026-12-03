@@ -91,6 +91,7 @@ from .local import ChatStream, NativeFilter, answer_text, from_chat, skills_text
 from .local import LocalRoute
 from .local import prepare as prepare_local
 from .redact import Redactor
+from .redact.redactor import QUOTED
 from .responses import ResponsesStreamRestorer, restore_responses
 from .restore import DEFAULT_POLICY, StreamRestorer, ToolPolicy, restore_response, rule_for, take_tools, take_urls
 from .stats import Stats, client_of, flows, guard_summary, provider_of
@@ -583,6 +584,12 @@ class Proxy:
             typed_in = texts.get("typed_in") or {}
             texts["injection"] = [i for i in texts.get("injection") or []
                                   if not self.handbacks.made(i[1]) or first and i[1] in fresh]
+            # The agent's own messages, matched against what the check flagged before (never scored): one
+            # may quote a flagged result whole, as Antigravity's safety rater does (redactor.quoted).
+            injection = next((g for g in self.guards if g.name == "injection"), None)
+            if injection is not None and injection.carrying():
+                texts["injection"] += [i for i in texts.get("quoted") or []  # replacements are keepmum's or approved
+                                       if not self.handbacks.made(i[1]) and not self.harm_handbacks.made(i[1])]
             texts["harm"] = [i for i in texts.get("harm") or []
                              if not self.harm_handbacks.made(i[1]) or first and typed_in.get(i[1]) in fresh]
             refused = await self._guarded(texts, path, origin, kind="masked" if new else "clean", api=t.api)
@@ -781,6 +788,7 @@ class Proxy:
             self.redactor.authored = []
             self.redactor.wrote = []
             self.redactor.user_texts = []
+            self.redactor.quoted = []
             self.redactor.typed_in = {}
             self.redactor.aside = False
             self.redactor.shown = {}
@@ -797,10 +805,11 @@ class Proxy:
                 masked = self.redactor.redact_request(body)
             self.stats.record_findings(self.redactor.findings, outcome, origin)
             result = (masked, Counter(self.redactor.counts), self.redactor.fresh, found_by(self.redactor.findings),
-                      {"injection": self.redactor.tool_results, "harm": self.redactor.user_texts,
+                      {"injection": self.redactor.tool_results, "quoted": self.redactor.quoted, "harm": self.redactor.user_texts,
                        "shown": self.redactor.shown, "typed_in": self.redactor.typed_in,
                        "aside": self.redactor.aside})
             self.redactor.tool_results, self.redactor.user_texts, self.redactor.shown = [], [], {}
+            self.redactor.quoted = []
             self.redactor.typed_in, self.redactor.aside = {}, False
         if self.tools is not None:
             try:
@@ -1873,6 +1882,7 @@ class Proxy:
             what = (f"what the user typed ({cats})" if guard.name == "harm"
                     else f"a {h['source']} command in the reply ({cats})" if guard.name == "commands"
                     else f"a {h['source']} script in the reply ({cats})" if guard.name == "script"
+                    else f"{h['source']}, which quotes a flagged result" if h["source"] == QUOTED
                     else f"a {h['source'] or 'tool'} result")
             done = ("sent to the agent as a refusal" if guard.name == "commands" else "request not sent") \
                 if action == "blocked" else "sent to the local model instead" if action == "local" else "sent (warn)"
