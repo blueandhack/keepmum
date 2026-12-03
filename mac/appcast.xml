@@ -7,6 +7,63 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <description>Releases of the keepmum Mac app</description>
     <language>en</language>
     <item>
+      <title>keepmum 0.1.0a16</title>
+      <pubDate>Thu, 03 Dec 2026 03:23:15 GMT</pubDate>
+      <sparkle:version>10016</sparkle:version>
+      <sparkle:shortVersionString>0.1.0a16</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <sparkle:fullReleaseNotesLink>https://github.com/blueandhack/keepmum/releases/tag/v0.1.0a16</sparkle:fullReleaseNotesLink>
+      <description sparkle:format="markdown">The sixteenth alpha of keepmum closes ways a real value could reach a provider when an agent dumps, encodes or renders a file, instead of reading it, and masks far fewer things that are not secrets. Every agent now runs the live test suite in a Docker container of its own, which found most of what this release fixes.
+
+&gt; **Alpha.** keepmum works end to end, but it has not been audited and things will change. Treat it as a safety layer, not a guarantee, and see [Limitations](https://keepmum.app/docs/about/limitations/).
+
+## Install
+
+1. Download `Keepmum-0.1.0a16.dmg` below, open it, and drag Keepmum into Applications.
+2. Open Keepmum and follow **Setup**.
+
+**From 0.1.0a2 through 0.1.0a15:** Keepmum updates itself if you allowed update checks (Settings › Updates › Check now). **From 0.1.0a1:** quit Keepmum and drag the new version into Applications, once.
+
+Needs a Mac with Apple silicon and macOS 14 or later. The app is signed and notarized by Apple.
+
+To check the download: `shasum -a 256 -c Keepmum-0.1.0a16.dmg.sha256`
+
+## Values that could still leave
+
+- **A PDF sent as pictures.** An agent that rendered a PDF's pages to images sent them unscanned, live key and all. When the text beside the pictures names a PDF on your Mac that holds a masked value, its masked text now goes in their place.
+- **Byte dumps in any layout.** A dump is now read by its shape: rows of an optional offset, bytes in decimal, octal or hex, and an optional text column, whatever the widths. A secret split over rows is found whole, and the whole block is masked. This covers dumps a model lays out itself, GNU `od`'s text column, `od -c` with any offset radix (`-A d`), and the marks tools put before each line (`grep -n`, `cat -n`).
+- **Secrets encoded more than once.** A secret masked before is found in two layers of base64, base32, hex and decimal codes, reversed, and spelled out a character at a time. A model shown its key's base64 masked tried exactly that to rebuild the key.
+- **Keys joined to an escape or a flag** (`\Q&lt;key&gt;`, `-p&lt;key&gt;`), and a value found further into a word.
+- **A flagged result quoted in the agent's own message.** Antigravity sends its safety rater the whole trajectory as one message, the README it read with it, and keepmum sent the planted text on. The agent's own messages are now matched against what the injection check flagged (never scored), and one that quotes a flagged result is kept local, cut or refused as the result would be.
+- **Your local model's instructions and skills.** A summary, rewrite or local answer that repeats them is kept on your Mac, as a flagged one is: a local model once wrote its prompt back instead of a rewrite, and keepmum sent it on.
+- **Thinking with real values.** Thinking keepmum did not show you, after a restart, now goes back with every value it knows masked.
+
+## Prompt injection
+
+- **Instructions hidden in a dump or in escapes** are read as the text they are: a planted comment shown by `xxd README.md` was scored as hex, under the threshold. Bytes printed as escapes (`b'\x89PNG…'`) are read as their text, or as `[data]` when they are binary.
+- Fewer false alarms: ASCII-art pictures drawn in a few characters, lone carriage returns in a table, and Claude Code's shell-operator notice.
+
+## Fewer false masks
+
+No longer masked: AI APIs' object ids (`msg_…`, `chatcmpl-…`, `file-…`, tool-call ids), agent session ids, `strings` output and other binary noise, a hex dump's bytes taken for a card number, a file's mode from `ls -l` (`drwxr-xr-x@`), a model's own regex for a key, the slugged folder names Claude Code makes, names printed with a count (`uniq -c`), `ACCESS_KEY_STATUS=Active` and other names that say something about a key, a model's fake test tokens, `arn=(none)`, and escaped text such as `cat -A` output, which is now read as the text it shows. An address at a public mail service (gmail.com, outlook.com…) keeps its domain, so counting by domain works.
+
+## Checks
+
+- **Harm check:** text an agent adds to your turn (command output, summaries, skill bodies, a sub-agent's task) is no longer read as what you typed, and swearing at the agent no longer counts. On 15,204 real prompts, hits at Medium fell by about half.
+- **Commands check:** over a million real shell commands, false alarms fell from 0.14% to 0.03%. Piping into `python -m json.tool`, logging in with an ssh key and commit messages no longer count.
+- Each injection hit records the second model's opinion in Logs and the audit log.
+
+## Also
+
+- Claude Code's thinking, Codex's reasoning summaries and Gemini's thoughts show your values back, while the provider still gets back exactly what it signed.
+- A message sent before goes again exactly as it went, so the prompt cache keeps working.
+- An encoding wrapped over lines (base64 at 76 characters) goes back on one line where its placeholder stood, so a Kubernetes Secret stays valid YAML.
+- keepmum starts Splash again when a newer version is installed.
+
+See [How it works](https://keepmum.app/docs/about/how-it-works/) for the details.</description>
+      <enclosure url="https://keepmum.app/update/v0.1.0a16/Keepmum-0.1.0a16.dmg" length="40478297" type="application/octet-stream" sparkle:edSignature="VFMklaBl+4T/MijPHstWlpRdIoFWb2pNhn5sUzHbvG2QDaeyvRzQfpZW0QwGKhrvexHmED3zO0e3QxjjgpGhBQ=="></enclosure>
+    </item>
+    <item>
       <title>keepmum 0.1.0a15</title>
       <pubDate>Tue, 24 Nov 2026 16:46:04 GMT</pubDate>
       <sparkle:version>10015</sparkle:version>
@@ -632,6 +689,6 @@ Feedback and bug reports are welcome in [Issues](https://github.com/blueandhack/
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: CSGrAoCQN9mOjfrwsLeORkdvBD5Si3/wEN/xyubabb2XWQBG95xY08OBcZbQ5NRiMzZWlMnE+NiwUzqnr9PbBQ==
-length: 66485
+edSignature: PAAWCfqT2gHC4LRczP7yZaYnFiwyqzEqjgABdMP9UPPX5w2woYHqAWge7oj1zYI4l1wrJyzLUffakfaEt41UAA==
+length: 72311
 -->
