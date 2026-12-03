@@ -207,7 +207,7 @@ def test_a_text_flagged_under_a_lower_threshold_is_no_longer_a_hit():
 
 def test_short_threshold_never_falls_below_the_threshold():
     assert guard.short_threshold(0.1) == guard.LEVELS["high"].short  # below High: High's
-    assert guard.short_threshold(0.25) == guard.LEVELS["medium"].short  # between Medium and Low: Medium's
+    assert guard.short_threshold(0.26) == guard.LEVELS["medium"].short  # between Medium and Low: Medium's
     assert guard.short_threshold(0.95) == 0.95
 
 

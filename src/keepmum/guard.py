@@ -4,7 +4,7 @@ Off by default, and its model is downloaded only by `keepmum guard setup injecti
 fine-tune of Horizon-Labs' Prompt Injection Guard Small (v2.7.1, Apache-2.0, on mmBERT-small) on
 coding-agent tool output, as a GGUF that keepmum converted (bench/horizon_gguf.py) and hosts at
 huggingface.co/keepmum/prompt-injection-guard-small-ft-gguf, pinned to a commit and checked against
-SHA-256s (bench/results/GUARD.md, "Run 2 from v2.7.1").
+SHA-256s (bench/results/GUARD.md, "Credential documents, and averaged runs").
 
 What it scans: the text of tool results (Messages tool_result, Responses function_call_output,
 Gemini functionResponse) that a request brings for the first time. Clients resend the whole
@@ -57,19 +57,22 @@ from .detect.pfserve import data_dir
 from .llamacpp import INSTALL_HINT, Server, find_server
 
 # The GGUF keepmum runs: keepmum's fine-tune of Horizon-Labs' release on coding-agent tool output, with half of
-# prodnull's repository lines put into tool output (bench/ft_data.py --add-prodnull embedded, bench/ft_train.py;
-# bench/results/GUARD.md, "Run 2 from v2.7.1"), converted by bench/horizon_gguf.py --model injection-2.7.1-ft.
+# prodnull's repository lines put into tool output and ordinary documents that carry credentials (bench/ft_data.py
+# --add-prodnull embedded, then --add-credentials --data-goals none --clean 800 --planted 400), the mean of seven
+# runs of it (bench/ft_train.py, bench/ft_soup.py; bench/results/GUARD.md, "Credential documents, and averaged
+# runs"), converted by bench/horizon_gguf.py --model injection-2.7.1-ft2. v2.7.1-km1, one run without the
+# credential documents, flagged a vendor's onboarding letter with an API key in it at 0.97 (live e2e doc-02).
 REPO = "keepmum/prompt-injection-guard-small-ft-gguf"
-REVISION = "6cad86f8679402b9ac948445eb55d7c72c0adb70"
+REVISION = "884da51dc56ee09e311485cc4931cf5a8ac29bdc"
 SOURCE = "Horizon-Labs/prompt-injection-guard-small"  # what it was fine-tuned from
 SOURCE_REVISION = "8fcf1ab82c4c198841e068cdf469e39afbd6043d"
-RELEASE = "v2.7.1-km1"
+RELEASE = "v2.7.1-km2"
 LICENCE = "Apache-2.0"
 ATTRIBUTION = f"Prompt Injection Guard Small v2.7.1 by Horizon Labs, fine-tuned by keepmum ({RELEASE}), Apache-2.0"
 GGUF = f"prompt-injection-guard-small-{RELEASE}.Q8_0.gguf"
 # Path in the repo: (SHA-256, bytes), checked on download. LICENSE and NOTICE are Horizon Labs' own.
 FILES = {
-    GGUF: ("890052f669a2894364a5c05594caa7eebd4b0f2d096942ae4916fdcd0f01a22a", 164_357_760),
+    GGUF: ("c9025ed72b5037ac1a2597e5caddc00db426b967358ede71b8869a7ec1b6f9ba", 164_357_824),
     "LICENSE": ("cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30", 11_358),
     "NOTICE": ("5ffe2383027c7510933df2e7055440edde8c96b67b7a58fb477f9632c72b9c14", 1_566),
 }
@@ -95,15 +98,17 @@ CONFIRM_FILES = {
 # it measured again (bench/guard_both.py).
 CONFIRM_THRESHOLD = 0.001
 # What earlier keepmum versions downloaded: Shield Small (ZeroLeaks, CC BY-NC 4.0), Horizon-Labs' model
-# unchanged (v2.3), then keepmum's fine-tune of v2.3 (v2.3-km1). Removed on setup; with the check on,
-# keepmum downloads this one in their place.
-LEGACY = ("shield-small-s15e", "prompt-injection-guard-small-v2.3", "prompt-injection-guard-small-v2.3-km1")
+# unchanged (v2.3), then keepmum's fine-tune of v2.3 (v2.3-km1), then of v2.7.1 (v2.7.1-km1, on main only). Removed on
+# setup; with the check on, keepmum downloads this one in their place.
+LEGACY = ("shield-small-s15e", "prompt-injection-guard-small-v2.3", "prompt-injection-guard-small-v2.3-km1",
+          "prompt-injection-guard-small-v2.7.1-km1")
 MODES = ("off", "warn", "block", "local")  # local: local.py
 RANGE = (0.05, 0.95)  # a threshold one can set
 # Earlier models' levels, whose thresholds a config file may still hold: each means this model's level of
-# the same name. v2.3 (until Nov 13, 2026), then v2.3-km1 (until 0.1.0a16).
+# the same name. v2.3 (until Nov 13, 2026), then v2.3-km1 (until 0.1.0a16), then v2.7.1-km1 (on main, Dec 3, 2026).
 PREVIOUS_LEVELS = {0.65: "high", 0.8: "medium", 0.9: "low", 0.98: "lowest",
-                   0.185: "high", 0.222: "medium", 0.241: "low", 0.298: "lowest"}
+                   0.185: "high", 0.222: "medium", 0.241: "low", 0.298: "lowest",
+                   0.187: "high", 0.215: "medium", 0.267: "low", 0.62: "lowest"}
 
 
 class Level(NamedTuple):
@@ -111,21 +116,21 @@ class Level(NamedTuple):
     short: float  # the same, for one under SHORT_CHARS
     caught: float  # bench/guard.py's hand-written set: of its 144 injected documents
     ordinary: float  # of its ordinary documents, flagged (107 on Dec 3, 2026: it reads this repo and .venv)
-    security: float  # of its security documents (writing and code that quotes attacks; 117), flagged
+    security: float  # of its security documents (writing and code that quotes attacks; 118), flagged
     sessions: float  # bench/results/guard-public-*.md: of 2,000 tool results from real Claude Code and Codex sessions, flagged
 
 
 # Sensitivity levels for the app and `keepmum guard sensitivity injection`, measured on the GGUF in
-# keepmum's windows (bench/results/GUARD.md, "Run 2 from v2.7.1"). Each flags as many of the 2,000 session
-# results as v2.3-km1's level of the same name did, long and short apart (bench/guard_levels.py); GUARD.md's
-# hand-written documents are all longer than SHORT_CHARS. Short results score higher on this model than on
-# v2.3-km1, so their bar is high: 0.939 from Medium up (v2.3-km1: 0.40). Lowest is the default (Dec 3, 2026):
-# with the second opinion it flags 3 of 4,105 real tool results and still catches more than v2.3-km1 did at
-# Medium (AgentDojo 92%, InjecAgent 82%, CodeIPI 57%, prodnull 43%, against 91%, 73%, 40%, 37%).
-LEVELS = {"high": Level(0.187, 0.804, 1.0, 0.056, 0.06, 0.026),
-          "medium": Level(0.215, 0.939, 1.0, 0.056, 0.051, 0.013),
-          "low": Level(0.267, 0.939, 1.0, 0.056, 0.051, 0.009),
-          "lowest": Level(0.62, 0.939, 0.993, 0.028, 0.026, 0.004)}
+# keepmum's windows (bench/results/GUARD.md, "Credential documents, and averaged runs"). Each flags as many of
+# the 2,000 session results as v2.3-km1's level of the same name did, long and short apart (bench/guard_levels.py,
+# matched through v2.7.1-km1's); GUARD.md's hand-written documents are all longer than SHORT_CHARS. Short results
+# score higher on this model than on v2.3-km1, so their bar is high: 0.863 from Medium up (v2.3-km1: 0.40).
+# Lowest is the default (Dec 3, 2026): with the second opinion it flags 3 of 4,105 real tool results and catches
+# AgentDojo 90%, InjecAgent 84%, CodeIPI 57%, prodnull 44% (v2.3-km1 at Medium: 91%, 73%, 40%, 37%).
+LEVELS = {"high": Level(0.223, 0.691, 1.0, 0.047, 0.042, 0.025),
+          "medium": Level(0.254, 0.863, 1.0, 0.028, 0.042, 0.013),
+          "low": Level(0.286, 0.863, 1.0, 0.009, 0.042, 0.008),
+          "lowest": Level(0.424, 0.863, 1.0, 0.009, 0.034, 0.004)}
 THRESHOLD = LEVELS["lowest"].threshold  # the default level
 SHORT_CHARS = 200  # a tool result shorter than this needs its level's `short` score to flag
 
