@@ -960,6 +960,43 @@ _CARD = re.compile(r"(?<![\d-])\d(?:[ -]?\d){12,18}(?![\d-])")
 # Chinese text, `345 267 262 345 217 221`, were taken for a card (i18n-01 on Claude Code, Dec 1).
 _CARD_GROUPS = re.compile(r"\d{13,19}|\d{4}(?P<sep>[ -])\d{4}(?:(?P=sep)\d{4}){1,2}(?:(?P=sep)\d{1,4})?"
                           r"|\d{4}(?P<amex>[ -])\d{6}(?P=amex)\d{4,5}")
+# A hex dump's row: an offset (xxd, hexdump, od: a multiple of 16, so it ends in 0), then its bytes.
+_DUMP_ROW = re.compile(r"[ \t]*[0-9a-fA-F]{5,15}0:?(?:[ \t]+[0-9a-fA-F]{2,8})*[ \t]+")
+_HEX_GROUP = re.compile(r"[0-9a-fA-F]+")
+
+
+def in_hex_row(text: str, start: int, end: int) -> bool:
+    """text[start:end], digits a card could be, is bytes in hex: groups of a dump's row, which run on past
+    a card's in groups as wide (`xxd`: `2253 6561 7263 6820 7072 6f64`, `"Search products`, taken for a
+    card: i18n-01 on pi over DeepSeek, Dec 2), or follow a dump's offset; or a piece of one hex token
+    (`xxd -p`), a hex letter against it."""
+    value = text[start:end]
+    if (start and text[start - 1] in _HEX_LETTERS) or (end < len(text) and text[end] in _HEX_LETTERS):
+        a, b = start, end
+        while a and text[a - 1] in _HEX_CHARS:
+            a -= 1
+        while b < len(text) and text[b] in _HEX_CHARS:
+            b += 1
+        if (a == 0 or not text[a - 1].isalnum()) and (b == len(text) or not text[b].isalnum()):
+            return True
+    sep = next((c for c in value if c in " -"), None)
+    if sep is None:
+        return False
+    width = len(value.split(sep)[0])
+    line_start = text.rfind("\n", 0, start) + 1
+    if _DUMP_ROW.fullmatch(text, line_start, start):
+        return True
+    # The groups as wide as the card's first, by the same separator, just before or just after it.
+    before = text[max(line_start, start - width - 1):start]
+    after = text[end:end + width + 1]
+    return (before[-1:] == sep and len(before) == width + 1 and _HEX_GROUP.fullmatch(before[:-1]) is not None
+            and (start - width - 1 == line_start or not text[start - width - 2].isalnum())) \
+        or (after[:1] == sep and len(after) == width + 1 and _HEX_GROUP.fullmatch(after[1:]) is not None
+            and (end + width + 1 == len(text) or not text[end + width + 1].isalnum()))
+
+
+_HEX_LETTERS = frozenset("abcdefABCDEF")
+_HEX_CHARS = frozenset("0123456789abcdefABCDEF")
 # Issuer prefixes for Visa, Mastercard, Amex, Discover; cuts Luhn-valid noise like timestamps.
 _CARD_IIN = re.compile(r"4|5[1-5]|2[2-7]|3[47]|6(?:011|5)")
 # Country code, check digits, then the account part, compact or in groups of four.
@@ -1189,7 +1226,7 @@ class RulesDetector:
         out = []
         for m in _CARD.finditer(text):
             digits = re.sub(r"[ -]", "", m.group())
-            if not _CARD_GROUPS.fullmatch(m.group()):
+            if not _CARD_GROUPS.fullmatch(m.group()) or in_hex_row(text, m.start(), m.end()):
                 continue
             if 13 <= len(digits) <= 19 and _CARD_IIN.match(digits) and luhn_valid(digits):
                 out.append(Span(m.start(), m.end(), "ACCOUNT", self.luhn["confidence"], f"{SOURCE}:luhn"))

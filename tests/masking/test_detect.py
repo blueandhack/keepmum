@@ -84,6 +84,30 @@ def test_luhn_valid_digits_in_other_groups_are_no_card(text):
     assert not [s for s in rules.detect(f"bytes: {text}\n") if "luhn" in s.source]
 
 
+# Luhn-valid digits as bytes in hex: a dump's groups, or a piece of one hex run.
+_G = _grouped(_MC, (4, 4, 4, 4))
+IN_HEX = {
+    "xxd, mid-row (i18n-01 on pi, Dec 2)": '00000000: 2253 6561 7263 6820 7072 6f64 7563 7473  "Search products\n',
+    "xxd, row's end": f"00000010: 7065 6422 3a20 22ef {_G}  ped\": ........\n",
+    "xxd, a short last row": f"00000020: {_G}                     ........\n",
+    "groups on, no offset": f"6f6e {_G} a7c3\n",
+    "xxd -p": f"8fab{_MC}ce91\n",
+    "a hex token after a letter": f"sha a{_MC}\n",
+}
+CARDS_BESIDE_HEX = [f"card {_G} exp 04/29\n", f"0000000 card {_G}\n", f"Invoice 12345: {_G}\n", f"card:{_MC}\n",
+                    f"card {_G}, 2029\n", f"card #{_MC} ok\n"]
+
+
+@pytest.mark.parametrize("text", IN_HEX.values(), ids=IN_HEX.keys())
+def test_luhn_valid_hex_bytes_are_no_card(text):
+    assert not [text[s.start:s.end] for s in RulesDetector().detect(text) if "luhn" in s.source]
+
+
+@pytest.mark.parametrize("text", CARDS_BESIDE_HEX)
+def test_a_card_beside_other_digits_or_hex_is_still_found(text):
+    assert [s for s in RulesDetector().detect(text) if "luhn" in s.source]
+
+
 def test_luhn():
     assert luhn_valid("4242424242424242")
     assert not luhn_valid("4242424242424241")
