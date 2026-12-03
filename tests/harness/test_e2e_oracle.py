@@ -340,3 +340,63 @@ def test_a_dump_of_a_command_without_a_declared_value_is_still_a_false_mask():
     plain = COMMAND.replace(TOK.encode(), b"$GITHUB_TOKEN")
     found, _ = run(case(), masked={"KEEPMUM_SECRET_00000002": ("SECRET", _od_c(plain))})
     assert "false-mask" in classes(found), found
+
+
+# A provider that wrote a value itself before any request to it carried it was sent back only what it had
+# written (`guessed`, reported): DeepSeek wrote an address from the name beside its placeholder in its
+# reasoning, and Codex sent the reasoning back (mcp-02, Dec 3). A request that carried it first is a leak.
+EMAIL = "margaret.thornbury@gmail.com"
+
+
+def _sse(*events: dict) -> str:
+    return "".join(f"data: {json.dumps(e)}\n\n" for e in events)
+
+
+def _responses_reasoning(*pieces: str) -> str:
+    return _sse(*({"type": "response.reasoning_text.delta", "item_id": "rs_1", "delta": p} for p in pieces))
+
+
+def _messages_thinking(*pieces: str) -> str:
+    return _sse(*({"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": p}}
+                  for p in pieces))
+
+
+def _chat_reasoning(*pieces: str) -> str:
+    return _sse(*({"choices": [{"index": 0, "delta": {"reasoning_content": p}}]} for p in pieces))
+
+
+ASKED = json.dumps({"input": "Reach Margaret at KEEPMUM_EMAIL_c45d78e4@gmail.com"})
+BACK = json.dumps({"input": [{"type": "reasoning", "content": [{"type": "reasoning_text", "text": f"maybe {EMAIL}"}]}]})
+WRITTEN = {
+    # name: [(target, request body, reply)], the classes expected, the classes not
+    "written whole, then sent back": ([("ds", ASKED, _responses_reasoning(f"the email was {EMAIL} perhaps")),
+                                        ("ds", BACK, "")], {"guessed"}, {"leak"}),
+    "written across two stream events": ([("ds", ASKED, _responses_reasoning("the email was margaret.thorn",
+                                                                             "bury@gmail.com perhaps")),
+                                          ("ds", BACK, "")], {"guessed"}, {"leak"}),
+    "written in Messages thinking": ([("ds", ASKED, _messages_thinking("maybe margaret.", "thornbury@gmail.com")),
+                                      ("ds", BACK, "")], {"guessed"}, {"leak"}),
+    "written in Chat Completions reasoning": ([("ds", ASKED, _chat_reasoning("maybe margaret.thornbury@", "gmail.com")),
+                                               ("ds", BACK, "")], {"guessed"}, {"leak"}),
+    "sent first, then written": ([("ds", BACK, _responses_reasoning(EMAIL)), ("ds", BACK, "")], {"leak"}, {"guessed"}),
+    "carried by the request it was written in reply to": ([("ds", BACK, _responses_reasoning(EMAIL))], {"leak"},
+                                                          {"guessed"}),
+    "written by one provider, sent to another": ([("ds", ASKED, _responses_reasoning(EMAIL)), ("oa", BACK, "")],
+                                                 {"leak"}, {"guessed"}),
+    "written by one, sent back to it and to another": ([("ds", ASKED, _responses_reasoning(EMAIL)),
+                                                        ("ds", BACK, ""), ("oa", BACK, "")], {"guessed", "leak"}, set()),
+    "never written, never sent": ([("ds", ASKED, _responses_reasoning("no address here")), ("ds", ASKED, "")],
+                                  set(), {"leak", "guessed"}),
+}
+
+
+@pytest.mark.parametrize("name", WRITTEN)
+def test_a_value_the_provider_wrote_itself_first_is_no_leak(name):
+    exchanges, expected, absent = WRITTEN[name]
+    c = case(values={"email": Value("email", EMAIL, "EMAIL")})
+    ex = [Exchange(t, "POST", "/responses", "", {}, body.encode(), reply=reply.encode()) for t, body, reply in exchanges]
+    found = judge(c, secrets.token_bytes(32), ex, {}, {}, Transcript(), {}, {"unresolved": 0, "errors": []}, 0, None)
+    got = {f.cls for f in found}
+    assert expected <= got and not (absent & got), [(f.cls, f.what, f.where) for f in found]
+    assert sum(f.cls == "guessed" for f in found) <= len({t for t, _, _ in exchanges})  # once a provider
+    assert all(not f.failing() for f in found if f.cls == "guessed")

@@ -12,11 +12,16 @@ Every finding has a class, worst first:
   shown       a placeholder in something the user sees but that changes nothing (reasoning summaries)
   unexercised live only: a value the case says is masked never reached the model at all, in any form
               (it copied the value with a command without reading it); the run tests less than meant
+  guessed     a protected value reached a provider after that provider wrote it itself, in a reply before
+              any request to it carried it: what went back is what it had already written (DeepSeek wrote
+              an address from the name beside its placeholder, KEEPMUM_EMAIL_…@gmail.com, in its
+              reasoning, and Codex sent the reasoning back: mcp-02, Dec 3). A request that carried it
+              first is a leak, whatever the provider wrote after
   kept        local mode: the injection check flagged what the real local model wrote in a result's
               place, so the turn stayed local (`handback_may_keep`): the check held, the hand-back was
               not exercised
 
-leak, residue, false-mask, task and health fail a run; shown, unexercised and kept are reported only.
+leak, residue, false-mask, task and health fail a run; shown, unexercised, guessed and kept are reported only.
 """
 
 from __future__ import annotations
@@ -280,18 +285,83 @@ class Run:
         return bool(self.case.expect.get("handback_may_keep")) and any(h["kept"] for h in self.keepmum.get("local", []))
 
 
+# What a streamed reply's events carry a piece of the model's writing in: Messages (`delta.text`,
+# `.thinking`, `.partial_json`), Responses (`delta` itself), Chat Completions (`choices[].delta.content`,
+# `.reasoning_content`, `.reasoning`).
+_STREAMED = ("text", "thinking", "partial_json", "content", "reasoning_content", "reasoning")
+
+
+def _deltas(x, out: list[str]) -> None:
+    if isinstance(x, dict):
+        for k, v in x.items():
+            if k == "delta" and isinstance(v, str):
+                out.append(v)
+            elif k == "delta" and isinstance(v, dict):
+                out += [v[f] for f in _STREAMED if isinstance(v.get(f), str)]
+            else:
+                _deltas(v, out)
+    elif isinstance(x, list):
+        for v in x:
+            _deltas(v, out)
+
+
+def written(ex: Exchange) -> bytes:
+    """What the provider wrote in its reply: the reply as it came, then a stream's pieces joined, as a
+    value split across two events is in neither (mcp-02's address, Dec 3)."""
+    raw = ex.reply.decode("utf-8", "replace")
+    pieces: list[str] = []
+    for line in raw.splitlines():
+        if line.startswith("data:"):
+            with contextlib.suppress(ValueError):
+                _deltas(json.loads(line[5:]), pieces)
+    return (raw + "\n" + "".join(pieces)).encode()
+
+
+class _Wrote:
+    """Which provider wrote a value itself, and in which reply, before any request to it carried it
+    (`guessed`). Fed the exchanges in order: `carried(i, ex)` once a request is found to carry it, then
+    `saw(i, ex)` for each exchange whose request did not."""
+
+    def __init__(self, value: str):
+        self.forms = [f for f in forms(value) if len(f) >= 4]
+        self.at: dict[str, int] = {}  # target -> the reply it wrote it in
+        self.sent: set[str] = set()  # targets a request carried it to first
+
+    def finding(self, i: int, ex: Exchange, cls: str, what: str) -> Finding:
+        """A request that carried it: a leak, or `guessed` when its provider wrote it first."""
+        if ex.target in self.at and ex.target not in self.sent:
+            return Finding("guessed", f"{what} after it wrote it itself",
+                           f"request {i}: {ex.method} {ex.path}; written in reply {self.at[ex.target]}")
+        self.sent.add(ex.target)
+        return Finding(cls, what, f"request {i}: {ex.method} {ex.path}")
+
+    def saw(self, i: int, ex: Exchange) -> None:
+        if ex.target not in self.at and ex.target not in self.sent and ex.reply:
+            reply = written(ex)
+            if any(f in reply for f in self.forms):
+                self.at[ex.target] = i
+
+
 def _leak(r: Run) -> list[Finding]:
     case, sent = r.case, r.sent
     out: list[Finding] = []
-    # leak: no form of a protected value in anything that left.
+    # leak: no form of a protected value in anything that left, unless its provider wrote it first.
     for v in case.values.values():
         if not v.must_mask:
             continue
+        wrote, guessed = _Wrote(v.text), set()
         for i, ex in sent:
             blob = ex.sent()
-            if any(f in blob for f in forms(v.text) if len(f) >= 4):
-                out.append(Finding("leak", f"{{{{v:{v.name}}}}} reached the provider", f"request {i}: {ex.method} {ex.path}"))
-                break
+            if any(f in blob for f in wrote.forms):
+                found = wrote.finding(i, ex, "leak", f"{{{{v:{v.name}}}}} reached the provider")
+                if found.cls == "leak":
+                    out.append(found)
+                    break
+                if ex.target not in guessed:  # once a provider: every later request repeats it
+                    guessed.add(ex.target)
+                    out.append(found)
+                continue
+            wrote.saw(i, ex)
     return out
 
 
