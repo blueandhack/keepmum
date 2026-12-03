@@ -24,6 +24,7 @@ from .restore import (
     StreamRestorer,
     _hold_from,
     next_run,
+    note_said,
     restore_reply,
     restore_text,
     restore_thought,
@@ -40,10 +41,12 @@ def _part(part, vault: Vault, policy: dict, counts: Counter):
     out = dict(part)
     if isinstance(out.get("text"), str):
         out["text"] = restore_reply(out["text"], vault, counts)
+        note_said(vault, part["text"], out["text"])  # goes back as written (Vault.said)
     for key in ("functionCall", "function_call"):
         call = out.get(key)
         if isinstance(call, dict) and "args" in call:
             out[key] = {**call, "args": restore_tool(call.get("name", ""), call["args"], vault, policy, counts)}
+            note_said(vault, call["args"], out[key]["args"])
     for key, field in (("executableCode", "code"), ("codeExecutionResult", "output")):
         if isinstance(out.get(key), dict) and isinstance(out[key].get(field), str):
             out[key] = {**out[key], field: restore_text(out[key][field], vault, counts)}
@@ -83,6 +86,7 @@ class GeminiStreamRestorer(StreamRestorer):
         super().__init__(vault, policy, counts)
         self._pending: dict[int, str] = {}  # candidate index -> held-back text
         self._runs: dict[int, str] = {}  # candidate index -> the run its text ends in
+        self._said: dict[int, tuple[list[str], list[str]]] = {}  # candidate index -> its text as written, as shown
         self._wrapped = False  # Code Assist: chunks come as {"response": ...}
 
     def _event(self, raw: bytes) -> bytes:
@@ -117,6 +121,9 @@ class GeminiStreamRestorer(StreamRestorer):
                     before = self._runs.get(index, "")
                     ready = restore_reply(text[:cut], self.vault, self.counts, before)
                     self._runs[index] = next_run(before, text[:cut])
+                    written, shown = self._said.setdefault(index, ([], []))
+                    written.append(text[:cut])
+                    shown.append(ready)
                     if ready:
                         new_parts.append({**p, "text": ready})
                     elif "thoughtSignature" in p:
@@ -124,8 +131,15 @@ class GeminiStreamRestorer(StreamRestorer):
                 else:
                     new_parts.append(_part(p, self.vault, self.policy, self.counts))
             if c.get("finishReason") and self._pending.get(index):
-                new_parts.append({"text": restore_reply(self._pending.pop(index), self.vault, self.counts,
-                                                        self._runs.pop(index, ""))})
+                tail = self._pending.pop(index)
+                new_parts.append({"text": restore_reply(tail, self.vault, self.counts, self._runs.pop(index, ""))})
+                written, shown = self._said.setdefault(index, ([], []))
+                written.append(tail)
+                shown.append(new_parts[-1]["text"])
+            if c.get("finishReason") and index in self._said:
+                # The answer as one text, as Gemini CLI sends it back (Vault.said).
+                written, shown = self._said.pop(index)
+                note_said(self.vault, "".join(written), "".join(shown))
             kept_parts = kept_parts or bool(new_parts)
             if isinstance(content, dict) and isinstance(parts, list):
                 c = {**c, "content": {**content, "parts": new_parts}}

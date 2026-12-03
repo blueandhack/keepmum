@@ -24,7 +24,8 @@ import json
 import secrets
 from collections import Counter
 
-from .restore import DEFAULT_POLICY, StreamRestorer, _hold_from, next_run, restore_reply, restore_thought, restore_tool
+from .restore import (DEFAULT_POLICY, StreamRestorer, _hold_from, next_run, note_said, note_said_json, restore_reply,
+                      restore_thought, restore_tool)
 from .tools import item_name
 from .vault import Vault
 
@@ -34,8 +35,24 @@ def _restore_args(raw: str, name: str, vault: Vault, policy: dict, counts: Count
 
 
 def restore_item(item, vault: Vault, policy: dict = DEFAULT_POLICY, counts: Counter | None = None):
-    """One output item: assistant text always, tool-call input per the tool policy."""
-    counts = counts if counts is not None else Counter()
+    """One output item: assistant text always, tool-call input per the tool policy. What the provider
+    wrote is noted as the agent was shown it, so it goes back as written (Vault.said)."""
+    out = _restore_item(item, vault, policy, counts if counts is not None else Counter())
+    if isinstance(item, dict) and isinstance(out, dict):
+        kind = item.get("type")
+        if kind == "message":
+            note_said(vault, [c.get("text") if isinstance(c, dict) else None for c in item.get("content") or []],
+                      [c.get("text") if isinstance(c, dict) else None for c in out.get("content") or []])
+        elif kind in ("function_call", "mcp_call") and isinstance(item.get("arguments"), str):
+            note_said_json(vault, item["arguments"], out.get("arguments"))
+        elif kind == "custom_tool_call":
+            note_said(vault, item.get("input"), out.get("input"))
+        elif kind in ("local_shell_call", "shell_call"):
+            note_said(vault, item.get("action"), out.get("action"))
+    return out
+
+
+def _restore_item(item, vault: Vault, policy: dict, counts: Counter):
     if not isinstance(item, dict):
         return item
     kind = item.get("type")

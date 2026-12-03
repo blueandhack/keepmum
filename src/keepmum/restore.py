@@ -627,6 +627,28 @@ def _tool_values(name: str, value, vault: Vault, counts: Counter | None, only: s
     return walk(value)
 
 
+def note_said(vault: Vault, written, shown) -> None:
+    """Text the provider wrote, as the agent was shown it: each string of it (a tool call's input
+    string by string, as a request masks it), so it goes back as written (Vault.said)."""
+    if isinstance(written, str) and isinstance(shown, str):
+        vault.note_said(shown, written)
+    elif isinstance(written, dict) and isinstance(shown, dict):
+        for k in written.keys() & shown.keys():
+            note_said(vault, written[k], shown[k])
+    elif isinstance(written, list) and isinstance(shown, list) and len(written) == len(shown):
+        for w, s in zip(written, shown):
+            note_said(vault, w, s)
+
+
+def note_said_json(vault: Vault, written: str, shown: str) -> None:
+    """Tool-call arguments in a JSON string, as a request reads them: value by value when they parse
+    (Requests._json_string), whole when not."""
+    try:
+        note_said(vault, json.loads(written), json.loads(shown))
+    except (TypeError, ValueError):
+        note_said(vault, written, shown)
+
+
 def restore_response(body: dict, vault: Vault, policy: dict[str, str] = DEFAULT_POLICY, counts: Counter | None = None) -> dict:
     """A copy of a non-streaming /v1/messages response with placeholders restored.
 
@@ -642,8 +664,10 @@ def restore_response(body: dict, vault: Vault, policy: dict[str, str] = DEFAULT_
             out.append(block)
         elif block.get("type") == "text":
             out.append({**block, "text": restore_reply(block.get("text", ""), vault, counts)})
+            note_said(vault, block.get("text", ""), out[-1]["text"])
         elif block.get("type") == "tool_use":
             out.append({**block, "input": restore_tool(block.get("name", ""), block.get("input"), vault, policy, counts)})
+            note_said(vault, block.get("input"), out[-1]["input"])
         elif block.get("type") == "thinking" and isinstance(block.get("thinking"), str):
             out.append({**block, "thinking": restore_thought(block["thinking"], vault, counts)})
         else:
@@ -765,6 +789,8 @@ class StreamRestorer:
                 state["pending"] = text[cut:]
                 ready = restore_reply(text[:cut], self.vault, self.counts, state["run"])
                 state["run"] = next_run(state["run"], text[:cut])
+                state["written"].append(text[:cut])
+                state["shown"].append(ready)
                 return self._emit(name, {**data, "delta": {**delta, "text": ready}}) if ready else b""
             if delta.get("type") == "input_json_delta" and state["type"] == "tool_use":
                 state["json"].append(delta.get("partial_json", ""))
@@ -798,12 +824,17 @@ class StreamRestorer:
                 return b""
             delta = {"type": "content_block_delta", "index": index, "delta": {"type": "thinking_delta", "thinking": text}}
             return self._emit("content_block_delta", delta)
-        if state["type"] == "text" and state["pending"]:
-            text = restore_reply(state["pending"], self.vault, self.counts, state["run"])
+        if state["type"] == "text":
+            text = restore_reply(state["pending"], self.vault, self.counts, state["run"]) if state["pending"] else ""
+            note_said(self.vault, "".join(state["written"]) + state["pending"], "".join(state["shown"]) + text)
+            if not text:
+                return b""
             delta = {"type": "content_block_delta", "index": index, "delta": {"type": "text_delta", "text": text}}
             return self._emit("content_block_delta", delta)
         if state["type"] == "tool_use" and state["json"]:
-            partial = self._restore_json("".join(state["json"]), state["name"])
+            written = "".join(state["json"])
+            partial = self._restore_json(written, state["name"])
+            note_said_json(self.vault, written, partial)
             delta = {"type": "content_block_delta", "index": index, "delta": {"type": "input_json_delta", "partial_json": partial}}
             return self._emit("content_block_delta", delta)
         return b""

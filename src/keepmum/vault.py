@@ -55,6 +55,11 @@ LEARNED_LOG = 512
 # Thinking blocks shown with their values back, as the provider wrote them (Vault.thought): the last
 # turns of every conversation going, a few KB each.
 MAX_THOUGHTS = 1024
+# Texts the provider wrote that the agent was shown (its answers, each string of a tool call's input), kept
+# so each goes back as written (Vault.said). Most are shown as written: those cost a key, not a copy.
+MAX_SAID = 16384
+_SAME = object()  # shown as written
+_AMBIGUOUS = object()  # one shown text, two writings: neither is sure, so the text is masked as any other
 _WORD = re.compile(r"[A-Za-z0-9]")
 # An escape just before a value ends a word as the character it stands for would: a quote in a URL
 # (`?q=%22Margaret Thornbury%22`, web-01 on Codex, Nov 30: the name went out in its own command, sent
@@ -283,6 +288,9 @@ class Vault:
         # by its hash -> as the provider wrote it. It is signed: it goes back as it came (thought()).
         self._thoughts: OrderedDict[bytes, str] = OrderedDict()
         self._thoughts_lock = threading.Lock()  # streams note them while requests are masked
+        # What the provider wrote and the agent was shown with its values back (an answer, a tool call's
+        # input), by its hash -> as written: _SAME, the text, or _AMBIGUOUS (note_said).
+        self._said: OrderedDict[bytes, object] = OrderedDict()
 
     def __repr__(self) -> str:  # never show values, even in a traceback
         return f"<Vault {len(self._values)} values>"
@@ -476,6 +484,34 @@ class Vault:
             while len(self._thoughts) > MAX_THOUGHTS:
                 self._thoughts.popitem(last=False)
 
+    def note_said(self, shown: str, written: str) -> None:
+        """The agent was shown `written`, text the provider wrote (an answer, a string of a tool call's
+        input), as `shown`. It goes back as written (said()): masked again, a value the model wrote
+        itself would go out as the placeholder of the value it guessed, and a wrong guess not, or as
+        another; the next turn would tell the model which guess was right (mcp-02 on Codex with
+        DeepSeek, Dec 3: an address from the name beside its placeholder). A shown text two writings
+        made is masked as any other (_AMBIGUOUS): sending one of them back for the other would say
+        what a placeholder stands for."""
+        if not isinstance(shown, str) or not isinstance(written, str) or not shown:
+            return
+        key = _thought_key(shown)
+        value = _SAME if shown == written else written
+        with self._thoughts_lock:
+            had = self._said.get(key, value)
+            self._said[key] = value if had is value or had == value else _AMBIGUOUS
+            self._said.move_to_end(key)
+            while len(self._said) > MAX_SAID:
+                self._said.popitem(last=False)
+
+    def said(self, shown: str) -> str | None:
+        """Text the agent sends back that the provider wrote, as the provider wrote it; None for any
+        other text (the user's, keepmum's notes, a local model's answer, one keepmum restarted since)."""
+        with self._thoughts_lock:
+            value = self._said.get(_thought_key(shown))
+        if value is None or value is _AMBIGUOUS:
+            return None
+        return shown if value is _SAME else value  # type: ignore[return-value]
+
     def thought(self, shown: str) -> str:
         """Thinking the agent sends back, as the provider wrote it: signed, it must go back as it came,
         and its values never go. One keepmum did not show (it restarted, or it was let go) gets each
@@ -492,6 +528,7 @@ class Vault:
     def clear(self) -> None:
         with self._thoughts_lock:
             self._thoughts.clear()
+            self._said.clear()
         self._values.clear()
         self._placeholders.clear()
         self._kinds.clear()

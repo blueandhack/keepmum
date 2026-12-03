@@ -263,6 +263,11 @@ class Redactor(Passes, Guesses, Requests):
         authored = not self._in_result and (self._authoring or self._role in ("assistant", "model"))
         if authored:
             self.authored.append(text)
+            # What the provider wrote goes back as it wrote it (Vault.said): masked again, a value it
+            # guessed would come back as the placeholder of the value it guessed, and tell it so.
+            if (said := self.vault.said(text)) is not None:
+                self.wrote.append(said)
+                return said
         spans, seen = self._spans(text, authored)
         key = self._key(text)
         self._went[key] = tuple((s.start, s.end) for s in spans)  # the walk that goes is the last
