@@ -108,6 +108,54 @@ def test_a_card_beside_other_digits_or_hex_is_still_found(text):
     assert [s for s in RulesDetector().detect(text) if "luhn" in s.source]
 
 
+# A file's mode, as each system's `ls -l` prints it: never a secret, whatever a guess says.
+FILE_MODES = ["drwxr-xr-x@", "-rw-r--r--@", "drwxr-xr-x", "-rwsr-xr-x", "drwxrwxrwt", "lrwxrwxrwx", "-rw-r--r--+",
+              "-rw-r--r--.", "crw-rw----", "srwxr-xr-x", "prw-------", "drwx--S---"]
+NOT_FILE_MODES = ["drwxr-xr-x@3", "rwxr-xr-x", "-rw-r--r--!x", "xrwxr-xr-x", "drwxr-xr-x@@"]
+
+
+@pytest.mark.parametrize("mode", FILE_MODES)
+def test_a_file_mode_is_a_public_shape(mode):
+    from keepmum.detect.rules import public_shape
+
+    text = f"total 8\n{mode} 3 yoga  staff   96 Dec  2 16:41 .\n"
+    assert public_shape(text, 8, 8 + len(mode))
+
+
+@pytest.mark.parametrize("value", NOT_FILE_MODES)
+def test_what_only_looks_like_a_file_mode_is_judged_as_any_guess(value):
+    from keepmum.detect.rules import is_file_mode
+
+    assert not is_file_mode(value)
+
+
+# A model's own regex for a key where a rule wants a value: no value. The same rules still mask the values.
+PATTERNS_AT_VALUES = [
+    "curl -s https://api.stripe.com/v1/customers/$id -u sk_(?:live|test)_[A-Za-z0-9]+: -d",  # rotate-01 on pi, Dec 2
+    "curl -u admin:[A-Za-z0-9]{12,} https://x.example",
+    "curl -u admin:(alpha|beta)_key https://x.example",
+    "curl -u admin:\\w+\\d+ https://x.example",
+    'password = "[a-z0-9]{16}"',
+    "export API_KEY='(?:sk|pk)_live_[0-9a-zA-Z]{24}'",
+]
+VALUES_BESIDE_PATTERNS = [
+    ("curl -u admin:Tr0ub4dor3x https://x.example", "Tr0ub4dor3x"),
+    ('password = "c0rrect-h0rse"  # [a-z] once', "c0rrect-h0rse"),
+    ('db_password: "[pa55w0rd]!"', "[pa55w0rd]!"),  # brackets without a pattern's marks
+]
+
+
+@pytest.mark.parametrize("text", PATTERNS_AT_VALUES)
+def test_a_regex_where_a_rule_wants_a_value_is_no_value(text):
+    assert not [text[s.start:s.end] for s in RulesDetector().detect(text, personal=False)]
+
+
+@pytest.mark.parametrize(("text", "value"), VALUES_BESIDE_PATTERNS)
+def test_a_value_is_still_found_beside_or_with_brackets(text, value):
+    found = [text[s.start:s.end] for s in RulesDetector().detect(text, personal=False)]
+    assert (value in found) if value else found
+
+
 def test_luhn():
     assert luhn_valid("4242424242424242")
     assert not luhn_valid("4242424242424241")

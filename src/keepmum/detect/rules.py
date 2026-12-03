@@ -471,6 +471,17 @@ def is_regex(value: str) -> bool:
     return bool(_REGEX_SHAPE.search(value))
 
 
+# What only a pattern holds, for the rules' values too: a character class with a range, an alternation in
+# brackets, an escape class, grep's `\\|`. A key in a token's format never has them, and a password hardly:
+# `curl -u sk_(?:live|test)_[A-Za-z0-9]+:` in a model's own regex went masked from `live` on, in messages
+# already sent (rotate-01 on pi, Dec 2).
+_PATTERN_ONLY = re.compile(r"\[[^\]]*\w-\w[^\]]*\]|\([^()]*\|[^()]*\)|\\[dwsbS](?:[+*?{]|$)|\\\||\(\?[:=!<]")
+
+
+def is_pattern(value: str) -> bool:
+    return _PATTERN_ONLY.search(value) is not None
+
+
 def is_object_id(value: str) -> bool:
     return bool(_OBJECT_ID.fullmatch(value))
 
@@ -567,7 +578,7 @@ def public_shape(text: str, start: int, end: int) -> bool:
             or is_hostname(value)
             or in_labeled_digest(text, start, end) or in_hostname(text, start, end) or is_regex(value)
             or is_reference(value) or is_markup(value) or in_path_token(text, start, end) or is_dotfile(value)
-            or is_time(value) or is_process_tag(value) or is_escaped_text(value) or is_pem_armor(value)
+            or is_time(value) or is_file_mode(value) or is_process_tag(value) or is_escaped_text(value) or is_pem_armor(value)
             or in_ssh_public_key(text, start, end) or in_binary_noise(text, start, end) or in_binary_bytes(text, start, end)
             # A word: `contexts`, a YAML key; `HttpOnly` (cloud-01, debug-01). Not a token made of letters,
             # which has capitals all through it.
@@ -750,6 +761,16 @@ def secret_data(value: str) -> bool:
     except (ValueError, UnicodeDecodeError):
         return False
     return all(c.isprintable() or c in "\n\t\r" for c in text)
+
+
+# A file's mode as `ls -l` and `stat -c %A` print it: its type, then read, write and run for owner, group
+# and others, and a mark after it on some systems (`@`, extended attributes on macOS; `+`, an ACL; `.`,
+# an SELinux context). `drwxr-xr-x@` went masked as a secret (deploy-01 on Codex, Dec 2).
+_FILE_MODE = re.compile(r"[-dlcbpsD][r-][w-][xsS-][r-][w-][xsS-][r-][w-][xtT-][@+.]?")
+
+
+def is_file_mode(value: str) -> bool:
+    return _FILE_MODE.fullmatch(value) is not None
 
 
 def is_time(value: str) -> bool:
@@ -1160,6 +1181,8 @@ class RulesDetector:
                 # Code closes calls after a value (`flag=False))`): judge the value without them.
                 if self.looks_like_placeholder(value.rstrip(")]}>"), rule.filters):
                     continue
+                if not rule.user and is_pattern(src[max(0, start - 8):end]):
+                    continue  # a regex, not a value: the model's own pattern for one
                 if rule.prose_guard and _PROSE_WORD.fullmatch(value) and _PROSE_NEXT.match(src, end):
                     continue
                 if rule.min_classes and char_classes(value) < rule.min_classes:
