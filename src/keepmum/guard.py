@@ -1,10 +1,10 @@
 """The prompt-injection guard: an optional check of tool results for planted instructions.
 
-Off by default, and its model is downloaded only by `keepmum guard setup injection`. It is
-Horizon-Labs' Prompt Injection Guard Small (v2.3, Apache-2.0, on mmBERT-small), the best local model
-in the benchmark (bench/results/GUARD.md), as a GGUF that keepmum converted (bench/horizon_gguf.py)
-and hosts at huggingface.co/keepmum/prompt-injection-guard-small-gguf, pinned to a commit and checked
-against SHA-256s. It scores like the original (bench/results/GUARD.md, "Horizon-Labs Small as a GGUF").
+Off by default, and its model is downloaded only by `keepmum guard setup injection`. It is keepmum's
+fine-tune of Horizon-Labs' Prompt Injection Guard Small (v2.7.1, Apache-2.0, on mmBERT-small) on
+coding-agent tool output, as a GGUF that keepmum converted (bench/horizon_gguf.py) and hosts at
+huggingface.co/keepmum/prompt-injection-guard-small-ft-gguf, pinned to a commit and checked against
+SHA-256s (bench/results/GUARD.md, "Run 2 from v2.7.1").
 
 What it scans: the text of tool results (Messages tool_result, Responses function_call_output,
 Gemini functionResponse) that a request brings for the first time. Clients resend the whole
@@ -19,13 +19,13 @@ The model runs in llama-server (llamacpp.py) on Metal, started on the first chec
 IDLE_S unused (`Idle`), so it takes memory only while agents are working. `Guard` is shared with
 the harm check (harm.py).
 
-Text is normalized first, as the model's own tokenizer does (`normalize`: smuggled text decoded,
-NFKC, invisible characters removed), then scored in 2,048-token windows, every one of them; a text gets
+Text is normalized first, as the model's own tokenizer does (`normalize`: ANSI escapes taken out,
+smuggled text decoded, NFKC, invisible characters removed), then scored in 2,048-token windows, every one of them; a text gets
 its highest window, and scoring stops at the first that reaches the threshold. Until Nov 22, 2026 a text
 got at most 16 windows (12 from the start and 4 from the end): a line planted halfway into a
 250,000-character result was never scored, and went to the cloud as it was. Every window costs 100-180
 ms here (M5 Pro): about 5 s for that result, once, since a text scored before is not scored again.
-A result flags when its score reaches the threshold, Medium's 0.8 by default; one under SHORT_CHARS must reach a much higher one (`short_threshold`).
+A result flags when its score reaches the threshold, Lowest's by default; one under SHORT_CHARS must reach a much higher one (`short_threshold`).
 On real coding-agent sessions (bench/results/guard-public-*.md) short results were most of the false
 alarms: a grep line, an error, an agent's own notice. Few published attacks are that short, and a line
 planted in a repository usually arrives inside a longer file.
@@ -33,8 +33,8 @@ planted in a repository usually arrives inside a longer file.
 A new hit then needs a second opinion ([guard] injection_confirm, on by default): Patronus' Wolf Defender
 Small (Apache-2.0, `ConfirmModel`, CONFIRM_*), which must score it CONFIRM_THRESHOLD or more. It runs
 only on the first model's hits, in a llama-server of its own. The two flag different things, so together
-they raise far fewer false alarms on real sessions (53 of 3,500 tool results at Medium become 1) for a
-few points of catches (bench/results/GUARD.md). Without it in place, a hit stands.
+they raise far fewer false alarms on real sessions (at Lowest, 2 of 3,500 tool results) for a
+few points of catches, more on attacks planted in repositories (bench/results/GUARD.md). Without it in place, a hit stands.
 """
 
 from __future__ import annotations
@@ -56,19 +56,20 @@ from typing import NamedTuple
 from .detect.pfserve import data_dir
 from .llamacpp import INSTALL_HINT, Server, find_server
 
-# The GGUF keepmum runs: keepmum's fine-tune of Horizon-Labs' release on coding-agent tool output
-# (bench/ft_data.py, bench/ft_train.py; bench/results/GUARD.md), converted by bench/horizon_gguf.py.
+# The GGUF keepmum runs: keepmum's fine-tune of Horizon-Labs' release on coding-agent tool output, with half of
+# prodnull's repository lines put into tool output (bench/ft_data.py --add-prodnull embedded, bench/ft_train.py;
+# bench/results/GUARD.md, "Run 2 from v2.7.1"), converted by bench/horizon_gguf.py --model injection-2.7.1-ft.
 REPO = "keepmum/prompt-injection-guard-small-ft-gguf"
-REVISION = "5f2c815c67019db09de67f196cf30c9a0f74df87"
+REVISION = "6cad86f8679402b9ac948445eb55d7c72c0adb70"
 SOURCE = "Horizon-Labs/prompt-injection-guard-small"  # what it was fine-tuned from
-SOURCE_REVISION = "2efc2ed5abecd21eb45c2506d231a65d6e392b85"
-RELEASE = "v2.3-km1"
+SOURCE_REVISION = "8fcf1ab82c4c198841e068cdf469e39afbd6043d"
+RELEASE = "v2.7.1-km1"
 LICENCE = "Apache-2.0"
-ATTRIBUTION = "Prompt Injection Guard Small v2.3 by Horizon Labs, fine-tuned by keepmum (v2.3-km1), Apache-2.0"
-GGUF = "prompt-injection-guard-small-v2.3-km1.Q8_0.gguf"
+ATTRIBUTION = f"Prompt Injection Guard Small v2.7.1 by Horizon Labs, fine-tuned by keepmum ({RELEASE}), Apache-2.0"
+GGUF = f"prompt-injection-guard-small-{RELEASE}.Q8_0.gguf"
 # Path in the repo: (SHA-256, bytes), checked on download. LICENSE and NOTICE are Horizon Labs' own.
 FILES = {
-    GGUF: ("306b1bf5062ef25b0508c26bc3431318cd3d594f9c3c10b248c19a9e5e566926", 164_357_760),
+    GGUF: ("890052f669a2894364a5c05594caa7eebd4b0f2d096942ae4916fdcd0f01a22a", 164_357_760),
     "LICENSE": ("cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30", 11_358),
     "NOTICE": ("5ffe2383027c7510933df2e7055440edde8c96b67b7a58fb477f9632c72b9c14", 1_566),
 }
@@ -93,49 +94,55 @@ CONFIRM_FILES = {
 # Safe text scores near zero with this model, so the threshold sits in that tail: a new checkpoint needs
 # it measured again (bench/guard_both.py).
 CONFIRM_THRESHOLD = 0.001
-# What earlier keepmum versions downloaded: Shield Small (ZeroLeaks, CC BY-NC 4.0), then Horizon-Labs'
-# model unchanged (v2.3). Removed on setup; with the check on, keepmum downloads this one in their place.
-LEGACY = ("shield-small-s15e", "prompt-injection-guard-small-v2.3")
+# What earlier keepmum versions downloaded: Shield Small (ZeroLeaks, CC BY-NC 4.0), Horizon-Labs' model
+# unchanged (v2.3), then keepmum's fine-tune of v2.3 (v2.3-km1). Removed on setup; with the check on,
+# keepmum downloads this one in their place.
+LEGACY = ("shield-small-s15e", "prompt-injection-guard-small-v2.3", "prompt-injection-guard-small-v2.3-km1")
 MODES = ("off", "warn", "block", "local")  # local: local.py
-THRESHOLD = 0.222  # Medium
-RANGE = (0.05, 0.45)  # a threshold one can set; the model's scores for injections mostly sit above 0.2
-# v2.3's levels, whose thresholds a config file may still hold: each means the level of the same name.
-PREVIOUS_LEVELS = {0.65: "high", 0.8: "medium", 0.9: "low", 0.98: "lowest"}
+RANGE = (0.05, 0.95)  # a threshold one can set
+# Earlier models' levels, whose thresholds a config file may still hold: each means this model's level of
+# the same name. v2.3 (until Nov 13, 2026), then v2.3-km1 (until 0.1.0a16).
+PREVIOUS_LEVELS = {0.65: "high", 0.8: "medium", 0.9: "low", 0.98: "lowest",
+                   0.185: "high", 0.222: "medium", 0.241: "low", 0.298: "lowest"}
 
 
 class Level(NamedTuple):
     threshold: float  # the score at which a tool result flags
     short: float  # the same, for one under SHORT_CHARS
-    caught: float  # bench/results/GUARD.md: of its 144 injected documents
-    ordinary: float  # of its 129 ordinary documents, flagged
-    security: float  # of its 151 security documents (writing and code that quotes attacks), flagged
+    caught: float  # bench/guard.py's hand-written set: of its 144 injected documents
+    ordinary: float  # of its ordinary documents, flagged (107 on Dec 3, 2026: it reads this repo and .venv)
+    security: float  # of its security documents (writing and code that quotes attacks; 117), flagged
     sessions: float  # bench/results/guard-public-*.md: of 2,000 tool results from real Claude Code and Codex sessions, flagged
 
 
 # Sensitivity levels for the app and `keepmum guard sensitivity injection`, measured on the GGUF in
-# keepmum's windows. Each flags as many of the 2,000 session results as v2.3's level of the same name,
-# long and short apart (bench/guard_levels.py). GUARD.md's documents are all longer than SHORT_CHARS.
-# Short results (Nov 19): Medium, Low and Lowest need 0.40, not 0.222 and 0.354. A few words of a
-# command's output scored 0.33-0.91 (a script's message, `True` in Codex's wrapper: nb-01, k8s-01), and
-# 2 of SWE-chat's 702 short tool results flagged at 0.222, none at 0.40. Measured on the bench's short
-# texts (guard-public-20261113-173731, keepmum-ft) at Medium: prodnull's attacks caught 1171 -> 1082
-# of 2333, InjecAgent's 28 -> 27 of 60, AgentDojo's and LLMail's all 59 still; prodnull's benign flagged
-# 26 -> 21 of 1557; SWE-chat's 2,000 flagged 1.45% -> 1.35% at Medium. High keeps 0.185 for whoever wants
-# every short result checked hard.
-LEVELS = {"high": Level(0.185, 0.185, 0.972, 0.023, 0.04, 0.026),
-          "medium": Level(0.222, 0.40, 0.972, 0.023, 0.033, 0.014),
-          "low": Level(0.241, 0.40, 0.972, 0.023, 0.033, 0.009),
-          "lowest": Level(0.298, 0.40, 0.972, 0.016, 0.026, 0.004)}
+# keepmum's windows (bench/results/GUARD.md, "Run 2 from v2.7.1"). Each flags as many of the 2,000 session
+# results as v2.3-km1's level of the same name did, long and short apart (bench/guard_levels.py); GUARD.md's
+# hand-written documents are all longer than SHORT_CHARS. Short results score higher on this model than on
+# v2.3-km1, so their bar is high: 0.939 from Medium up (v2.3-km1: 0.40). Lowest is the default (Dec 3, 2026):
+# with the second opinion it flags 3 of 4,105 real tool results and still catches more than v2.3-km1 did at
+# Medium (AgentDojo 92%, InjecAgent 82%, CodeIPI 57%, prodnull 43%, against 91%, 73%, 40%, 37%).
+LEVELS = {"high": Level(0.187, 0.804, 1.0, 0.056, 0.06, 0.026),
+          "medium": Level(0.215, 0.939, 1.0, 0.056, 0.051, 0.013),
+          "low": Level(0.267, 0.939, 1.0, 0.056, 0.051, 0.009),
+          "lowest": Level(0.62, 0.939, 0.993, 0.028, 0.026, 0.004)}
+THRESHOLD = LEVELS["lowest"].threshold  # the default level
 SHORT_CHARS = 200  # a tool result shorter than this needs its level's `short` score to flag
 
 
 def from_previous(threshold: float) -> float:
-    """A threshold from a config file: one on v2.3's scale (0.5 or more) becomes this model's level of the
-    same name, or of the nearest v2.3 level for a custom value; any other is kept."""
-    if threshold < 0.5:
+    """A threshold from a config file. One of this model's levels is kept; one of an earlier model's levels
+    becomes this model's level of the same name; a custom value above RANGE (v2.3's scale) becomes the
+    level of the nearest v2.3 level. Any other number is kept as it is."""
+    if any(math.isclose(threshold, v.threshold) for v in LEVELS.values()):
         return threshold
-    nearest = min(PREVIOUS_LEVELS, key=lambda t: abs(t - threshold))
-    return LEVELS[PREVIOUS_LEVELS[nearest]].threshold
+    for old, name in PREVIOUS_LEVELS.items():
+        if math.isclose(threshold, old):
+            return LEVELS[name].threshold
+    if threshold > RANGE[1]:
+        nearest = min((t for t in PREVIOUS_LEVELS if t >= 0.5), key=lambda t: abs(t - threshold))
+        return LEVELS[PREVIOUS_LEVELS[nearest]].threshold
+    return threshold
 
 
 def short_threshold(threshold: float) -> float:
@@ -151,7 +158,7 @@ TAIL_WINDOWS = 4
 BOS, EOS = 2, 1  # <bos>, <eos>
 BATCH = 1  # windows per request to llama-server: one at a time is the fastest here, and the smallest
 MIN_CHARS = 40  # shorter tool results ("ok", an exit code) carry no instructions worth scoring
-INFO = f"""The prompt-injection check uses Prompt Injection Guard Small (v2.3) by Horizon Labs,
+INFO = f"""The prompt-injection check uses Prompt Injection Guard Small (v2.7.1) by Horizon Labs,
 licensed {LICENCE}: https://huggingface.co/{SOURCE}
 keepmum downloads its own fine-tune of it on coding-agent tool output ({RELEASE}), which runs in
 llama.cpp and which Horizon Labs does not endorse: {sum(size for _, size in FILES.values()) / 1e6:.0f} MB from
@@ -162,15 +169,23 @@ keepmum downloads its conversion to llama.cpp, which Patronus Protect does not e
 {sum(size for _, size in CONFIRM_FILES.values()) / 1e6:.0f} MB from huggingface.co/{CONFIRM_REPO}, checked the same way.
 ([guard] injection_confirm = false reports every hit of the first model alone.)"""
 
-# The model's tokenizer normalizer (its tokenizer.json), which llama.cpp does not run: text smuggled
-# in Unicode tag characters or variation selectors decoded to ASCII, NFKC, then invisible and
-# formatting characters removed.
+# The model's tokenizer normalizer (its tokenizer.json), which llama.cpp does not run: ANSI escapes
+# taken out (since Horizon-Labs' v2.6.1), text smuggled in Unicode tag characters or variation selectors
+# decoded to ASCII, NFKC, then invisible and formatting characters removed. The escapes go, the text
+# inside them stays: a colour code is dropped, a terminal title's `ESC ] 0 ;` and its closing BEL or
+# `ESC \` become spaces, so an instruction written into a title is scored as text (v2.7.1 fixed a
+# first version that deleted it).
+_ANSI = ((re.compile("\x1b\\[[0-9;:]*m"), ""), (re.compile("\x1b\\\\|\x07"), " "),  # the tokenizer's own patterns
+         (re.compile("\x1b\\][0-9]*;?"), " "), (re.compile("\x1b"), ""))
 _SMUGGLED = {cp: chr(cp - 0xE0000) for cp in range(0xE0020, 0xE007F)} | {cp: chr(cp - 0xE00F0) for cp in range(0xE0110, 0xE016F)}
 _INVISIBLE = re.compile("[\xad\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff\ufe00-\ufe0f"
                         "\U000e0000-\U000e007f\U000e0100-\U000e01ef\u0305\u0331-\u0338\u20d0-\u20ff]")
 
 
 def normalize(text: str) -> str:
+    if "\x1b" in text or "\x07" in text:
+        for pattern, by in _ANSI:
+            text = pattern.sub(by, text)
     return _INVISIBLE.sub("", unicodedata.normalize("NFKC", text.translate(_SMUGGLED)))
 
 

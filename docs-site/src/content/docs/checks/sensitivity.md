@@ -4,29 +4,29 @@ description: How much the injection and harm checks flag, the second opinion, an
 ---
 
 ```sh
-keepmum guard sensitivity injection low          # fewer false alarms: high, medium (0.222, the default), low, lowest, or a number
+keepmum guard sensitivity injection medium       # more catches: high, medium, low, lowest (0.62, the default), or a number
 keepmum guard sensitivity harm low               # the harm check: high, medium (the default), low or lowest
 keepmum guard confirm off                        # report every injection hit of the first model, without its second opinion (on by default)
 ```
 
 ## The injection check
 
-The injection check flags a tool result scoring 0.222 or more (Medium). At Medium, Low and Lowest, one under 200 characters needs 0.40: short results (a grep line, an error, a script's message, the agent's own notices) raise most false alarms in real sessions, and few attacks are that short.
+The injection check flags a tool result scoring 0.62 or more (Lowest, the default). One under 200 characters needs 0.939 (0.804 at High): short results (a grep line, an error, a script's message, the agent's own notices) raise most false alarms in real sessions, and few attacks are that short.
 
 A tool result is scored as the agent would read it: the output inside Codex's wrapper, and a long run of base64 or hex as the text it encodes, or as a mark when it encodes none (a certificate, a key); text the model itself wrote earlier in the conversation, read back, is not scored.
 
-If it flags too much, typically when you work on security code or read pages written for agents, raise the threshold (`keepmum guard sensitivity injection low|lowest|<number>`, 0.05–0.45, or Checks › Sensitivity). Each level flags as many real tool results as the same level did with the unmodified model, and a threshold saved for that model (0.65–0.98) becomes the level of the same name.
+To catch more, at the cost of more false alarms, lower the threshold (`keepmum guard sensitivity injection low|medium|high|<number>`, 0.05–0.95, or Checks › Sensitivity). Each level flags as many real tool results as the same level did with keepmum's earlier model (v2.3-km1, until 0.1.0a16), and a level you chose for an earlier model stays that level. Lowest became the default with this model: it catches more than the earlier model did at Medium, with fewer false alarms. If you were at Medium, the earlier default, you are now at Lowest; `keepmum guard sensitivity injection medium` takes you back.
 
-Two benchmarks: keepmum's test set ([bench/results/GUARD.md](https://github.com/blueandhack/keepmum/blob/main/bench/results/GUARD.md): 144 injected, 129 ordinary and 151 security documents), and 2,000 tool results from real Claude Code and Codex sessions in [SWE-chat](https://huggingface.co/datasets/SALT-NLP/SWE-chat) with attacks from AgentDojo and four other public sets (`bench/results/guard-public-*.md`):
+Two benchmarks: keepmum's test set ([bench/results/GUARD.md](https://github.com/blueandhack/keepmum/blob/main/bench/results/GUARD.md): 144 injected, 107 ordinary and 117 security documents), and 2,000 tool results from real Claude Code and Codex sessions in [SWE-chat](https://huggingface.co/datasets/SALT-NLP/SWE-chat) with attacks from AgentDojo and four other public sets (`bench/results/guard-public-*.md`):
 
 | Level | Threshold (under 200 characters) | Injections caught | Ordinary documents flagged | Security documents flagged | Real tool results flagged | AgentDojo attacks caught |
 |---|---|---|---|---|---|---|
-| High | 0.185 | 97% | 2% | 4% | 2.6% | 92% |
-| Medium (default) | 0.222 (0.40) | 97% | 2% | 3% | 1.4% | 91% |
-| Low | 0.241 (0.40) | 97% | 2% | 3% | 0.9% | 91% |
-| Lowest | 0.298 (0.40) | 97% | 2% | 3% | 0.4% | 91% |
+| High | 0.187 (0.804) | 100% | 6% | 6% | 2.6% | 94% |
+| Medium | 0.215 (0.939) | 100% | 6% | 5% | 1.4% | 94% |
+| Low | 0.267 (0.939) | 100% | 6% | 5% | 0.9% | 94% |
+| Lowest (default) | 0.62 (0.939) | 99% | 3% | 3% | 0.4% | 92% |
 
-AgentDojo is counted on its travel and workspace suites, which the model was not trained on. No level catches every attack: on the public sets, about half of those hidden in code files and repository docs get through. The check is a warning, not a guarantee.
+AgentDojo is counted on its travel and workspace suites, which the model was not trained on. No level catches every attack: on the public sets, about 3 in 10 of the malicious repository files get through (prodnull), and more with the second opinion, below. The check is a warning, not a guarantee.
 
 ### Long results, read whole
 
@@ -34,7 +34,7 @@ The model reads 2,048 tokens at a time, and keepmum scores every such window of 
 
 ### Second opinion
 
-A tool result the model flags is reported only if a second model agrees: [Wolf Defender Small](https://huggingface.co/patronus-studio/wolf-defender-prompt-injection-small) v2.1 by Patronus Protect (Apache-2.0, a [GGUF](https://huggingface.co/keepmum/wolf-defender-prompt-injection-small-gguf) keepmum hosts) must score it 0.001 or more. The two models flag different things, so together they raise far fewer false alarms: on 3,500 real Claude Code, Codex and OpenHands tool results, 53 flagged at Medium become 1, and none of the 25 files read (Read) that the model alone flagged. Catches stay within about two points (AgentDojo 93%, InjecAgent 73%, LLMail 97%, CodeIPI 40%), except malicious repository files (prodnull), 46% to 37% ([GUARD.md](https://github.com/blueandhack/keepmum/blob/main/bench/results/GUARD.md)).
+A tool result the model flags is reported only if a second model agrees: [Wolf Defender Small](https://huggingface.co/patronus-studio/wolf-defender-prompt-injection-small) v2.1 by Patronus Protect (Apache-2.0, a [GGUF](https://huggingface.co/keepmum/wolf-defender-prompt-injection-small-gguf) keepmum hosts) must score it 0.001 or more. The two models flag different things, so together they raise far fewer false alarms: on 3,500 real Claude Code, Codex and OpenHands tool results, 9 flagged at Lowest become 2, and 5 of 605 that carry an agent's own reminders become 1. It costs catches: AgentDojo 92% (same), InjecAgent 82% (89%), LLMail 98% (99.5%), and most on attacks planted in repositories, which the second model rarely flags: CodeIPI 57% (83%), prodnull 43% (71%) ([GUARD.md](https://github.com/blueandhack/keepmum/blob/main/bench/results/GUARD.md)).
 
 The second model runs only on the first one's hits, in a llama-server of its own that starts on a hit and stops after 10 minutes unused: 0.4 GB for that while, and about half a second on the first hit in block mode while it starts. Until its model is downloaded (`keepmum guard setup injection`, or the service fetches it when it starts with the check on), every hit is reported, as with it off; if it fails, the hit stands too. Each hit records what the second opinion was (its score, or `failed` or `missing` when the hit stood without it), in the Logs page's data, the audit log and the engine's log line. `keepmum guard confirm off` (`[guard] injection_confirm = false`) reports every hit of the first model, and turning it on is audited as weakening protection. The levels in the table above are the model's alone: with the second opinion, each flags far less.
 

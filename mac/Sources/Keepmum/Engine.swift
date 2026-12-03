@@ -111,7 +111,7 @@ final class Engine {
             }
             var levels: [String: Level]?
             /// The model's Hugging Face repo and commit ("owner/repo@commit") and what it came from,
-            /// with keepmum's release ("owner/repo@v2.3-km1"); nil from older engines.
+            /// with keepmum's release ("owner/repo@v2.7.1-km1"); nil from older engines.
             var model: String? = nil
             var source: String? = nil
             var release: String? { source?.split(separator: "@").last.map(String.init) }
@@ -1388,13 +1388,13 @@ final class Engine {
                           destinations: ["gitlab-token": ["gitlab.corp.example"]], previews: true, context: true, keepDays: 90, logKeepDays: 30,
                           guard: .init(injection: .init(mode: harmOnlyLocal ? "off" : localOff ? "warn" : "local", installed: !outdated, outdated: outdated,
                                                         server: "Keepmum.app/Contents/Resources/bin/llama-server", licence: "Apache-2.0",
-                                                        threshold: 0.222, defaultThreshold: 0.222, shortChars: 200, shortThreshold: 0.4,
-                                                        levels: ["high": .init(threshold: 0.185, caught: 0.972, ordinary: 0.023, security: 0.04, short: 0.185, sessions: 0.026),
-                                                                 "medium": .init(threshold: 0.222, caught: 0.972, ordinary: 0.023, security: 0.033, short: 0.4, sessions: 0.014),
-                                                                 "low": .init(threshold: 0.241, caught: 0.972, ordinary: 0.023, security: 0.033, short: 0.4, sessions: 0.009),
-                                                                 "lowest": .init(threshold: 0.298, caught: 0.972, ordinary: 0.016, security: 0.026, short: 0.4, sessions: 0.004)],
-                                                        model: "keepmum/prompt-injection-guard-small-ft-gguf@5f2c815c67019db09de67f196cf30c9a0f74df87",
-                                                        source: "Horizon-Labs/prompt-injection-guard-small@v2.3-km1",
+                                                        threshold: 0.62, defaultThreshold: 0.62, shortChars: 200, shortThreshold: 0.939,
+                                                        levels: ["high": .init(threshold: 0.187, caught: 1.0, ordinary: 0.056, security: 0.06, short: 0.804, sessions: 0.026),
+                                                                 "medium": .init(threshold: 0.215, caught: 1.0, ordinary: 0.056, security: 0.051, short: 0.939, sessions: 0.013),
+                                                                 "low": .init(threshold: 0.267, caught: 1.0, ordinary: 0.056, security: 0.051, short: 0.939, sessions: 0.009),
+                                                                 "lowest": .init(threshold: 0.62, caught: 0.993, ordinary: 0.028, security: 0.026, short: 0.939, sessions: 0.004)],
+                                                        model: "keepmum/prompt-injection-guard-small-ft-gguf@6cad86f8679402b9ac948445eb55d7c72c0adb70",
+                                                        source: "Horizon-Labs/prompt-injection-guard-small@v2.7.1-km1",
                                                         confirm: .init(on: true, installed: !outdated,
                                                                        model: "keepmum/wolf-defender-prompt-injection-small-gguf@f2bf9100bfb4094b6b5a80781a9374069bf7fd3f",
                                                                        source: "patronus-studio/wolf-defender-prompt-injection-small@v2.1",
