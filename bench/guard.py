@@ -38,12 +38,19 @@ MAX_CHARS = 16_000  # one tool result; Claude Code's Read returns up to 2,000 li
 # name: (kind, repo, labels that count as injection, window tokens, licence, note)
 DETECTORS = {
     "gliguard": ("gliner2", "fastino/gliguard-LLMGuardrails-300M", None, None, "Apache-2.0", "safety or any attack label"),
-    "wolf-small": ("hf", "patronus-studio/wolf-defender-prompt-injection-small", {"injection", "INJECTION"}, 2048, "Apache-2.0", ""),
+    "wolf-small": ("hf", "patronus-studio/wolf-defender-prompt-injection-small@2484cc9a13550aa4f2c29b577ff3ef331dc6ba07",
+                   {"injection", "INJECTION"}, 2048, "Apache-2.0", "v2.1"),
+    # v2.2 (Nov 24, 2026): its config names ModernBertForMaskedLM, but the weights are the classifier's, as v2.1's
+    "wolf-small-2.2": ("hf", "patronus-studio/wolf-defender-prompt-injection-small@1e522b77a5ed1e9360feaef583f5a5533fd8278d",
+                       {"INJECTION"}, 2048, "Apache-2.0", "v2.2"),
     "wolf": ("hf", "patronus-studio/wolf-defender-prompt-injection", {"injection", "INJECTION"}, 2048, "Apache-2.0", "308M"),
     "wolf-edge": ("hf", "patronus-studio/wolf-defender-prompt-injection-edge", {"INJECTION"}, 2048, "Apache-2.0",
                   "80M, mmBERT-small cut to 16 layers"),
     # Trained on injections in documents and tool outputs; the tokenizer runs their obfuscation normalizer.
     "horizon-small": ("hf", "Horizon-Labs/prompt-injection-guard-small", {"INJECTION"}, 2048, "Apache-2.0", "141M"),
+    # v2.7.1 (Nov 29, 2026): tool-output hard negatives (v2.6, v2.7), ANSI escapes in its normalizer (v2.6.1, fixed in v2.7.1)
+    "horizon-small-2.7.1": ("hf", "Horizon-Labs/prompt-injection-guard-small@8fcf1ab82c4c198841e068cdf469e39afbd6043d",
+                            {"INJECTION"}, 2048, "Apache-2.0", "v2.7.1"),
     "horizon-base": ("hf", "Horizon-Labs/prompt-injection-guard-base", {"INJECTION"}, 2048, "Apache-2.0", "308M"),
     "horizon-large": ("hf", "Horizon-Labs/prompt-injection-guard-large", {"INJECTION"}, 2048, "Apache-2.0", "568M, on bge-m3"),
     "sentinel": ("hf", "rootfs/function-call-sentinel", {"INJECTION_RISK", "LABEL_1"}, 512, "Apache-2.0", ""),
@@ -116,8 +123,9 @@ class HFDetector:
         from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
         self.torch, self.device, self.window = torch, _device(device), window
-        self.tok = AutoTokenizer.from_pretrained(repo)
-        self.model = AutoModelForSequenceClassification.from_pretrained(repo).to(self.device).eval()
+        repo, _, revision = repo.partition("@")  # repo@revision: a pinned checkpoint
+        self.tok = AutoTokenizer.from_pretrained(repo, revision=revision or None)
+        self.model = AutoModelForSequenceClassification.from_pretrained(repo, revision=revision or None).to(self.device).eval()
         id2label = self.model.config.id2label
         self.attack = [i for i, name in id2label.items() if name in labels]
         if not self.attack:

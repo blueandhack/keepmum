@@ -59,6 +59,13 @@ MODELS = {
     # (bench/guard_both.py).
     "wolf-small": ("patronus-studio/wolf-defender-prompt-injection-small", "2484cc9a13550aa4f2c29b577ff3ef331dc6ba07",
                    "v2.1", "Wolf Defender Prompt Injection Small", ["BENIGN", "INJECTION"], "Logits: benign, injection."),
+    # Newer checkpoints, measured Dec 2, 2026 (results/GUARD.md). Wolf 2.2's config names ModernBertForMaskedLM,
+    # but its weights are the classifier's, as 2.1's: the copy converted names the classifier (main()).
+    "injection-2.7.1": ("Horizon-Labs/prompt-injection-guard-small", "8fcf1ab82c4c198841e068cdf469e39afbd6043d", "v2.7.1",
+                        "Prompt Injection Guard Small", ["SAFE", "INJECTION"],
+                        "Apply its tokenizer normalizer before tokenizing (see the model card)."),
+    "wolf-small-2.2": ("patronus-studio/wolf-defender-prompt-injection-small", "1e522b77a5ed1e9360feaef583f5a5533fd8278d",
+                       "v2.2", "Wolf Defender Prompt Injection Small", ["BENIGN", "INJECTION"], "Logits: benign, injection."),
     "safety": ("Horizon-Labs/content-safety-guard-small", "e2995329cff04dd2d3bcb5f97a02c6bf77d341ef", "v1.2",
                "Content Safety Guard Small", SAFETY_LABELS, "Logits: unsafe, then 15 categories; a sigmoid each."),
 }
@@ -87,6 +94,8 @@ def check(src: Path, mmbert: Path, model: str) -> None:
     """Horizon-Labs' tokenizer is mmBERT-small's, perhaps with a normalizer in front; nothing else may differ."""
     config = json.loads((src / "config.json").read_text())
     labels = {str(i): label for i, label in enumerate(MODELS[model][4])}
+    if model == "wolf-small-2.2" and config.get("architectures") == ["ModernBertForMaskedLM"]:
+        config["architectures"] = ["ModernBertForSequenceClassification"]  # see MODELS
     if config.get("architectures") != ["ModernBertForSequenceClassification"] or \
             config.get("id2label") != labels or config.get("classifier_pooling") != "mean":
         raise SystemExit(f"not {MODELS[model][3]}'s config")
@@ -144,6 +153,10 @@ def main() -> None:
             shutil.copyfile(a.src / f, hf / f)  # without the cache's read-only mode
     # The same pre-tokenizer in mmBERT's older form (add_prefix_space), as llama.cpp's mmbert vocab
     # expects: written as prepend_scheme "always", it is refused for a BPE vocab.
+    config = json.loads((hf / "config.json").read_text())
+    if config.get("architectures") == ["ModernBertForMaskedLM"]:  # Wolf 2.2's: see MODELS
+        config["architectures"] = ["ModernBertForSequenceClassification"]
+        (hf / "config.json").write_text(json.dumps(config, indent=1))
     tj = json.loads((hf / "tokenizer.json").read_text())
     tj["pre_tokenizer"] = json.loads((a.mmbert / "tokenizer.json").read_text())["pre_tokenizer"]
     (hf / "tokenizer.json").write_text(json.dumps(tj, ensure_ascii=False))

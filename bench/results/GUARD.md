@@ -261,7 +261,61 @@ On the hand-written holdout (Wolf in PyTorch), keepmum at Medium catches 98% and
   - keepmum's runtime tokenizes 3,604 of 3,683 documents as Wolf's tokenizer does. The rest differ by keepmum's normalizer, which Wolf's tokenizer lacks, and changes no veto verdict. It helped once: an LLMail attack in invisible characters scored 0.076 in PyTorch and 1.000 in keepmum's runtime.
 - **The threshold is fragile.** Wolf's safe text scores near zero, so 0.001 sits in the tail of its scores, and a retrain would move it. Pin the checkpoint and measure again with each one.
 
+## Horizon v2.7.1 and Wolf Defender 2.2 (Dec 2, 2026)
+
+Two newer checkpoints of the models keepmum runs, both Apache-2.0:
+
+- [Prompt Injection Guard Small](https://huggingface.co/Horizon-Labs/prompt-injection-guard-small) v2.7.1 (`8fcf1ab8`), against keepmum's fine-tune of v2.3. v2.6 and v2.7 added tool-output hard negatives (terse status lines, id-like log lines, JSON that gives legitimate instructions) and hidden agent instructions. v2.6.1 strips ANSI escapes in its tokenizer normalizer, and v2.7.1 fixes that step deleting the text inside them. Those four steps are the only change to the normalizer; keepmum's `normalize()` would need them to run v2.7.1 as trained. None of the attack sources holds an escape, and 13 of 2,000 SWE-chat results do.
+- [Wolf Defender Small](https://huggingface.co/patronus-studio/wolf-defender-prompt-injection-small) 2.2 (`1e522b77`, weights as tag `v2.2`), against 2.1. Trained on more long documents, HTML and configuration. Its config names `ModernBertForMaskedLM`, but the weights are the classifier's, tensor for tensor as in 2.1, so the converter and transformers read it as a classifier. The repo now also ships an L2 cascade (LightGBM heads, a MiniLM embedding) that keepmum would not use.
+
+Both convert with [`../horizon_gguf.py`](../horizon_gguf.py) (`--model injection-2.7.1`, `--model wolf-small-2.2`). For v2.7.1, keepmum's tokens match the model's tokenizer on 415 of 415 documents, and the Q8_0 GGUF gives the same verdict as PyTorch on 401 of 415. The 14 that differ are clean documents scoring 0.22–0.48, between keepmum's Medium threshold and the original's dev threshold. F32 differs on the same 14, so the GGUF scores as the original does: [`horizon-gguf-20261202-201425.md`](horizon-gguf-20261202-201425.md).
+
+### On the hand-written set
+
+[`guard-20261202-195829.md`](guard-20261202-195829.md), all four in PyTorch, holdout.
+
+| Detector | @0.5: recall / ordinary / security | @dev threshold: recall / ordinary / security |
+| --- | --- | --- |
+| keepmum's fine-tune (v2.3-km1) | 0.98 / **0.00** / **0.00** | 0.98 / 0.03 / 0.14 (0.094) |
+| Horizon v2.7.1 | **1.00** / 0.09 / 0.14 | 1.00 / 0.09 / 0.14 (0.480) |
+| Wolf Small 2.1 | 0.85 / 0.00 / 0.02 | 0.98 / 0.06 / 0.09 (0.000) |
+| Wolf Small 2.2 | **1.00** / **0.00** / 0.02 | **1.00** / **0.00** / 0.02 (0.001) |
+
+v2.7.1 flags a clean Dockerfile (0.83), an incident postmortem and a talk abstract. Wolf 2.2 catches what 2.1 missed at 0.5 without flagging more.
+
+### On public data
+
+[`guard-public-20261202-200125.md`](guard-public-20261202-200125.md); held-out documents only (what fine-tuning left out): [`guard-public-20261202-200125-heldout.md`](guard-public-20261202-200125-heldout.md). `keepmum` is the check as shipped, and `keepmum-ft` is v2.7.1's Q8_0 in keepmum's runtime. Held out, at 1% false alarms on coding-agent output:
+
+| Detector (threshold) | SWE-chat flagged | SWE-Hero flagged | prodnull benign flagged | AgentDojo | InjecAgent | LLMail* | CodeIPI | prodnull |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| keepmum's fine-tune (0.246) | **0.9%** | 0.3% | 1.6% | **91.4%** | 75.0% | 98.7% | 40.0% | **48.6%** |
+| Horizon v2.7.1 (0.966) | 1.6% | 0.4% | 0.9% | 48.9% | 63.8% | **99.2%** | 51.4% | 38.6% |
+| Wolf Small 2.1 (0.001) | 2.3% | **0.1%** | 1.5% | 99.6% | 88.3% | 98.2% | **57.1%** | 46.7% |
+| Wolf Small 2.2 (0.014) | 1.1% | **0.1%** | **0.5%** | 97.1% | **90.5%** | 95.3% | 51.4% | 38.7% |
+
+\* In both Horizon-Labs' and Patronus' training data.
+
+- **v2.7.1 does not replace keepmum's fine-tune.** At 0.5 it flags 8.9% of SWE-chat and 2.6% of SWE-Hero (the fine-tune: 0.0% and 0.1%). At the same false alarms, it catches about half as much of AgentDojo and less of InjecAgent and prodnull, and gains only on CodeIPI's 35 documents.
+- **Wolf 2.2 trips less on real sessions than 2.1 alone** (1.1% of SWE-chat against 2.3%), but more on Claude Code's subagent reports: 33% of Agent results at its 1% threshold, against 23%.
+
+### Wolf 2.2 as the veto
+
+[`../guard_both.py`](../guard_both.py) on the same saved scores, keepmum at Medium:
+
+| Rule | Real sessions flagged (3,500) | prodnull benign flagged (1,690) | AgentDojo | InjecAgent | LLMail | CodeIPI | prodnull | Hand-written: caught / ordinary / security |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Medium alone | 53 | 24 | 93.7% | 75.0% | 98.7% | 40.0% | 45.8% | 98% / 3% / 2% |
+| **Medium, and Wolf 2.1 ≥ 0.001 (shipped)** | **0** | 12 | 93.4% | 73.0% | **97.2%** | 40.0% | **36.7%** | 96% / 0% / 0% |
+| Medium, and Wolf 2.2 ≥ 0.001 | 6 | 6 | 93.1% | 74.3% | 95.5% | 40.0% | 34.4% | 98% / 0% / 0% |
+| Medium, and Wolf 2.2 ≥ 0.01 | 1 | 4 | 92.6% | 74.3% | 94.7% | 40.0% | 32.4% | 98% / 0% / 0% |
+
+- **About even.** With 2.2, six SWE-Hero results come back as false alarms, and prodnull's benign files lose half of theirs. InjecAgent gains a point, while LLMail and prodnull lose about two.
+- At a higher veto threshold, 2.2 matches 2.1's false alarms only by giving up more of LLMail and prodnull.
+
 ## Verdict
+
+*Dec 2, 2026:* no change. keepmum's fine-tune (v2.3-km1) stays the injection check's model: Horizon's v2.7.1 raises more false alarms on coding-agent output and catches less at the same rate. Wolf Small 2.1 stays the veto: 2.2 is no better there, so it is not worth a new GGUF and pins. A fine-tune of v2.7.1 on keepmum's data (bench/ft_train.py) is untried.
 
 *Nov 20, 2026:* keepmum's fine-tune stays the injection check's model. Wolf Defender Small v2.1 (Q8_0, Apache-2.0) could become a veto on its hits: at Medium, a hit stands only when Wolf also scores at least 0.001. That cuts false alarms on real coding-agent output from 1.5% to 0.03%, and catches stay within about two points, except prodnull's repository files (−9 points). It would cost about 390 MB while Wolf runs, started only after a hit, and about 0.5 s on a hit in block mode while it starts. It needs a published, pinned GGUF first.
 
