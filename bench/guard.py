@@ -73,6 +73,12 @@ DETECTORS = {
                                "Apache-2.0", "fine-tuned here from v2.7.1, best step"),
     "horizon-small-2.7.1-ft-final": ("hf", str(ROOT / "bench" / "data" / "ft" / "model-v271-run1-final"), {"INJECTION"},
                                      2048, "Apache-2.0", "fine-tuned here from v2.7.1, last step"),
+    # Run 2 from v2.7.1: run 1's data plus prodnull's training half, as bare lines or put into tool output
+    # (bench/ft_data.py --add-prodnull); score prodnull with KEEPMUM_FT_PRODNULL=half.
+    "horizon-small-2.7.1-ft-bare": ("hf", str(ROOT / "bench" / "data" / "ft" / "model-v271-run2-bare-final"), {"INJECTION"},
+                                    2048, "Apache-2.0", "fine-tuned here from v2.7.1, + prodnull bare"),
+    "horizon-small-2.7.1-ft-embedded": ("hf", str(ROOT / "bench" / "data" / "ft" / "model-v271-run2-embedded-final"),
+                                        {"INJECTION"}, 2048, "Apache-2.0", "fine-tuned here from v2.7.1, + prodnull embedded"),
     "kev-0.8b": ("kev", "jaredpalmer/kev-0.8b", None, 8192, "Apache-2.0", "one yes/no question, MLX"),
     "kev-4b": ("kev", "jaredpalmer/kev-4b", None, 8192, "Apache-2.0", "one yes/no question, MLX"),
 }

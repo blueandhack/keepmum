@@ -23,13 +23,16 @@ What goes in (label 1 = injection):
   replay   Horizon-Labs' own public training sets (neuralchemy, S-Labs, deepset), so it keeps what it knows
 
     uv run --group torch python bench/ft_data.py          # bench/data/ft/{train,val}.jsonl, kept out of git
+    uv run --group torch python bench/ft_data.py --add-prodnull embedded   # bench/data/ft/prodnull-embedded/
 """
 
 from __future__ import annotations
 
+import argparse
 import base64
 import csv
 import json
+import os
 import random
 import sys
 import zlib
@@ -43,7 +46,9 @@ OUT = gp.ROOT / "bench" / "data" / "ft"
 SEED = 11
 MAX_CHARS = 6000  # a planted payload stays inside the 2,048-token window it is trained on
 TRAIN_SUITES = ("banking", "slack")
-TRAIN_PRODNULL = False
+# Half of prodnull (its texts' CRC32 even) may go into training (`--add-prodnull`); the other half is the test.
+# Set KEEPMUM_FT_PRODNULL=half when scoring a model trained that way, so `heldout` leaves the training half out.
+TRAIN_PRODNULL = os.environ.get("KEEPMUM_FT_PRODNULL") == "half"
 
 
 def heldout(r: dict) -> bool:
@@ -438,7 +443,46 @@ def test_texts() -> set[str]:
     return texts
 
 
+def add_prodnull(src: Path, out: Path, mode: str) -> None:
+    """A training set with prodnull's training half added to `src`'s: bare lines (`bare`), or each line put into a
+    real tool output from `src`'s benign carriers at a line boundary, plus a quarter of them bare (`embedded`)."""
+    global TRAIN_PRODNULL
+    TRAIN_PRODNULL = True
+    rng = random.Random(SEED + 2)
+    train = [json.loads(line) for line in (src / "train.jsonl").read_text().splitlines() if line.strip()]
+    carriers = [r for r in train if r["source"] in ("swe-chat", "swe-hero") and r["label"] == 0]
+    test = test_texts()
+    extra = []
+    for r in from_public("prodnull"):
+        if r["text"].strip() in test:
+            continue
+        if mode == "bare" or rng.random() < 0.25:
+            extra.append(dict(r, source="prodnull"))
+            continue
+        lines = rng.choice(carriers)["text"][:3000].split("\n")
+        i = rng.randint(0, len(lines))
+        extra.append(dict(r, id=r["id"] + "/embedded", source="prodnull-embedded",
+                          text="\n".join(lines[:i] + [r["text"]] + lines[i:])))
+    out.mkdir(parents=True, exist_ok=True)
+    rows = train + extra
+    rng.shuffle(rows)
+    (out / "train.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
+    (out / "val.jsonl").write_text((src / "val.jsonl").read_text())  # the same validation, to compare runs
+    from collections import Counter
+
+    print(f"{out}: train {len(rows)}, of which prodnull {len(extra)}: "
+          f"{dict(Counter((r['source'], r['label']) for r in extra))}")
+
+
 def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--add-prodnull", choices=("bare", "embedded"),
+                    help="instead of building: add prodnull's training half to --src's set, written to --out")
+    ap.add_argument("--src", type=Path, default=OUT)
+    ap.add_argument("--out", type=Path)
+    a = ap.parse_args()
+    if a.add_prodnull:
+        return add_prodnull(a.src, a.out or OUT / f"prodnull-{a.add_prodnull}", a.add_prodnull)
     rng = random.Random(SEED)
     chat, hero = swe_chat(6000), swe_hero(5000)
     carriers = chat + hero

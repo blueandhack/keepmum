@@ -65,6 +65,7 @@ def main() -> None:
     ap.add_argument("--seed", type=int, default=3)
     ap.add_argument("--base-rev", default=BASE_REV, help=f"the revision of {BASE} to start from")
     ap.add_argument("--device", default="mps", help="mps, cuda, or auto (cuda, else mps)")
+    ap.add_argument("--data", type=Path, default=FT, help="the folder with train.jsonl and val.jsonl")
     a = ap.parse_args()
     dev = ("cuda" if torch.cuda.is_available() else "mps") if a.device == "auto" else a.device
 
@@ -76,7 +77,7 @@ def main() -> None:
     inj = {v: int(k) for k, v in model.config.id2label.items()}["INJECTION"]
 
     def load(name):
-        recs = [json.loads(line) for line in (FT / f"{name}.jsonl").read_text().splitlines() if line.strip()]
+        recs = [json.loads(line) for line in (a.data / f"{name}.jsonl").read_text().splitlines() if line.strip()]
         enc = tok([r["text"] for r in recs], truncation=True, max_length=a.max_len)["input_ids"]
         return recs, enc
 
@@ -124,7 +125,7 @@ def main() -> None:
         opt, lambda s: (s + 1) / warm if s < warm else max(0.0, (total - s) / max(1, total - warm)))
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     out = FT / f"model-{stamp}"
-    log = {"args": vars(a), "base": f"{BASE}@{a.base_rev}", "device": dev, "log": []}
+    log = {"args": {k: str(v) if isinstance(v, Path) else v for k, v in vars(a).items()}, "base": f"{BASE}@{a.base_rev}", "device": dev, "log": []}
 
     def save(step, auc):
         out.mkdir(parents=True, exist_ok=True)

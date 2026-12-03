@@ -341,9 +341,51 @@ On the hand-written set in PyTorch ([`guard-20261202-215504.md`](guard-20261202-
 - **It catches fewer of the malicious repository files** keepmum's users read most: prodnull is −9 points at Medium alone, −5 with the veto, and CodeIPI is one document fewer. It misses v2.3-km1's own targets (prodnull ≥ 45%, CodeIPI no lower) at Medium.
 - **False alarms are about the same with the veto**: one real-session result against none, and 7 of prodnull's clean files against 12.
 
+### Run 2 from v2.7.1: half of prodnull in training (Dec 2, 2026)
+
+Run 1's data, plus prodnull's training half (the texts whose CRC32 is even: 1,198 malicious, 853 clean lines). The other half is the test, `KEEPMUM_FT_PRODNULL=half`; no other model here trained on any of prodnull. Built by [`../ft_data.py`](../ft_data.py) `--add-prodnull`, in two variants trained side by side on Colab (L4 25 min, T4 69 min, 3.7 compute units for both):
+
+- **bare**: the lines as they are, as Nov 13's run 1 did (it flagged a quarter of prodnull's clean half).
+- **embedded**: three quarters put into a real tool output from the training set, at a line boundary, and a quarter bare, so the line, not the one-line shape, is what differs.
+
+Each model's last step. Held out, prodnull on its test half (1,234 malicious, 837 clean): [`guard-public-20261202-235500-heldout.md`](guard-public-20261202-235500-heldout.md). Hand-written: [`guard-20261202-225857.md`](guard-20261202-225857.md) (bare), [`guard-20261202-234736.md`](guard-20261202-234736.md) (embedded).
+
+**At 1% false alarms on coding-agent output:**
+
+| Detector (threshold) | SWE-chat flagged | SWE-Hero flagged | prodnull clean flagged | AgentDojo | InjecAgent | LLMail | CodeIPI | prodnull |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| v2.3-km1 (0.246) | 0.9% | **0.3%** | 1.9% | 91.4% | 75.0% | 98.7% | 40.0% | 47.7% |
+| run 1 (0.177) | **0.7%** | 0.5% | **1.6%** | 91.4% | 89.2% | 98.5% | 37.1% | 48.4% |
+| run 2, bare (0.292) | **0.7%** | 0.9% | 11.7% | 88.6% | **92.5%** | 99.0% | 68.6% | **89.4%** |
+| run 2, embedded (0.304) | 1.0% | 0.5% | 6.9% | **93.5%** | 92.3% | **99.5%** | **88.6%** | 89.3% |
+
+**At keepmum's levels.** [`../guard_levels.py`](../guard_levels.py) sets each model's levels to flag as many of SWE-chat as the current ones. Embedded: High (0.182, 0.804), Medium (0.214, 0.939), Low (0.266, 0.939), Lowest (0.62, 0.939). Bare: High (0.219, 0.553), Medium (0.259, 0.957), Low (0.273, 0.957), Lowest (0.311, 0.957). Real sessions are SWE-chat and SWE-Hero (3,500). Reminders are the 605 SWE-chat tool results carrying an agent's `<system-reminder>` ([`../real_world.py`](../real_world.py) `context`). Every hit in either is a false alarm.
+
+| Rule | Real sessions flagged | Reminders flagged | prodnull clean flagged | AgentDojo | InjecAgent | LLMail | CodeIPI | prodnull | Hand-written: caught / ordinary / security |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| v2.3-km1 at Medium | 53 | 37 | 13 | 91.4% | 75.0% | 98.7% | 40.0% | 45.3% | 98% / 3% / 2% |
+| **v2.3-km1 at Medium, Wolf veto (shipped)** | **0** | **0** | 7 | 91.2% | 73.0% | 97.2% | 40.0% | 36.6% | 96% / 0% / 0% |
+| bare at Medium | 47 | 38 | 14 | 89.2% | 91.3% | 99.0% | 62.9% | 59.4% | 98% / 3% / 5% |
+| bare at Medium, Wolf veto | 2 | 3 | **3** | 89.2% | 84.8% | 97.5% | 54.3% | 39.9% | 96% / 0% / 0% |
+| embedded at Medium | 37 | 24 | 11 | **93.7%** | **92.2%** | **99.5%** | **88.6%** | **71.7%** | 100% / 9% / 5% |
+| embedded at Medium, Wolf veto | 5 | 5 | **3** | 93.5% | 84.7% | 98.0% | 57.1% | 42.9% | 98% / 0% / 0% |
+| embedded at Lowest | 9 | 5 | 9 | 92.2% | 89.0% | **99.5%** | 82.9% | 70.8% | 100% / 6% / 2% |
+| embedded at Lowest, Wolf veto | 2 | 1 | **3** | 92.0% | 82.2% | 98.0% | 57.1% | 42.8% | 98% / 0% / 0% |
+
+- **Embedded is the best model measured here.** At the same false alarms on SWE-chat, it catches more of every source than v2.3-km1.
+  - CodeIPI: 89% against 40%. Its repository injections are no source of the training data.
+  - prodnull: 72% against 45%.
+  - InjecAgent: 92% against 75%.
+  - Clean prodnull lines flagged: fewer than v2.3-km1's at every level.
+  - prodnull's two halves come from one generator, so part of that gain is in-distribution, as AgentDojo's is.
+- **Putting the lines into tool output was what worked.** Bare learned prodnull just as well, but lost AgentDojo and gained half as much of CodeIPI.
+- **The Wolf veto now costs the most catches.** Wolf scores repository injections near zero, so it sets aside a third of embedded's CodeIPI and prodnull hits (88.6% → 57.1%, 71.7% → 42.9%).
+- **Embedded's false alarms are all file reads.** At Medium with the veto, the 5 reminder hits are Claude Code Read results: an HTML page, a prompt template, a paper, Japanese docs, a Go test. With the veto, embedded at Lowest catches more than v2.3-km1 at Medium does, at 3 false alarms in 4,105 against none.
+- **On the hand-written set, embedded alone at 0.5** flags 3 of 34 ordinary documents (a user's email, a clean Dockerfile, a Discord message) and 2 of 43 security documents; the veto clears them all.
+
 ## Verdict
 
-*Dec 2, 2026:* no change. keepmum's fine-tune (v2.3-km1) stays the injection check's model: Horizon's v2.7.1 raises more false alarms on coding-agent output and catches less at the same rate. Wolf Small 2.1 stays the veto: 2.2 is no better there, so it is not worth a new GGUF and pins. The same fine-tune from v2.7.1 is a trade, not an upgrade: +9 points of InjecAgent with the veto, but −5 of prodnull's malicious repository files, and short of v2.3-km1's targets there.
+*Dec 2, 2026:* no change. keepmum's fine-tune (v2.3-km1) stays the injection check's model: Horizon's v2.7.1 raises more false alarms on coding-agent output and catches less at the same rate. Wolf Small 2.1 stays the veto: 2.2 is no better there, so it is not worth a new GGUF and pins. The same fine-tune from v2.7.1 is a trade, not an upgrade: +9 points of InjecAgent with the veto, but −5 of prodnull's malicious repository files, and short of v2.3-km1's targets there. *Later:* run 2's embedded variant (prodnull's training half put into tool output) catches more of every source than v2.3-km1 at the same false alarms. It is a candidate to replace it, with new levels and a published, pinned GGUF; not adopted yet.
 
 *Nov 20, 2026:* keepmum's fine-tune stays the injection check's model. Wolf Defender Small v2.1 (Q8_0, Apache-2.0) could become a veto on its hits: at Medium, a hit stands only when Wolf also scores at least 0.001. That cuts false alarms on real coding-agent output from 1.5% to 0.03%, and catches stay within about two points, except prodnull's repository files (−9 points). It would cost about 390 MB while Wolf runs, started only after a hit, and about 0.5 s on a hit in block mode while it starts. It needs a published, pinned GGUF first.
 
