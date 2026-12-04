@@ -81,6 +81,7 @@ class Passes:
         text holds a secret, a value masked before or one masked elsewhere in this text: each is
         masked whole (decoded.py)."""
         text, known, blocks = scan.text, scan.known, scan.blocks
+        from ..decoded import view_lines
         from ..detect import PRIORITY
         from ..detect.rules import GUESSES
 
@@ -103,7 +104,8 @@ class Passes:
             if not kinds and self._holds_a_piece(decoded):
                 kinds = ["SECRET"]
             if kinds:
-                out.append(Span(start, end, min(kinds, key=PRIORITY.__getitem__), 0.9, "decoded"))
+                kind = min(kinds, key=PRIORITY.__getitem__)
+                out += [Span(a, b, kind, 0.9, "decoded") for a, b in view_lines(text, start, end)]
                 # Each value found inside, learned as itself: a later dump the decoder cannot read (a
                 # model's own script, its own offsets) still holds it, whole or in pieces, and is
                 # masked as known (enc-01 on Claude Code, Nov 30: `od -c .env` masked whole, then a

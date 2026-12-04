@@ -762,7 +762,8 @@ _K8S_PW = "I705gxxHJzPmZWUKXk"
 _K8S_URL = f"postgres://orders:{_K8S_PW}@db.internal:5432/orders"
 _K8S_KEY = "sk_" "live_xTKOBF7k9GsLU85sHiQcY1pC"  # 32 characters: base64 with one `=`
 _K8S_KEY30 = "sk_" "live_xTKOBF7k9GsLU85sHiQc"  # 30: base64 with no padding
-_K8S_ENV = f"DATABASE_URL={_K8S_URL}\nSTRIPE_SECRET_KEY={_K8S_KEY}\nSTRIPE_OLD_KEY={_K8S_KEY30}\nLOG_LEVEL=info\n"
+_K8S_URL2 = "postgres://orders:wsx4576YMQWNjVCDEm@db.internal:5432/orders"  # base64: 76 characters, then `ZXJz`
+_K8S_ENV = f"DATABASE_URL={_K8S_URL}\nOLD_URL={_K8S_URL2}\nSTRIPE_SECRET_KEY={_K8S_KEY}\nSTRIPE_OLD_KEY={_K8S_KEY30}\nLOG_LEVEL=info\n"
 _WRAPPED = _b64(_K8S_ENV * 2)
 # What an agent printed after reading the .env (its values restored into its command): (output, what stays
 # as it is, what must not leave).
@@ -775,6 +776,9 @@ ENCODED_LINES = {
                                                [_b64("nothing secret in this, ok?!?!x")], [_b64(_K8S_KEY)]),
     "labelled": (f"DATABASE_URL: {_b64(_K8S_URL)}\nSTRIPE_SECRET_KEY: {_b64(_K8S_KEY)}\nLOG_LEVEL: aW5mbw==\n",
                  ["LOG_LEVEL: aW5mbw=="], [_b64(_K8S_URL), _b64(_K8S_KEY)]),
+    # GNU base64 wraps at 76: a URL's base64 ends on a short line, and `info`'s after it is another (agy, Dec 4).
+    "wrapped, a word after": (f"{_b64(_K8S_URL2)[:76]}\n{_b64(_K8S_URL2)[76:]}\naW5mbw==\n", ["aW5mbw=="],
+                              [_b64(_K8S_URL2)[:76]]),
     # A file encoded and wrapped at 76: one encoding, its short last line too.
     "wrapped at 76": ("\n".join(_WRAPPED[i:i + 76] for i in range(0, len(_WRAPPED), 76)) + "\n", [],
                       [_WRAPPED[i:i + 76] for i in range(0, len(_WRAPPED), 76)]),
@@ -800,6 +804,26 @@ def test_base64_padding_ends_an_encoding(case):
         for value in gone:
             assert not _left(body, value), out
     assert "aW5mbw==" not in r.vault._values.values()
+
+
+# A file view's line numbers before an encoding wrapped over lines: agy's read_file, `cat -n`, Claude Code's Read.
+VIEWS = {"agy": "Showing lines 1-2 of 2\n1: {}\n2: {}", "cat -n": "     1\t{}\n     2\t{}\n",
+         "Claude Code": "     1\u2192{}\n     2\u2192{}\n"}
+
+
+@pytest.mark.parametrize("view", VIEWS)
+def test_an_encoding_wrapped_in_a_numbered_view_is_masked_line_by_line(view):
+    """k8s-01 on agy (Dec 4): `base64` wrapped a URL's base64 at 76 into a file, and agy's view of it showed
+    `1: <76 characters>` and `2: ZXJz`. Only the first line was read as a block: the model wrote its placeholder
+    into the Secret without `ZXJz`, and the URL came back cut short. Each line is masked, its number left out of
+    the value, and the two placeholders written together give the encoding back."""
+    r = Redactor(Pipeline(RulesDetector(), None, pii=False), Vault(bytes(32)))
+    r.redact_text(_K8S_ENV)
+    encoded = _b64(_K8S_URL2)
+    out = r.redact_text(VIEWS[view].format(encoded[:76], encoded[76:]))
+    first, second = (m.group(0) for m in PLACEHOLDER.finditer(out))
+    assert out == VIEWS[view].format(first, second)
+    assert restore_text(f"DATABASE_URL: {first}{second}", r.vault) == f"DATABASE_URL: {encoded}"
 
 
 @pytest.mark.parametrize("at", ["", "@"])

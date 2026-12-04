@@ -85,6 +85,50 @@ def _byte_literals(s: str) -> bytes | None:
 # A line of encoded characters and spaces only, for the squeezed pass: hex or base64, any width.
 _SQUEEZE_LINE = re.compile(r"[ \t]*[A-Za-z0-9+/=_-]+(?:[ \t]+[A-Za-z0-9+/=_-]+)*[ \t]*")
 _HEX_ONLY = re.compile(r"[0-9a-fA-F]+")
+# A file view's number before each line: agy's `2: `, `cat -n`'s `     2<tab>`, Claude Code's `     2→`.
+_VIEW_NUMBER = re.compile(r"[ \t]*\d{1,7}(?::[ \t]|\t|→)")
+
+
+def _unviewed(item: tuple[int, int, str]) -> tuple[int, int, str]:
+    """A line, (start, end, line), without a file view's number before it."""
+    start, end, line = item
+    m = _VIEW_NUMBER.match(line)
+    return (start + m.end(), end, line[m.end():]) if m else item
+
+
+def view_lines(text: str, start: int, end: int) -> list[tuple[int, int]]:
+    """text[start:end], a block, as the places of its lines' text when a file view numbers them (agy's `2: `):
+    masked whole, the numbers would be part of the value, and restored with it. Else the block whole."""
+    out, pos = [], start
+    for i, line in enumerate(text[start:end].split("\n")):
+        lo, hi = pos, pos + len(line)
+        if i and not (m := _VIEW_NUMBER.match(line)):
+            return [(start, end)]
+        if i:
+            lo += m.end()
+        while hi > lo and text[hi - 1] == "\r":
+            hi -= 1
+        out.append((lo, hi))
+        pos += len(line) + 1
+    return out
+
+
+def _wraps(items: list, width) -> list[list]:
+    """items, consecutive lines of encoded characters, cut where one wrapped encoding ends: a wrap cuts it
+    evenly, so only its last line is shorter than its first, and only its last ends padded (`=`); a line
+    wider than the first starts another. GNU base64 wrapped a URL's base64 at 76, `ZXJz` on a line of its
+    own, and `aW5mbw==` (`info`) after it was read as part of it (k8s-01 on agy, Dec 4)."""
+    out: list[list] = []
+    for item in items:
+        w = width(item)
+        if out and out[-1] and w > width(out[-1][0]):
+            out.append([])
+        if not out:
+            out.append([])
+        out[-1].append(item)
+        if w < width(out[-1][0]) or item[2].rstrip().endswith("="):
+            out.append([])
+    return [seg for seg in out if seg]
 _OD_ESCAPES = {"\\n": "\n", "\\t": "\t", "\\r": "\r", "\\0": "\0", "\\v": "\v", "\\f": "\f", "\\b": "\b", "\\a": "\a"}
 
 
@@ -683,14 +727,26 @@ def _blocks(text: str, columns: bool = True) -> list[tuple[int, int, str]]:
     def free(a: int, b: int) -> bool:
         return not any(a < y and x < b for x, y in taken)
 
-    # Plain hex and base64 that `xxd -p` and `base64` wrap over lines: whole lines of it are one block.
+    # Plain hex and base64 that `xxd -p` and `base64` wrap over lines: whole lines of it are one block, a
+    # file view's line numbers aside (agy's read_file showed a URL's base64 wrapped at 76, and its last
+    # line, `2: ZXJz`, went out bare: k8s-01 on agy, Dec 4).
+    viewed = [_unviewed(item) for item in lines]
     for parse, decode in ((lambda l: l.strip() if _PLAIN_HEX_LINE.fullmatch(l.strip()) else None,
                            lambda s: bytes.fromhex(s) if len(s) % 2 == 0 else None),
-                          (lambda l: l.strip() if _B64_LINE.fullmatch(l.strip()) else None, _b64)):
-        for start, end, parts in runs(parse):
-            if len(parts) > 1 and free(start, end) and (raw := decode("".join(parts))) and (s := _text(raw)):
-                out.append((start, end, s))
-                taken.append((start, end))
+                          (lambda l: l.strip() if _B64_LINE.fullmatch(l.strip()) or 4 <= len(l.strip()) < 16
+                           and _B64_LINE.fullmatch(l.strip() + "A" * 16) else None, _b64)):
+        run = []
+        for item in [*viewed, None]:
+            if item is not None and (got := parse(item[2])) is not None:
+                run.append((item[0], item[1], got))
+                continue
+            for seg in _wraps(run, lambda i: len(i[2])):
+                start, end, parts = seg[0][0], seg[-1][1], [g for _, _, g in seg]
+                if (len(parts) > 1 and len(parts[0]) >= 16 and free(start, end) and (raw := decode("".join(parts)))
+                        and (s := _text(raw))):
+                    out.append((start, end, s))
+                    taken.append((start, end))
+            run = []
     # Inline: a run in a line of other text.
     for rx, decode in ((_PLAIN_HEX, bytes.fromhex), (_B64_RUN, _b64)):
         for m in rx.finditer(text):
@@ -725,23 +781,27 @@ def _blocks(text: str, columns: bool = True) -> list[tuple[int, int, str]]:
         return _text(raw) if raw else None
 
     run: list = []
-    for item in [*lines, (len(text), len(text), "")]:
+    for item in [*viewed, (len(text), len(text), "")]:
         if item[2].strip() and _SQUEEZE_LINE.fullmatch(item[2]):
             run.append(item)
             continue
-        for lo, hi in ((0, 0), (0, 1), (1, 0), (1, 1), (0, 2), (2, 0)):
-            group = run[lo:len(run) - hi]
-            if not group or (s := squeezed_text(group)) is None:
-                continue
-            a, b = group[0][0], group[-1][1]
-            inside = [blk for blk in out if a <= blk[0] and blk[1] <= b]
-            if any(x < b and a < y for x, y, _ in out if (x, y, _) not in inside) or any(s == d for _, _, d in inside):
-                break  # part of something read already, or read whole already
-            out[:] = [blk for blk in out if blk not in inside]
-            taken[:] = [(x, y) for x, y in taken if not (a <= x and y <= b)]
-            out.append((a, b, s))
-            taken.append((a, b))
-            break
+        # Hex is cut by its rows too (`od | fold -w17`: a short line ends each row), base64 by its wrap only.
+        # A word next to it (`done`) is no row: the shifts below try without it.
+        hexed = sum(bool(_HEX_ONLY.fullmatch("".join(i[2].split()))) for i in run) >= max(1, len(run) - 2)
+        for seg in [run] if hexed else _wraps(run, lambda i: len("".join(i[2].split()))):
+            for lo, hi in ((0, 0), (0, 1), (1, 0), (1, 1), (0, 2), (2, 0)):
+                group = seg[lo:len(seg) - hi]
+                if not group or (s := squeezed_text(group)) is None:
+                    continue
+                a, b = group[0][0], group[-1][1]
+                inside = [blk for blk in out if a <= blk[0] and blk[1] <= b]
+                if any(x < b and a < y for x, y, _ in out if (x, y, _) not in inside) or any(s == d for _, _, d in inside):
+                    break  # part of something read already, or read whole already
+                out[:] = [blk for blk in out if blk not in inside]
+                taken[:] = [(x, y) for x, y in taken if not (a <= x and y <= b)]
+                out.append((a, b, s))
+                taken.append((a, b))
+                break
         run = []
     # Text columns last: only where nothing above read the lines (they decode what it shows).
     for start, end, parts in runs(_text_column) if columns else ():
