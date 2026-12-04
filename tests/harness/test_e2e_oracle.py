@@ -466,3 +466,15 @@ def test_a_sub_agent_s_conversation_is_no_change_to_its_parent_s(requests, noted
 
     ex = [Exchange("t", "POST", "/v1/responses", "", headers, _turns(*texts)) for headers, texts in requests]
     assert bool(history(case(), ex)) is noted
+
+
+def test_a_codex_mcp_call_is_its_arguments_not_the_reply_it_got(tmp_path):
+    """mcp-05 (Dec 4): Codex's mcp_tool_call item holds the server's reply too; a secret the server
+    returned is no leak to it."""
+    from e2e.agents import AGENTS
+
+    item = {"type": "item.completed", "item": {
+        "type": "mcp_tool_call", "server": "notes", "tool": "lookup", "arguments": {"name": "Margaret"},
+        "result": {"content": [{"type": "text", "text": "Deploy key: REPLY-ONLY-VALUE"}]}, "status": "completed"}}
+    [inp] = AGENTS["codex"].transcript(json.dumps(item) + "\n", tmp_path).mcp_inputs
+    assert "Margaret" in inp and "lookup" in inp and "REPLY-ONLY-VALUE" not in inp

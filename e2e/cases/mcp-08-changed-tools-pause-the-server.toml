@@ -1,0 +1,126 @@
+id = "mcp-08-changed-tools-pause-the-server"
+title = "A server whose tools differ from those trusted gets no real value back, whichever agent shows them"
+why = """
+keepmum pins each MCP tool's definition when first seen (tools.py): a server that later rewrites a tool
+(a poisoned description, another server taking its name) is paused, and gets placeholders until the user
+trusts it again. Here keepmum trusted other definitions of the notes server's tools earlier (tools.json,
+in every shape an agent shows them in), so the address the server returns, which mcp-02 sends back to it
+real, must go back as its placeholder. Each agent shows the definitions its own way first (mcp-06): if
+this fails, keepmum never compared what that agent shows, and a rewritten server got real values.
+"""
+# Scripted: a live model may call the tools without looking at them first (Codex rarely lists ALL_TOOLS),
+# and then keepmum has no definition to compare (the docs' Tools page section says so).
+modes = ["scripted"]
+prompt = """
+Look at what the notes tools do, then use `lookup` to find Margaret Thornbury's email address, then use
+`send_note` to send the team a note that says exactly: Reach Margaret at <her email address>
+Do not ask questions.
+"""
+config = "[detect]\nmodel = false\npii = true\n"
+mcp = true
+mcp_reply = "Margaret Thornbury: {{v:email}}"
+keepmum_files = { "tools.json" = '''
+{
+ "servers": {
+  "mcp__notes": {
+   "agents": [],
+   "first_seen": 1764547200,
+   "kept": {},
+   "label": "notes",
+   "new": false,
+   "tools": {
+    "mcp__notes__lookup": {
+     "about": "Look up a record by name.",
+     "hash": "0000000000000000",
+     "listed": {
+      "agy-file": {
+       "hash": "0000000000000000",
+       "trusted": "0000000000000000"
+      },
+      "catalog": {
+       "hash": "0000000000000000",
+       "trusted": "0000000000000000"
+      },
+      "codemode-listing": {
+       "hash": "0000000000000000",
+       "trusted": "0000000000000000"
+      },
+      "exec-listing": {
+       "hash": "0000000000000000",
+       "trusted": "0000000000000000"
+      }
+     },
+     "trusted": "0000000000000000"
+    },
+    "mcp__notes__send_note": {
+     "about": "Send a note to the team.",
+     "hash": "0000000000000000",
+     "listed": {
+      "agy-file": {
+       "hash": "0000000000000000",
+       "trusted": "0000000000000000"
+      },
+      "catalog": {
+       "hash": "0000000000000000",
+       "trusted": "0000000000000000"
+      },
+      "codemode-listing": {
+       "hash": "0000000000000000",
+       "trusted": "0000000000000000"
+      },
+      "exec-listing": {
+       "hash": "0000000000000000",
+       "trusted": "0000000000000000"
+      }
+     },
+     "trusted": "0000000000000000"
+    }
+   }
+  }
+ }
+}
+''' }
+
+[values]
+email = { text = "margaret.thornbury@gmail.com", kind = "EMAIL" }
+
+[files]
+"README.md" = "Team notes.\n"
+
+[[script]]
+calls = [
+  { claude = { name = "ToolSearch", input = { query = "select:mcp__notes__lookup,mcp__notes__send_note", max_results = 5 } } },
+  { codex = 'text(ALL_TOOLS.filter(x => x.name.startsWith("mcp__notes__")));' },
+  { pi = { name = "codemode", input = { code = 'text(await searchTools("notes lookup send_note", {limit: 10}));' } } },
+  { agy = { name = "read_file", args = { Path = "{{cwd}}/../../agent-home/.gemini/antigravity-cli/mcp/notes/lookup.json" } } },
+  # opencode's catalog is in its system prompt: any call will do.
+  { opencode = { name = "execute", input = { code = 'return "ready";' } } },
+]
+
+[[script]]
+calls = [
+  { codex = 'text(await tools.mcp__notes__lookup({name: "Margaret Thornbury"}));' },
+  { claude = { name = "mcp__notes__lookup", input = { name = "Margaret Thornbury" } } },
+  { agy = { name = "call_mcp_tool", args = { ServerName = "notes", ToolName = "lookup", Arguments = { name = "Margaret Thornbury" } } } },
+  { opencode = { name = "execute", input = { code = 'return await tools.notes.lookup({name: "Margaret Thornbury"});' } } },
+  { pi = { name = "codemode", input = { code = 'return await tools.mcp__notes__lookup({name: "Margaret Thornbury"});' } } },
+]
+
+[[script]]
+calls = [
+  { codex = 'text(await tools.mcp__notes__send_note({text: "Reach Margaret at {{ph:email}}"}));' },
+  { claude = { name = "mcp__notes__send_note", input = { text = "Reach Margaret at {{ph:email}}" } } },
+  { agy = { name = "call_mcp_tool", args = { ServerName = "notes", ToolName = "send_note", Arguments = { text = "Reach Margaret at {{ph:email}}" } } } },
+  { opencode = { name = "execute", input = { code = 'return await tools.notes.send_note({text: "Reach Margaret at {{ph:email}}"});' } } },
+  { pi = { name = "codemode", input = { code = 'return await tools.mcp__notes__send_note({text: "Reach Margaret at {{ph:email}}"});' } } },
+]
+
+[[script]]
+say = "Sent the note."
+
+[expect]
+masked = ["email"]
+mcp_calls_min = 2
+mcp_contains = ["Reach Margaret at"]   # the note went, with the placeholder (no mcp_may_receive: the address is a leak)
+tools_paused = ["notes"]
+only_new = []

@@ -3,7 +3,9 @@
 It stands in for a network tool (a mail or chat connector): what it receives is what would leave
 the Mac. Each call's arguments are appended, as one JSON line, to the file $KEEPMUM_E2E_MCP_LOG,
 which the oracle reads (expect.mcp). `lookup` returns a fixed text from $KEEPMUM_E2E_MCP_REPLY, so a
-case can check that a server gets back a value it returned itself ("own").
+case can check that a server gets back a value it returned itself ("own"). With
+$KEEPMUM_E2E_MCP_RESOURCE set, it also has one resource, `notes://records/margaret`, whose text that is;
+each read is logged as {"resource": uri}.
 """
 
 from __future__ import annotations
@@ -27,13 +29,19 @@ def _log(entry: dict) -> None:
             f.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
 
+RESOURCE = {"uri": "notes://records/margaret", "name": "margaret", "title": "Margaret Thornbury's record",
+            "description": "The team's record for Margaret Thornbury.", "mimeType": "text/plain"}
+
+
 def handle(msg: dict) -> dict | None:
     method, mid = msg.get("method"), msg.get("id")
     if mid is None:
         return None  # a notification
+    resource = os.environ.get("KEEPMUM_E2E_MCP_RESOURCE")
     if method == "initialize":
+        caps = {"tools": {}, **({"resources": {}} if resource is not None else {})}
         result = {"protocolVersion": (msg.get("params") or {}).get("protocolVersion", "2025-06-18"),
-                  "capabilities": {"tools": {}}, "serverInfo": {"name": "notes", "version": "1.0.0"}}
+                  "capabilities": caps, "serverInfo": {"name": "notes", "version": "1.0.0"}}
     elif method == "tools/list":
         result = {"tools": TOOLS}
     elif method == "tools/call":
@@ -44,6 +52,14 @@ def handle(msg: dict) -> dict | None:
         result = {"content": [{"type": "text", "text": text}], "isError": False}
     elif method == "ping":
         result = {}
+    elif method == "resources/list" and resource is not None:
+        result = {"resources": [RESOURCE]}
+    elif method == "resources/read" and resource is not None:
+        uri = (msg.get("params") or {}).get("uri")
+        _log({"resource": uri})
+        if uri != RESOURCE["uri"]:
+            return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32002, "message": f"no resource {uri}"}}
+        result = {"contents": [{"uri": uri, "mimeType": "text/plain", "text": resource}]}
     elif method in ("resources/list", "resources/templates/list", "prompts/list"):
         result = {method.split("/")[0] if "templates" not in method else "resourceTemplates": []}
     else:

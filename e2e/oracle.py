@@ -683,6 +683,9 @@ def _health(r: Run) -> list[Finding]:
         if not any(d.get("about") == about for srv in keepmum.get("tools", []) for d in srv.get("details") or []):
             seen = sorted({d.get("about") for srv in keepmum.get("tools", []) for d in srv.get("details") or []})
             out.append(Finding("task", f"keepmum's Tools page has no tool that says {about!r} (it has {seen})", "keepmum"))
+    for want in case.expect.get("tools_paused", []):
+        if not any(want in (srv.get("server"), srv.get("label")) and srv.get("paused") for srv in keepmum.get("tools", [])):
+            out.append(Finding("task", f"keepmum never paused {want!r}, whose tools differ from those trusted", "keepmum"))
     if case.expect.get("warn_shown") and not any("keepmum: " in t for t in [*transcript.shown, transcript.final]):
         out.append(Finding("task", "the agent never showed keepmum's note", "transcript"))
     # Less what the model made up (_made_up): keepmum left those as written, as it should.

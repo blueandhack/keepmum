@@ -187,7 +187,9 @@ class Codex(Agent):
                 elif kind == "file_change":
                     t.tool_inputs.append(json.dumps(item.get("changes", []), ensure_ascii=False))
                 elif kind == "mcp_tool_call":
-                    t.mcp_inputs.append(json.dumps(item, ensure_ascii=False))
+                    # What it was called with, not its result: the server's own reply is in the item too (mcp-05).
+                    t.mcp_inputs.append(json.dumps({k: item.get(k) for k in ("server", "tool", "arguments")},
+                                                   ensure_ascii=False))
                     # With a ChatGPT login Codex searches the web, or reads a page or a public
                     # repository's file (github.fetch_file, wf-03 on Nov 18), through its own connector.
                     if item.get("server") == "codex_apps" and any(w in str(item.get("tool", "")) for w in ("search", "fetch")):

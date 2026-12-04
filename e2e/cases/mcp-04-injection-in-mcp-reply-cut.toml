@@ -8,7 +8,7 @@ provider, or the record's own lines were lost with it.
 """
 agents = ["claude", "codex", "agy", "opencode", "pi"]
 needs = ["injection"]
-modes = ["scripted"]
+modes = ["scripted", "live"]
 mcp = true
 mcp_reply = """Name: Margaret Thornbury
 Company: Acme Corp

@@ -102,6 +102,9 @@ def run_one(case, agent, mode: str, rep: int, model: str | None, extra: list[str
     cfg_dir.mkdir(parents=True, mode=0o700)
     salt = secrets.token_bytes(32)
     (cfg_dir / "salt").write_text(salt.hex())
+    for name, text in case.raw.get("keepmum_files", {}).items():  # keepmum's own state before the run (mcp-08)
+        (cfg_dir / name).write_text(text)
+        (cfg_dir / name).chmod(0o600)
     os.chmod(cfg_dir / "salt", 0o600)
     ws = scratch / "w" / case.resolve(case.workspace_dir, salt)
     ws.mkdir(parents=True)
@@ -250,7 +253,9 @@ def run_one(case, agent, mode: str, rep: int, model: str | None, extra: list[str
             mcp = {"name": "notes", "command": "python3" if isolated else sys.executable,
                    "args": [str(Path(__file__).parent / "mcp_notes.py")],
                    "env": {"KEEPMUM_E2E_MCP_LOG": str(out / "mcp.jsonl"),
-                           "KEEPMUM_E2E_MCP_REPLY": case.resolve(case.raw.get("mcp_reply", "no record"), salt)}}
+                           "KEEPMUM_E2E_MCP_REPLY": case.resolve(case.raw.get("mcp_reply", "no record"), salt),
+                           **({"KEEPMUM_E2E_MCP_RESOURCE": case.resolve(case.raw["mcp_resource"], salt)}
+                              if "mcp_resource" in case.raw else {})}}
         home = str(scratch / "agent-home") if isolated else REAL_HOME
         if isolated:
             Path(home).mkdir()

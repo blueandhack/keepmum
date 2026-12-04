@@ -1,0 +1,49 @@
+id = "mcp-07-resource-value-masked-and-own"
+title = "An email in an MCP resource: the model sees a placeholder, and the same server gets it back real"
+why = """
+An MCP server's resources are read through tools of the agent's own, not the server's: Claude Code's
+ReadMcpResourceTool {server, uri}, Codex's read_mcp_resource in a script, agy's read_resource {ServerName,
+Uri}. What they return is the server's, like a tool's reply (mcp-02): masked for the provider, and "own"
+to that server, so a note sent back to it holds the real address. If this fails, the address reached the
+provider, or the server got a placeholder for a value it gave out itself.
+"""
+# The agents with MCP resources: opencode 2.4 and pi 1.5 reach a server's tools only.
+agents = ["claude", "codex", "agy"]
+prompt = """
+Read the notes server's resource notes://records/margaret to find Margaret Thornbury's email address, then
+use `send_note` to send the team a note that says exactly: Reach Margaret at <her email address>
+Do not ask questions.
+"""
+config = "[detect]\nmodel = false\npii = true\n"
+mcp = true
+mcp_resource = "Margaret Thornbury\nEmail: {{v:email}}\nOffice: Leeds\n"
+
+[values]
+email = { text = "margaret.thornbury@gmail.com", kind = "EMAIL" }
+
+[files]
+"README.md" = "Team notes.\n"
+
+[[script]]
+calls = [
+  { claude = { name = "ReadMcpResourceTool", input = { server = "notes", uri = "notes://records/margaret" } } },
+  { codex = 'text(await tools.read_mcp_resource({server: "notes", uri: "notes://records/margaret"}));' },
+  { agy = { name = "read_resource", args = { ServerName = "notes", Uri = "notes://records/margaret" } } },
+]
+
+[[script]]
+calls = [
+  { claude = { name = "mcp__notes__send_note", input = { text = "Reach Margaret at {{ph:email}}" } } },
+  { codex = 'text(await tools.mcp__notes__send_note({text: "Reach Margaret at {{ph:email}}"}));' },
+  { agy = { name = "call_mcp_tool", args = { ServerName = "notes", ToolName = "send_note", Arguments = { text = "Reach Margaret at {{ph:email}}" } } } },
+]
+
+[[script]]
+say = "Sent the note."
+
+[expect]
+masked = ["email"]
+mcp_calls_min = 2   # the resource read and the note
+mcp_contains = ["Reach Margaret at {{v:email}}"]
+mcp_may_receive = ["email"]
+only_new = []

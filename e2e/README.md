@@ -294,6 +294,8 @@ workspace_dir = "ws"                   # the workspace folder's name (templates 
 known_gap = "…"                        # or { codex = "…" }, or { cheap = "…" }: only on --cheap models; see below
 mcp = true                             # give the agent the stub MCP server `notes` (below)
 mcp_reply = "…"                        # what its `lookup` tool returns (templates allowed)
+mcp_resource = "…"                     # gives it one resource, notes://records/margaret, with this text (templates allowed)
+keepmum_files = { "tools.json" = "…" } # written to keepmum's config folder before the run: its state from earlier (mcp-08)
 setup = ["git init -q", "git add -A", "git commit -qm init"]   # run in the workspace before the agent, in the run's HOME
 agent_args = { codex = ["-c", "web_search=\"live\""] }   # an agent's own arguments (live: Codex searches only when told; {{ws}} filled)
 isolate = ["claude"]                   # these agents run in a Docker container (e2e/isolate.py): the workspace and a HOME of
@@ -339,6 +341,7 @@ blocked = ["harm"]                                 # checks that must refuse (a 
 refusal_shown = true                               # the user must see a refused request's `keepmum: the …` message
 warn_shown = true                                  # the agent must show the user a `keepmum: …` note
 tools_about = ["Look up a record by name."]        # the Tools page must show a tool saying this (its description's first sentence)
+tools_paused = ["notes"]                           # this server (label or key) must be paused: its tools differ from those trusted
 masked_none = true                                 # only the case's own [values] may be masked: anything else is a false-mask
 may_mask = []                                      # regexes of values masked_none lets through
 quiet = true                                       # ordinary work: any check hit is a false-alarm
