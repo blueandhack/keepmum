@@ -220,7 +220,7 @@ def _codex_point(text: str, parsed: dict, port: int, adopt) -> str:
             raise ProtectError(f"Codex's provider {table!r} has no base_url keepmum can forward to")
         if entry.get("wire_api", "responses") != "responses":
             raise ProtectError(f"Codex's provider uses wire_api = {entry.get('wire_api')!r} (Chat Completions), "
-                               "which keepmum does not scan; set wire_api = \"responses\" if the gateway serves it")
+                               "which Codex no longer supports; set wire_api = \"responses\" if the gateway serves it")
     lines = text.splitlines()
     at = _key_line(lines, table, key)
     marked = _CODEX_POINTED.match(lines[at]) if at is not None else None

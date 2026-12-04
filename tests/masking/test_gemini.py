@@ -286,7 +286,9 @@ def test_keepmum_agy_end_to_end(tmp_path, monkeypatch):
 GATEWAY = {"AGY_LLM_GATEWAY_URL": "https://llm.corp.example"}
 
 
-@pytest.mark.parametrize("env, args", [({**GATEWAY, "AGY_LLM_GATEWAY_WIRE_PROTOCOL": "openai"}, []),
+@pytest.mark.parametrize("env, args", [({**GATEWAY, "AGY_LLM_GATEWAY_WIRE_PROTOCOL": "anthropic"}, []),  # not one keepmum scans
+                                       # Chat Completions, but in the clear to another machine: the key with it
+                                       ({"AGY_LLM_GATEWAY_URL": "http://llm.corp.example", "AGY_LLM_GATEWAY_WIRE_PROTOCOL": "openai"}, []),
                                        ({**GATEWAY, "AGY_LLM_GATEWAY_PROXY_URL": "http://proxy.corp.example"}, []),
                                        ({**GATEWAY, "AGY_LLM_GATEWAY_CLIENT_CERT": "/x/cert.pem"}, []),
                                        ({**GATEWAY, "CLOUD_CODE_URL": "https://cc.corp.example"}, []),
@@ -331,6 +333,44 @@ def test_keepmum_agy_scans_a_gateway(tmp_path, monkeypatch):
     sent = b"".join(mock.received).decode()
     assert "generateContent" in sent and canary not in sent and PLACEHOLDER.search(sent)
     assert canary in out.read_text()
+
+
+@pytest.mark.parametrize("wire", ["openai", "OpenAI "])
+def test_keepmum_agy_scans_a_chat_completions_gateway(tmp_path, monkeypatch, wire):
+    """With AGY_LLM_GATEWAY_WIRE_PROTOCOL=openai, agy talks to its gateway in Chat Completions (DeepSeek, a
+    LiteLLM): POST <gateway>/v1/chat/completions, GET <gateway>/v1/models. keepmum takes the variable's
+    place with a gateway route of its own, /gateway/agy, and forwards there: the conversation scanned, the
+    model list as it is."""
+    from keepmum.cli import app
+
+    canary = selftest.make_canary()
+    out = tmp_path / "reply.txt"
+    _fake_agy(tmp_path, monkeypatch, f"""\
+        import json, os, urllib.request
+        base = os.environ["AGY_LLM_GATEWAY_URL"]
+        assert base.endswith("/gateway/agy") and "CLOUD_CODE_URL" not in os.environ, base
+        urllib.request.urlopen(urllib.request.Request(base + "/v1/models", headers={{"authorization": "Bearer k"}})).read()
+        body = json.dumps({{"model": "deepseek-flash", "stream": True, "messages": [
+            {{"role": "system", "content": "You are agy."}},
+            {{"role": "user", "content": "<USER_REQUEST>token {canary}</USER_REQUEST>"}}]}}).encode()
+        req = urllib.request.Request(base + "/v1/chat/completions", data=body,
+                                     headers={{"content-type": "application/json", "authorization": "Bearer k"}})
+        open({str(out)!r}, "w").write(urllib.request.urlopen(req).read().decode())
+        """)
+    mock = selftest.MockUpstream()
+    upstream = launch.BackgroundServer(_App(mock.app))
+    upstream.start()
+    monkeypatch.setenv("AGY_LLM_GATEWAY_URL", f"http://127.0.0.1:{upstream.port}")
+    monkeypatch.setenv("AGY_LLM_GATEWAY_WIRE_PROTOCOL", wire)
+    try:
+        result = CliRunner().invoke(app, ["agy"])
+    finally:
+        upstream.stop()
+    assert result.exit_code == 0, result.output
+    assert [r.split(b"?")[0] for r in mock.received] == [b"/v1/models", b"/v1/chat/completions"]
+    sent = b"".join(mock.received).decode()
+    assert canary not in sent and PLACEHOLDER.search(sent) and "authorization: Bearer k" in sent
+    assert canary in out.read_text() and out.read_text().rstrip().endswith("data: [DONE]")
 
 
 @pytest.mark.parametrize("model", [

@@ -227,17 +227,53 @@ def _schema_reads(body: dict) -> list[tuple[str, str, object, str]]:
                     continue
                 pending.remove(hit)
                 _, server, tool = hit
-                response = reply.get("response")
-                text = response.get("output") if isinstance(response, dict) else response
-                if not isinstance(text, str):
-                    continue
-                lines = [ln for ln in text.splitlines() if _NUMBERED.match(ln)]
-                try:
-                    d = json.loads("\n".join(_NUMBERED.sub("", ln, count=1) for ln in lines) if lines else text)
-                except ValueError:
-                    continue
-                if isinstance(d, dict) and d.get("name") == tool and "__" not in server:
-                    out.append((f"mcp__{server}__{tool}", d.get("description") or "", d.get("parameters"), "agy-file"))
+                out += _schema_file(server, tool, reply.get("response"))
+    return out
+
+
+def _schema_file(server: str, tool: str, response) -> list[tuple[str, str, object, str]]:
+    """The definition in a schema file agy read: its reply's text (`output` when it is an object)."""
+    text = response.get("output") if isinstance(response, dict) else response
+    if not isinstance(text, str):
+        return []
+    lines = [ln for ln in text.splitlines() if _NUMBERED.match(ln)]
+    try:
+        d = json.loads("\n".join(_NUMBERED.sub("", ln, count=1) for ln in lines) if lines else text)
+    except ValueError:
+        return []
+    if isinstance(d, dict) and d.get("name") == tool and "__" not in server:
+        return [(f"mcp__{server}__{tool}", d.get("description") or "", d.get("parameters"), "agy-file")]
+    return []
+
+
+def _chat_schema_reads(body: dict) -> list[tuple[str, str, object, str]]:
+    """_schema_reads, in a Chat Completions conversation (agy's openai gateway mode): an assistant's
+    tool call names the file, the tool message with its id holds the reply."""
+    out, pending = [], {}  # call id -> (server, tool) of each schema read
+    for m in body.get("messages") or []:
+        if not isinstance(m, dict):
+            continue
+        for call in m.get("tool_calls") or [] if isinstance(m.get("tool_calls"), list) else []:
+            fn = call.get("function") if isinstance(call, dict) else None
+            if not isinstance(fn, dict) or fn.get("name") not in _READ_TOOLS:
+                continue
+            try:
+                args = json.loads(fn.get("arguments") or "{}")
+            except (TypeError, ValueError):
+                continue
+            args = args if isinstance(args, dict) else {}
+            path = next((v for k in ("Path", "AbsolutePath", "path", "file_path") if isinstance(v := args.get(k), str)), "")
+            if m2 := _SCHEMA_FILE.search(path):
+                pending[call.get("id")] = (m2.group(1), m2.group(2))
+        if m.get("role") == "tool" and (hit := pending.pop(m.get("tool_call_id"), None)):
+            content = m.get("content")
+            if isinstance(content, list):
+                content = "".join(p.get("text", "") for p in content if isinstance(p, dict) and isinstance(p.get("text"), str))
+            if isinstance(content, str):
+                with contextlib.suppress(ValueError):
+                    parsed = json.loads(content)
+                    content = parsed if isinstance(parsed, dict) and isinstance(parsed.get("output"), str) else content
+            out += _schema_file(*hit, content)
     return out
 
 
@@ -275,6 +311,8 @@ def listed(body: dict, api: str | None) -> list[tuple[str, str, object, str]]:
             if isinstance(body.get(key), dict):
                 out += _schema_reads(body[key])
         out += _schema_reads(body)
+    elif api == "chat":
+        out += _chat_schema_reads(body)
     for text in _strings(body):
         if "tool declaration:" in text and '"mcp__' in text:
             out += _script_listings(text)

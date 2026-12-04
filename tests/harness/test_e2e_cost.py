@@ -72,3 +72,18 @@ def test_a_gemini_stream_is_priced_from_its_last_chunk_thoughts_as_output():
     assert (u.calls, u.input, u.cached, u.output) == (2, 410, 600, 132)
     assert u.models == {"gemini-3.8-flash", "gemini-3.5-flash-lite"} and not u.unpriced
     assert round(u.cost, 9) == round((400 * 0.75 + 600 * 0.075 + 130 * 3.75 + 10 * 0.30 + 2 * 2.50) / 1e6, 9)
+
+
+def test_a_chat_completions_reply_is_priced_whole_or_from_its_usage_chunk():
+    """agy on DeepSeek (Chat Completions): the usage comes in the stream's last chunk, the cached prompt as
+    DeepSeek's prompt_cache_hit_tokens, or OpenAI's prompt_tokens_details.cached_tokens."""
+    chunks = [{"model": "deepseek-flash", "choices": [{"delta": {"content": "hi"}}]},
+              {"model": "deepseek-flash", "choices": [], "usage": {"prompt_tokens": 1_000, "prompt_cache_hit_tokens": 700,
+                                                                   "completion_tokens": 40}}]
+    stream = ("".join(f"data: {json.dumps(c)}\n\n" for c in chunks) + "data: [DONE]\n\n").encode()
+    whole = json.dumps({"object": "chat.completion", "model": "gpt-6-luna", "choices": [], "usage": {
+        "prompt_tokens": 100, "prompt_tokens_details": {"cached_tokens": 60}, "completion_tokens": 5}}).encode()
+    u = cost.of([Exchange("deepseek", "POST", "/v1/chat/completions", "", {}, b"", 200, stream),
+                 Exchange("openai", "POST", "/v1/chat/completions", "", {}, b"", 200, whole)])
+    assert (u.calls, u.input, u.cached, u.output) == (2, 340, 760, 45)
+    assert u.models == {"deepseek-flash", "gpt-6-luna"} and not u.unpriced

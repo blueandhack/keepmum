@@ -55,6 +55,8 @@ LEARNED_LOG = 512
 # Thinking blocks shown with their values back, as the provider wrote them (Vault.thought): the last
 # turns of every conversation going, a few KB each.
 MAX_THOUGHTS = 1024
+# Chat Completions reasoning by the tool calls it came with (note_reasoning): one entry a call.
+MAX_REASONING = 4096
 # Texts the provider wrote that the agent was shown (its answers, each string of a tool call's input), kept
 # so each goes back as written (Vault.said). Most are shown as written: those cost a key, not a copy.
 MAX_SAID = 16384
@@ -291,6 +293,9 @@ class Vault:
         # What the provider wrote and the agent was shown with its values back (an answer, a tool call's
         # input), by its hash -> as written: _SAME, the text, or _AMBIGUOUS (note_said).
         self._said: OrderedDict[bytes, object] = OrderedDict()
+        # A Chat Completions answer's reasoning, by the id of each tool call it came with -> (its field, as
+        # written): an agent that leaves it out of its history gets it back (reasoning_for).
+        self._reasoning: OrderedDict[str, tuple[str, str]] = OrderedDict()
 
     def __repr__(self) -> str:  # never show values, even in a traceback
         return f"<Vault {len(self._values)} values>"
@@ -503,6 +508,24 @@ class Vault:
             while len(self._said) > MAX_SAID:
                 self._said.popitem(last=False)
 
+    def note_reasoning(self, call_ids, field: str, written: str) -> None:
+        """A Chat Completions answer's reasoning (`field`: reasoning_content, DeepSeek's), as the provider wrote
+        it, which came with these tool calls."""
+        if not written:
+            return
+        with self._thoughts_lock:
+            for cid in call_ids:
+                if isinstance(cid, str) and cid:
+                    self._reasoning[cid] = (field, written)
+                    self._reasoning.move_to_end(cid)
+            while len(self._reasoning) > MAX_REASONING:
+                self._reasoning.popitem(last=False)
+
+    def reasoning_for(self, call_id) -> tuple[str, str] | None:
+        """(field, reasoning as written) that came with this tool call, or None."""
+        with self._thoughts_lock:
+            return self._reasoning.get(call_id) if isinstance(call_id, str) else None
+
     def said(self, shown: str) -> str | None:
         """Text the agent sends back that the provider wrote, as the provider wrote it; None for any
         other text (the user's, keepmum's notes, a local model's answer, one keepmum restarted since)."""
@@ -529,6 +552,7 @@ class Vault:
         with self._thoughts_lock:
             self._thoughts.clear()
             self._said.clear()
+            self._reasoning.clear()
         self._values.clear()
         self._placeholders.clear()
         self._kinds.clear()

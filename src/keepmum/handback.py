@@ -335,6 +335,9 @@ def newest(body) -> frozenset[str]:
     if key != "input":  # Messages, Chat Completions, Gemini: the newest input is the last message
         last = items[-1]
         at = len(items) - 1 if isinstance(last, dict) and last.get("role") not in _MODEL_ROLES else len(items)
+        # Chat Completions: each tool result a message of its own, all after the model's last.
+        while 0 < at < len(items) and isinstance(items[at - 1], dict) and items[at - 1].get("role") in ("tool", "function"):
+            at -= 1
     else:  # Responses: each tool output an item of its own, all after the model's last item
         at = len(items)
         while at and not (isinstance(items[at - 1], dict) and (items[at - 1].get("role") in _MODEL_ROLES

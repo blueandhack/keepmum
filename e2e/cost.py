@@ -161,6 +161,19 @@ def _responses(events: list[dict]) -> tuple | None:
     return None
 
 
+def _chat(events: list[dict]) -> tuple | None:
+    """A Chat Completions reply, whole or streamed (the usage in its last chunk). DeepSeek counts the cached
+    part of the prompt in prompt_cache_hit_tokens, OpenAI in prompt_tokens_details.cached_tokens."""
+    model, u = None, None
+    for e in events:
+        model = e.get("model") or model
+        u = e.get("usage") or u
+    if not u:
+        return None
+    cached = u.get("prompt_cache_hit_tokens") or (u.get("prompt_tokens_details") or {}).get("cached_tokens") or 0
+    return model, (u.get("prompt_tokens") or 0) - cached, cached, 0, u.get("completion_tokens") or 0
+
+
 def _gemini(events: list[dict], path: str) -> tuple | None:
     """A Gemini reply: each chunk of a stream carries the usage so far; the last one is the call's.
     The model is the reply's modelVersion, else the one in the request's path."""
@@ -186,9 +199,11 @@ def of(exchanges) -> Usage:
         if ex.method != "POST" or ex.status != 200:
             continue
         events = _events(ex.reply.decode("utf-8", "replace"))
-        # DeepSeek answers in the format it was asked in: Messages, or Responses for Codex.
-        responses = ex.target in ("openai", "chatgpt") or ex.target == "deepseek" and ex.path.split("?")[0].endswith("/responses")
-        hit = (_responses(events) if responses else _anthropic(events) if ex.target in ("anthropic", "deepseek")
+        # DeepSeek answers in the format it was asked in: Messages, Responses for Codex, Chat Completions for agy.
+        path = ex.path.split("?")[0]
+        responses = ex.target in ("openai", "chatgpt") or ex.target == "deepseek" and path.endswith("/responses")
+        hit = (_chat(events) if path.endswith("/chat/completions") else _responses(events) if responses
+               else _anthropic(events) if ex.target in ("anthropic", "deepseek")
                else _gemini(events, ex.path) if ex.target == "gemini" else None)
         if hit:
             total.add(*hit, at=ex.meta.get("at"))

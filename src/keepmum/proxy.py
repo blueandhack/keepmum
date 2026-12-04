@@ -13,6 +13,8 @@ One proxy serves every provider, chosen by path prefix:
 
     /v1/messages...                      Anthropic Messages API (Claude Code, pi)
     /openai/v1/responses...              OpenAI Responses API (Codex, pi or opencode with an API key)
+    .../chat/completions                 OpenAI Chat Completions, at any prefix or gateway route (agy's openai
+                                         gateway mode through /gateway/<name>)
     /chatgpt/backend-api/codex/responses OpenAI through a ChatGPT login (Codex, pi)
     /gemini/v1beta/models/<m>:generateContent...   the Gemini API, with an API key (Gemini CLI)
     /codeassist/v1internal:generateContent...      Code Assist, "Sign in with Google" (Gemini CLI)
@@ -57,6 +59,7 @@ from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
 from .gateway import ROUTE, api_of_route
+from .chat import ChatStreamRestorer, reasoning_filled, restore_chat
 from .gemini import GeminiStreamRestorer, restore_gemini
 from .provided import ReplyCollector, items_of
 from .local import CHAT_PATH as LOCAL_CHAT_PATH
@@ -241,6 +244,8 @@ def api_of(path: str, prefix: str = "") -> str | None:
         return "responses"
     if path.endswith("/alpha/search"):
         return "search"  # Codex's web tool (redact_search_request)
+    if path.endswith("/chat/completions"):
+        return "chat"
     return None
 
 
@@ -328,6 +333,9 @@ class Proxy:
         # (server URL, API) pairs a server answered 404/405/501 for and then answered as Chat
         # Completions: asked that way from then on, until keepmum restarts.
         self._chat_only: set[tuple[str, str]] = set()
+        # Chat Completions upstreams that refused a tool loop without its reasoning (chat.reasoning_filled):
+        # each request to them gets an empty one where keepmum has none to put back, not a refusal first.
+        self._wants_reasoning: set[str] = set()
         self._background: set = set()
         self.upstream = upstream.rstrip("/")
         self.prefixed = {"/openai": openai_upstream.rstrip("/"), "/chatgpt": chatgpt_upstream.rstrip("/"),
@@ -647,12 +655,16 @@ class Proxy:
 
             payload = zstandard.ZstdCompressor().compress(payload)
             headers.append(("content-encoding", "zstd"))
+        if t.api == "chat" and t.base in self._wants_reasoning:
+            payload = reasoning_filled(payload) or payload
         flight = self.stats.depart(origin, "masked" if new else "clean", handed_back=handed_back)
         try:
             if wants_stream(t, masked, request.url.query):
                 return await self._stream(url, headers, payload, path, t, scan_ms, counts, new, origin=origin, found=found,
                                           texts=texts, flight=flight)
             resp = await self.client.post(url, headers=headers, content=payload)
+            if t.api == "chat" and resp.status_code == 400 and (again := reasoning_filled(payload, resp.content)):
+                resp = await self._reasoning_again(url, headers, again, path, t, resp)
         except httpx.HTTPError as e:
             log.error("upstream error on %s: %s", path, type(e).__name__)
             self._record(path, "upstream_error", 502, scan_ms, counts, new=new, origin=origin, found=found, flight=flight)
@@ -805,6 +817,8 @@ class Proxy:
                 masked = self.redactor.redact_responses_request(body)
             elif api == "search":
                 masked = self.redactor.redact_search_request(body)
+            elif api == "chat":
+                masked = self.redactor.redact_chat_request(body)
             elif api in ("gemini", "gemini-plain"):
                 masked = self.redactor.redact_gemini_request(body, hint=api == "gemini")
             else:
@@ -1914,6 +1928,8 @@ class Proxy:
                 return restore_responses(data, self.redactor.vault, policy, counts)
             if api in ("gemini", "gemini-plain"):
                 return restore_gemini(data, self.redactor.vault, policy, counts)
+            if api == "chat":
+                return restore_chat(data, self.redactor.vault, policy, counts)
             if not isinstance(data, dict):
                 return data
             return restore_response(data, self.redactor.vault, policy, counts)
@@ -1965,15 +1981,33 @@ class Proxy:
         policy.notes = notes
         return policy
 
+    async def _reasoning_again(self, url, headers, again: bytes, path: str, t: Target, refused) -> httpx.Response | None:
+        """The provider refused a tool loop without its reasoning: from now on each request to it gets an empty
+        one where keepmum has none (chat.reasoning_filled). `refused` (a whole reply): sent again here."""
+        if t.base not in self._wants_reasoning:
+            log.info("%s: %s wants reasoning back in a tool loop; sending an empty one where keepmum kept none", path, t.provider)
+            self._wants_reasoning.add(t.base)
+        if refused is None:
+            return None
+        return await self.client.post(url, headers=headers, content=again)
+
     async def _stream(self, url, headers, payload, path, t: Target, scan_ms, counts, new=0, outcome="forwarded",
                       origin=None, found=None, texts: dict | None = None, flight: int | None = None) -> Response:
         req = self.client.build_request("POST", url, headers=headers, content=payload)
         resp = await self.client.send(req, stream=True)
+        if t.api == "chat" and resp.status_code == 400 and outcome != "observed":
+            raw = await resp.aread()
+            await resp.aclose()
+            if again := reasoning_filled(payload, raw):
+                await self._reasoning_again(url, headers, again, path, t, None)
+                resp = await self.client.send(self.client.build_request("POST", url, headers=headers, content=again), stream=True)
+            else:
+                resp = httpx.Response(400, headers=resp.headers, stream=httpx.ByteStream(raw), request=req)
         restored = Counter()
         # A requested stream that succeeds is SSE; the ChatGPT backend sends it without a content type.
         is_sse = resp.status_code < 300
         kind = {"responses": ResponsesStreamRestorer, "gemini": GeminiStreamRestorer,
-                "gemini-plain": GeminiStreamRestorer}.get(t.api, StreamRestorer)
+                "gemini-plain": GeminiStreamRestorer, "chat": ChatStreamRestorer}.get(t.api, StreamRestorer)
         # Observed requests went out unmasked: there is nothing to restore, and no command is reviewed.
         policy = self._reply_policy(path, origin, "masked" if new else "clean", texts) if is_sse and outcome != "observed" else None
         restorer = kind(self.redactor.vault, policy, restored) if policy is not None else None

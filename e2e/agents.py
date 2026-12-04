@@ -38,9 +38,9 @@ AUTH = {"mode": "login", "cheap": False, "provider": None, "isolate": False, "tr
 KEY_VARS = {"openai": "KEEPMUM_OPENAI_API_KEY", "anthropic": "KEEPMUM_CLAUDE_API_KEY",
             "deepseek": "KEEPMUM_DEEPSEEK_API_KEY", "google": "KEEPMUM_GOOGLE_API_KEY"}
 # `--provider deepseek`: DeepSeek through keepmum, as a gateway in front of its Anthropic-format
-# endpoint (keepmum scans no Chat Completions, DeepSeek's other format, and refuses it), which Claude
-# Code, pi and opencode speak, and its Responses API, which Codex speaks (DeepSeek's Codex guide,
-# api-docs.deepseek.com, Nov 2026). agy speaks only Google's.
+# endpoint, which Claude Code, pi and opencode speak, its Responses API, which Codex speaks (DeepSeek's
+# Codex guide, api-docs.deepseek.com, Nov 2026), and its Chat Completions, which agy speaks in its
+# openai gateway mode (AGY_LLM_GATEWAY_WIRE_PROTOCOL=openai, Dec 4).
 DEEPSEEK_MODELS = ("deepseek-v4-pro", "deepseek-flash")  # (default, --cheap)
 # Provider keys never reach an agent unless its run sets one: a key in the user's shell (or a
 # template value) would decide which account an agent uses, and its shell commands could read it.
@@ -328,6 +328,10 @@ class Antigravity(Agent):
     # own scaler); 3.5 Flash-Lite passed 7 at 3.8 Flash's cost (long thinking); 2.5 Flash-Lite is retired.
     # The whole suite on 3.1 Flash-Lite: 45 of 53 for half 3.8 Flash's cost, six tasks done worse. So 3.8 Flash.
     KEY_MODELS = ("Gemini 3.8 Flash (Low)", "Gemini 3.8 Flash (Low)")
+    # --provider deepseek: agy's gateway mode in Chat Completions, at keepmum's route for DeepSeek, which
+    # adds /v1/chat/completions (and lists /v1/models). The one model agy offers is the one named in
+    # AGY_LLM_GATEWAY_MODELS: no --model.
+    deepseek = True
 
     def command(self, ws, port, prompt, real_home, out, model, extra, mcp=None, mode="live"):
         # Headless agy denies every command no rule allows. This rule holds for this session only
@@ -359,6 +363,16 @@ class Antigravity(Agent):
             home.mkdir(exist_ok=True)
             env |= {"HOME": str(home), "AGY_LLM_GATEWAY_URL": "https://gateway.e2e.invalid",
                     "AGY_LLM_GATEWAY_API_KEY": "e2e-dummy-key"}
+        elif deepseek():
+            # No Google settings at all: the gateway is all agy talks to, so no sign-in page can open.
+            home.mkdir(parents=True, exist_ok=True)
+            if "--model" in argv:
+                at = argv.index("--model")
+                del argv[at:at + 2]
+            env |= {"HOME": str(home), "AGY_CLI_DISABLE_AUTO_UPDATE": "1",
+                    "AGY_LLM_GATEWAY_URL": f"http://127.0.0.1:{port}/gateway/deepseek",
+                    "AGY_LLM_GATEWAY_API_KEY": api_key("deepseek"), "AGY_LLM_GATEWAY_WIRE_PROTOCOL": "openai",
+                    "AGY_LLM_GATEWAY_MODELS": deepseek_model(None if model in self.KEY_MODELS else model)}
         elif keys():
             # The Gemini API on the key, the one way agy takes one; with no key it would open a Google
             # sign-in page, so api_key() fails first.

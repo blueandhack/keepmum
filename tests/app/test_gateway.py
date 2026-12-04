@@ -106,14 +106,15 @@ def test_every_api_is_scanned_on_its_way_to_the_gateway():
         return msg, resp, gem, chat, unknown, models, stats
 
     msg, resp, gem, chat, unknown, models, stats = anyio.run(go)
-    for r in (msg, resp, gem):
+    for r in (msg, resp, gem, chat):
         assert r.status_code == 200 and canary in r.text  # restored on the way back
-    assert chat.status_code == 403 and unknown.status_code == 404  # not scanned / no such gateway: never sent
+    assert unknown.status_code == 404  # no such gateway: never sent
     assert models.status_code == 200  # no body: passes
     sent = b"".join(mock.received)
     assert canary.encode() not in sent
     paths = [r.split(b"?")[0] for r in mock.received]
-    assert paths == [b"/v1/messages", b"/v1/responses", b"/v1beta/models/glm:generateContent", b"/v1/models"]
+    assert paths == [b"/v1/messages", b"/v1/responses", b"/v1beta/models/glm:generateContent", b"/v1/chat/completions",
+                     b"/v1/models"]
     assert b"x-api-key: magpie" in mock.received[0]  # the gateway's own key, passed on
     assert {e["provider"] for e in stats["recent"] if e.get("outcome") != "blocked"} == {"gw"}
 

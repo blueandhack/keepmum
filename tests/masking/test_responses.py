@@ -458,12 +458,12 @@ def test_openai_api_key_route_and_fail_closed_cases():
         _, client = make(mock)
         ok = await client.post("/openai/v1/responses", json={**codex_body(canary), "stream": False})
         brotli = await client.post("/openai/v1/responses", content=b"x", headers={"content-encoding": "br"})
-        chat = await client.post("/openai/v1/chat/completions", json={"messages": [{"role": "user", "content": canary}]})
-        return ok, brotli, chat
+        embed = await client.post("/openai/v1/embeddings", json={"model": "e", "input": [canary]})
+        return ok, brotli, embed
 
-    ok, brotli, chat = anyio.run(go)
+    ok, brotli, embed = anyio.run(go)
     assert ok.status_code == 200 and mock.paths == ["/v1/responses"]
-    assert brotli.status_code == 400 and chat.status_code == 403  # unreadable, or not a scanned endpoint
+    assert brotli.status_code == 400 and embed.status_code == 403  # unreadable, or not a scanned endpoint
     assert not any(canary.encode() in b for b in mock.received)
 
 

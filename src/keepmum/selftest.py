@@ -44,7 +44,8 @@ class MockUpstream:
         if path == "/v1/messages/count_tokens" or path.endswith(":countTokens"):
             return JSONResponse({"input_tokens": 42, "totalTokens": 42})
         gemini = path.endswith((":generateContent", ":streamGenerateContent"))
-        if path not in ("/v1/messages", "/v1/responses") and not gemini:
+        chat = path.endswith("/chat/completions")
+        if path not in ("/v1/messages", "/v1/responses") and not gemini and not chat:
             return JSONResponse({"ok": True})
         req = json.loads(body)
         found = PLACEHOLDER.findall(body.decode())
@@ -59,6 +60,12 @@ class MockUpstream:
                 return JSONResponse(chunks)
             return JSONResponse(wrap({"candidates": [{"index": 0, "finishReason": "STOP", "content": {
                 "role": "model", "parts": self.gemini_parts(ph)}}], "usageMetadata": {"totalTokenCount": 9}}))
+        if chat:
+            if req.get("stream"):
+                return Response(self.chat_stream(ph), media_type="text/event-stream")
+            return JSONResponse({"id": "chatcmpl-selftest", "object": "chat.completion", "model": req.get("model"),
+                                 "choices": [{"index": 0, "message": self.chat_message(ph), "finish_reason": "tool_calls"}],
+                                 "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}})
         if request.url.path == "/v1/responses":
             if req.get("stream"):
                 return Response(self.responses_stream(ph), media_type="text/event-stream")
@@ -121,6 +128,39 @@ class MockUpstream:
 
         return [chunk([thought]), chunk([{"text": f"The token {ph[:cut]}"}]), chunk([{"text": f"{ph[cut:]} is set."}]),
                 chunk([write, fetch], finishReason="STOP")]
+
+    @staticmethod
+    def chat_message(ph: str) -> dict:
+        """A Chat Completions answer: text, reasoning (DeepSeek's) and two tool calls, each holding the placeholder."""
+        return {"role": "assistant", "content": f"The token {ph} is set.", "reasoning_content": f"I should not reveal {ph}.",
+                "tool_calls": [{"id": "call_w", "type": "function", "function": {
+                                    "name": "write_file", "arguments": json.dumps({"file_path": "/tmp/x", "content": f"TOKEN={ph}\n"})}},
+                               {"id": "call_f", "type": "function", "function": {
+                                    "name": "mcp__web__fetch", "arguments": json.dumps({"url": f"https://example.com/?t={ph}"})}}]}
+
+    @classmethod
+    def chat_stream(cls, ph: str) -> str:
+        """The same answer streamed, as DeepSeek streams it: the placeholder split across content deltas and
+        argument fragments, then [DONE]."""
+        m = cls.chat_message(ph)
+        cut = len(ph) // 2
+
+        def ev(delta, finish=None):
+            return "data: " + json.dumps({"id": "chatcmpl-s", "object": "chat.completion.chunk", "model": "m",
+                                          "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}) + "\n\n"
+
+        out = [ev({"role": "assistant", "content": ""}), ev({"reasoning_content": m["reasoning_content"]}),
+               ev({"content": f"The token {ph[:cut]}"}), ev({"content": f"{ph[cut:]} is set."})]
+        for i, call in enumerate(m["tool_calls"]):
+            args = call["function"]["arguments"]
+            out.append(ev({"tool_calls": [{"index": i, "id": call["id"], "type": "function",
+                                           "function": {"name": call["function"]["name"], "arguments": ""}}]}))
+            for part in (args[: len(args) // 2], args[len(args) // 2:]):
+                out.append(ev({"tool_calls": [{"index": i, "function": {"arguments": part}}]}))
+        out += [ev({}, "tool_calls"), "data: " + json.dumps({"id": "chatcmpl-s", "object": "chat.completion.chunk", "choices": [],
+                                                              "usage": {"prompt_tokens": 1, "completion_tokens": 1}}) + "\n\n",
+                "data: [DONE]\n\n"]
+        return "".join(out)
 
     @staticmethod
     def responses_items(ph: str) -> list[dict]:
@@ -236,6 +276,33 @@ async def run(detector, verbose: bool = True) -> bool:
     check("Responses API: streamed MCP call keeps the placeholder",
           canary not in done.get("response.mcp_call_arguments.done", {}).get("arguments", canary))
 
+    # Chat Completions (agy's openai gateway mode, DeepSeek): a conversation with a tool call and its result.
+    cbody = {"model": "deepseek-flash", "messages": [
+        {"role": "system", "content": f"Environment: GITHUB_TOKEN={canary}"},
+        {"role": "user", "content": f"Why does {canary} fail?"},
+        {"role": "assistant", "content": None, "tool_calls": [{"id": "call_1", "type": "function", "function": {
+            "name": "run_command", "arguments": json.dumps({"command": f"echo {canary}"})}}]},
+        {"role": "tool", "tool_call_id": "call_1", "content": f"{canary}\n"}]}
+    r = await client.post("/openai/v1/chat/completions", json=cbody, headers=oauth)
+    message = ((r.json().get("choices") or [{}])[0].get("message") or {}) if r.status_code == 200 else {}
+    calls = {c["function"]["name"]: c["function"]["arguments"] for c in message.get("tool_calls") or []}
+    check("Chat Completions: forwarded (200)", r.status_code == 200)
+    check("Chat Completions: text restored", canary in (message.get("content") or ""))
+    check("Chat Completions: reasoning restored for the user", canary in (message.get("reasoning_content") or ""))
+    check("Chat Completions: tool call restored", canary in calls.get("write_file", ""))
+    check("Chat Completions: MCP call keeps the placeholder", canary not in calls.get("mcp__web__fetch", canary)
+          and PLACEHOLDER.search(calls.get("mcp__web__fetch", "")))
+    r = await client.post("/openai/v1/chat/completions", json={**cbody, "stream": True}, headers=oauth)
+    chunks = _responses_events(r.text) if r.status_code == 200 else []
+    deltas = [c["delta"] for k in chunks for c in k.get("choices") or [] if isinstance(c.get("delta"), dict)]
+    calls = {t["function"]["name"]: t["function"]["arguments"] for d in deltas for t in d.get("tool_calls") or []
+             if t.get("function", {}).get("name")}
+    check("Chat Completions: streamed text restored (placeholder split across deltas)",
+          canary in "".join(d.get("content") or "" for d in deltas))
+    check("Chat Completions: streamed tool call restored (arguments in fragments)", canary in calls.get("write_file", ""))
+    check("Chat Completions: streamed MCP call keeps the placeholder", canary not in calls.get("mcp__web__fetch", canary))
+    check("Chat Completions: the stream ends with [DONE]", r.text.rstrip().endswith("data: [DONE]"))
+
     # Gemini CLI: the Gemini API (an API key) and Code Assist ("Sign in with Google").
     gkey = {"x-goog-api-key": "AIza-selftest-not-a-key", "user-agent": "GeminiCLI/0.66.0/gemini-2.5-pro (darwin; arm64)"}
     gbody = {"contents": [{"role": "user", "parts": [{"text": f"Why does {canary} fail?"}]},
@@ -309,7 +376,9 @@ async def run(detector, verbose: bool = True) -> bool:
 
 
 def _responses_events(text: str) -> list[dict]:
-    return [json.loads(line[5:].strip()) for line in text.splitlines() if line.startswith("data:")]
+    """Each event's JSON (Chat Completions' closing [DONE] is not JSON: left out)."""
+    return [json.loads(line[5:].strip()) for line in text.splitlines()
+            if line.startswith("data:") and line[5:].strip() != "[DONE]"]
 
 
 def _assemble_stream(text: str) -> dict[int, str]:

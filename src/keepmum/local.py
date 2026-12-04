@@ -59,7 +59,7 @@ APIS = ("auto", "native", "chat")
 PATHS = {"messages": "/v1/messages", "responses": "/v1/responses"}
 # The agent APIs local mode can answer: those above natively or as Chat Completions, Gemini's
 # (generateContent and streamGenerateContent, direct or through Code Assist) only as Chat Completions.
-APIS_LOCAL = (*PATHS, "gemini")
+APIS_LOCAL = (*PATHS, "gemini", "chat")
 CHAT_PATH = "/v1/chat/completions"
 DEFAULT_MAX_TOKENS = 4096
 # For a summary or rewrite of a flagged result (handback.py): no thinking. A thinking model could
@@ -614,6 +614,22 @@ def _chat_messages(body: dict, api: str, route: LocalRoute, skills: str = "") ->
         for m in body.get("messages") or []:
             if isinstance(m, dict):
                 add("assistant" if m.get("role") == "assistant" else "user", _text(m.get("content")))
+    elif api == "chat":
+        for m in body.get("messages") or []:
+            if not isinstance(m, dict):
+                continue
+            role = m.get("role")
+            if role in ("system", "developer"):
+                system.append(_text(m.get("content")))
+            elif role in ("tool", "function"):
+                add("user", "[tool result]\n" + _text(m.get("content")))
+            elif role == "assistant":
+                calls = [c.get("function") for c in m.get("tool_calls") or [] if isinstance(c, dict)]
+                calls += [m["function_call"]] if isinstance(m.get("function_call"), dict) else []
+                add("assistant", "\n\n".join(t for t in (_text(m.get("content")), *(
+                    f"[called the tool {f.get('name')} with {f.get('arguments')}]" for f in calls if isinstance(f, dict))) if t))
+            else:
+                add("user", _text(m.get("content")))
     elif api == "gemini":
         req = gemini_request(body)
         system.append(_gemini_text(req.get("systemInstruction", req.get("system_instruction"))))
@@ -656,6 +672,10 @@ def to_chat(body: dict, api: str, model: str, route: LocalRoute, skills: str = "
         limit = config.get("maxOutputTokens")
         body = {k: config[k] for k in ("temperature", "topP") if k in config}
         body["top_p"] = body.pop("topP", None)
+    elif api == "chat":
+        limit = body.get("max_completion_tokens", body.get("max_tokens"))
+        if isinstance(body.get("stop"), (str, list)):
+            data["stop"] = body["stop"]
     else:
         limit = body.get("max_tokens") if api == "messages" else body.get("max_output_tokens")
     # Codex sets no limit; a server's own default can be small (mlx_lm.server: 512), and a model
@@ -706,6 +726,24 @@ def _gemini(model: str, text: str | None, finish: str | None, usage: dict, wrapp
     return {"response": chunk} if wrapped else chunk
 
 
+def _completion(model: str, text: str, finish: str | None, usage: dict, cid: str) -> dict:
+    """A whole chat.completion: the text alone, as the agent asked in Chat Completions."""
+    return {"id": cid, "object": "chat.completion", "created": int(time.time()), "model": model,
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": text},
+                         "finish_reason": "length" if finish == "length" else "stop"}],
+            "usage": _chat_usage(usage)}
+
+
+def _chat_usage(usage: dict) -> dict:
+    i, o = usage.get("prompt_tokens", 0), usage.get("completion_tokens", 0)
+    return {"prompt_tokens": i, "completion_tokens": o, "total_tokens": usage.get("total_tokens") or i + o}
+
+
+def _chunk(cid: str, model: str, created: int, delta: dict, finish: str | None = None) -> dict:
+    return {"id": cid, "object": "chat.completion.chunk", "created": created, "model": model,
+            "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
+
+
 def _ids() -> tuple[str, str]:
     return "local_" + secrets.token_hex(12), "msg_local_" + secrets.token_hex(12)
 
@@ -732,6 +770,8 @@ def from_chat(reply: dict, api: str, model: str, wrapped: bool = False, array: b
     if api == "gemini":
         chunk = _gemini(model, text, choice.get("finish_reason") or "", usage, wrapped)
         return [chunk] if array else chunk
+    if api == "chat":
+        return _completion(model, text, choice.get("finish_reason"), usage, "chatcmpl-" + rid)
     return _response(model, text, usage, "resp_" + rid, mid, int(time.time()))
 
 
@@ -763,6 +803,9 @@ def answer_text(api: str, data: bytes, stream: bool) -> str:
             reply = json.loads(text)
         except ValueError:
             return ""
+        if api == "chat":
+            return "".join(c.get("message", {}).get("content") or "" for c in reply.get("choices") or []
+                           if isinstance(c, dict) and isinstance(c.get("message"), dict))
         items = reply.get("content") if api == "messages" else [
             c for o in reply.get("output") or [] if isinstance(o, dict) for c in o.get("content") or []]
         return "".join(c.get("text") or "" for c in items or [] if isinstance(c, dict)
@@ -780,6 +823,9 @@ def answer_text(api: str, data: bytes, stream: bool) -> str:
             out.append(event["delta"].get("text") or "")
         elif event.get("type") == "response.output_text.delta" and isinstance(event.get("delta"), str):
             out.append(event["delta"])
+        elif api == "chat":
+            out += [c["delta"]["content"] for c in event.get("choices") or [] if isinstance(c, dict)
+                    and isinstance(c.get("delta"), dict) and isinstance(c["delta"].get("content"), str)]
     return "".join(out)
 
 
@@ -805,7 +851,7 @@ class ChatStream:
 
     def __post_init__(self):
         rid, self._mid = _ids()
-        self._rid = "resp_" + rid
+        self._rid, self._cid = "resp_" + rid, "chatcmpl-" + rid
         self._created = int(time.time())
 
     def feed(self, chunk: bytes) -> bytes:
@@ -839,6 +885,8 @@ class ChatStream:
         return out
 
     def _event(self, kind: str, **data) -> bytes:
+        if self.api == "chat":  # chunks have no names either: the same API the server spoke, its text alone
+            return f"data: {json.dumps(data['chunk'], ensure_ascii=False)}\n\n".encode()
         if self.api == "gemini":  # Gemini's events have no names: one GenerateContentResponse each
             return f"data: {json.dumps(data['chunk'], ensure_ascii=False)}\r\n\r\n".encode()
         if self.api == "messages":
@@ -850,6 +898,8 @@ class ChatStream:
         if self._started:
             return b""
         self._started = True
+        if self.api == "chat":
+            return self._event("", chunk=_chunk(self._cid, self.model, self._created, {"role": "assistant", "content": ""}))
         if self.api == "gemini":
             return b""  # its first piece of text opens it
         if self.api == "messages":
@@ -865,6 +915,8 @@ class ChatStream:
                               part={"type": "output_text", "text": "", "annotations": []}))
 
     def _delta(self, text: str) -> bytes:
+        if self.api == "chat":
+            return self._event("", chunk=_chunk(self._cid, self.model, self._created, {"content": text}))
         if self.api == "gemini":
             return self._event("", chunk=_gemini(self.model, text, None, {}, self.wrapped))
         if self.api == "messages":
@@ -881,6 +933,12 @@ class ChatStream:
             out += self._delta(notice)
         self._done = True
         text = "".join(self._text)
+        if self.api == "chat":  # the last chunk: why it stopped, then the usage, then [DONE]
+            finish = "length" if self._stop == "length" else "stop"
+            usage = _chat_usage(self._usage)
+            return out + (self._event("", chunk=_chunk(self._cid, self.model, self._created, {}, finish))
+                          + self._event("", chunk={**_chunk(self._cid, self.model, self._created, {}), "choices": [], "usage": usage})
+                          + b"data: [DONE]\n\n")
         if self.api == "gemini":  # the last chunk: no more text, why it stopped, and the usage
             return out + self._event("", chunk=_gemini(self.model, "", self._stop or "", self._usage, self.wrapped))
         if self.api == "messages":

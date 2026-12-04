@@ -246,6 +246,8 @@ def agy(ctx: typer.Context) -> None:
         BackgroundServer,
         _run_child,
         antigravity_env,
+        antigravity_gateways,
+        antigravity_openai,
         antigravity_refusal,
         antigravity_upstreams,
         log_to_file,
@@ -257,17 +259,19 @@ def agy(ctx: typer.Context) -> None:
         typer.echo("keepmum agy: `agy` is not on PATH (install the Antigravity CLI)", err=True)
         raise typer.Exit(2)
     env = dict(os.environ)
-    if reason := antigravity_refusal(env, ctx.args):
+    cfg = _config()
+    if reason := antigravity_refusal(env, ctx.args, cfg.port):
         typer.echo(f"keepmum agy: {reason}; nothing was started", err=True)
         raise typer.Exit(2)
-    cfg = _config()
     _extension_news()
     upstreams = antigravity_upstreams(env, cfg.port)
-    # The service forwards to Google; an address set here (a gateway) needs a proxy of its own.
-    port = None if upstreams else shared_serve_port(cfg, need="antigravity")
+    gateways = antigravity_gateways(env, cfg.port)
+    # The service forwards to Google and its own gateways; an address set here (a gateway) needs a proxy of its own.
+    need = "chat" if antigravity_openai(env) else "antigravity"
+    port = None if upstreams or gateways else shared_serve_port(cfg, need=need)
     if port is not None:
         raise typer.Exit(_run_child([binary, *ctx.args], antigravity_env(port, env)))
-    cfg, proxy = _proxy_or_exit(None, False, None, "agy")
+    cfg, proxy = _proxy_or_exit(None, False, None, "agy", gateways=gateways)
     proxy.prefixed.update(upstreams)
     log_to_file(cfg.log_level)
     server = BackgroundServer(proxy)

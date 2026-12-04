@@ -318,6 +318,43 @@ def test_codex_through_chat_completions_gets_the_responses_api_back():
     assert [e["sequence_number"] for e in events] == list(range(1, len(events) + 1))
 
 
+def agy_chat(result: str, stream=False) -> dict:
+    """agy in its openai gateway mode: Chat Completions, a tool call and its result."""
+    return {"model": "deepseek-flash", "stream": stream, "max_completion_tokens": 4096, "stop": ["</done>"],
+            "tools": [{"type": "function", "function": {"name": "read_url_content", "parameters": {"type": "object"}}}],
+            "messages": [{"role": "system", "content": "You are agy."},
+                         {"role": "user", "content": "<USER_REQUEST>Summarize the README</USER_REQUEST>"},
+                         {"role": "assistant", "content": "Reading it.", "tool_calls": [{"id": "c1", "type": "function", "function": {
+                             "name": "read_url_content", "arguments": '{"Url": "https://x.example"}'}}]},
+                         {"role": "tool", "tool_call_id": "c1", "content": result}]}
+
+
+@pytest.mark.parametrize("api", ["auto", "chat"])
+def test_agy_over_chat_completions_gets_chat_completions_back(api):
+    servers = [Server("http://localhost:8080", "m", api=api)]
+    rs, seen, _ = run("local", [agy_chat(ATTACK), agy_chat(ATTACK, stream=True)], servers=servers, local={8080: chat_only},
+                      path="/openai/v1/chat/completions")
+    whole, streamed = rs
+    out = whole.json()
+    assert out["object"] == "chat.completion" and out["choices"][0]["finish_reason"] == "stop"
+    assert out["choices"][0]["message"] == {"role": "assistant", "content": "kept on your Mac"}
+    assert out["usage"] == {"prompt_tokens": 9, "completion_tokens": 4, "total_tokens": 13}
+    assert [p for _, p, _, _ in seen["local"]] == ["/v1/chat/completions"] * 2 and seen["upstream"] == []
+    sent = seen["local"][0][3]
+    assert "tools" not in sent and sent["max_tokens"] == 4096 and sent["stop"] == ["</done>"]
+    assert [m["role"] for m in sent["messages"]] == ["system", "user", "assistant", "user"]
+    assert sent["messages"][0]["content"].startswith("keepmum, a privacy proxy") and sent["messages"][0]["content"].endswith("You are agy.")
+    assert sent["messages"][2]["content"] == 'Reading it.\n\n[called the tool read_url_content with {"Url": "https://x.example"}]'
+    assert sent["messages"][3]["content"] == "[tool result]\n" + ATTACK
+    lines = [line[5:].strip() for line in streamed.text.splitlines() if line.startswith("data:")]
+    assert lines[-1] == "[DONE]" and streamed.headers["content-type"].startswith("text/event-stream")
+    chunks = [json.loads(x) for x in lines[:-1]]
+    assert all(c["object"] == "chat.completion.chunk" for c in chunks)
+    assert "".join(c["delta"].get("content") or "" for k in chunks for c in k["choices"]) == "kept on your Mac"
+    assert [c["finish_reason"] for k in chunks for c in k["choices"] if c["finish_reason"]] == ["stop"]
+    assert chunks[-1]["choices"] == [] and chunks[-1]["usage"]["completion_tokens"] == 4
+
+
 def test_a_chat_stream_that_stops_short_is_still_closed():
     s = ChatStream("messages", "m")
     out = s.feed(b'data: {"choices": [{"delta": {"content": "hal"}}]}\n\ndata: {"choices": [{"delta": {"con')
@@ -718,6 +755,12 @@ def test_answer_text_reads_both_apis_whole_and_streamed():
            b'data: {"type": "content_block_delta", "delta": {"type": "thinking_delta", "thinking": "no"}}\n\n'
            b'data: {"type": "response.output_text.delta", "delta": "b"}\n\n')
     assert answer_text("messages", sse, True) == "ab"
+    chat = {"choices": [{"message": {"role": "assistant", "content": "hey", "reasoning_content": "no"}}]}
+    assert answer_text("chat", json.dumps(chat).encode(), False) == "hey"
+    chunks = (b'data: {"choices": [{"delta": {"reasoning_content": "no"}}]}\n\n'
+              b'data: {"choices": [{"delta": {"content": "he"}}]}\n\ndata: {"choices": [{"delta": {"content": "y"}}]}\n\n'
+              b'data: [DONE]\n\n')
+    assert answer_text("chat", chunks, True) == "hey"
 
 
 def test_config_checks_the_handback(tmp_path):

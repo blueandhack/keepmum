@@ -131,8 +131,8 @@ def gemini_items(data) -> list[tuple[str, str]]:
 
 def items_of(api: str, data) -> list[tuple[str, str]]:
     """The provider-run results in a whole (not streamed) reply."""
-    if not isinstance(data, dict):
-        return []
+    if not isinstance(data, dict) or api == "chat":
+        return []  # Chat Completions has no tools the provider runs
     if api == "responses":
         return responses_items(data.get("output"))
     if api in ("gemini", "gemini-plain"):
@@ -177,6 +177,8 @@ class ReplyCollector:
                 self._event(event)
 
     def _event(self, ev: dict) -> None:
+        if self.api == "chat":
+            return
         if self.api == "responses":
             if ev.get("type") in ("response.completed", "response.done"):
                 self._output = (ev.get("response") or {}).get("output") or []

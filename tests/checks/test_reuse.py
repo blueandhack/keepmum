@@ -129,6 +129,13 @@ def test_in_the_turn_window_too(monkeypatch):
                 {"type": "function_call_output", "output": "out 1"}, {"type": "function_call_output", "output": "out 2"}]},
      {"out 1", "out 2"}, "old"),
     ({"input": "just typed"}, {"just typed"}, None),
+    # Chat Completions: each tool result a message of its own, all after the model's last.
+    ({"messages": [{"role": "system", "content": "sys"}, {"role": "user", "content": "old"},
+                   {"role": "assistant", "content": None, "tool_calls": [{"id": "c1"}, {"id": "c2"}]},
+                   {"role": "tool", "tool_call_id": "c1", "content": "out 1"},
+                   {"role": "tool", "tool_call_id": "c2", "content": "out 2"}]}, {"out 1", "out 2"}, "old"),
+    ({"messages": [{"role": "tool", "content": "old result"}, {"role": "assistant", "content": "a"},
+                   {"role": "user", "content": "go on"}]}, {"go on"}, "old result"),
     # Gemini, and Code Assist's wrapping of it.
     ({"request": {"contents": [{"role": "user", "parts": [{"text": "old"}]}, {"role": "model", "parts": [{"text": "m"}]},
                                {"role": "user", "parts": [{"text": "new"}]}]}}, {"new"}, "old"),

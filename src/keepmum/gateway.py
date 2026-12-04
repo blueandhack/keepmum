@@ -124,6 +124,8 @@ def api_of_route(rest: str) -> str | None:
         return "messages"
     if rest.endswith(("/responses", "/responses/compact")):
         return "responses"
+    if rest.endswith("/chat/completions"):
+        return "chat"
     m = _GEMINI.search(rest)
     if m:
         return "gemini" if m.group(1) in ("generateContent", "streamGenerateContent") else "gemini-plain"

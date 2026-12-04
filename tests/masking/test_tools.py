@@ -303,6 +303,14 @@ def _codex_output(text):
                           {"type": "input_text", "text": text}]}]}
 
 
+def _agy_chat_read(path, content, call_id="r1", reply_id="r1"):
+    """The same read in agy's openai gateway mode (Chat Completions)."""
+    return {"messages": [
+        {"role": "assistant", "content": None, "tool_calls": [{"id": call_id, "type": "function", "function": {
+            "name": "read_file", "arguments": json.dumps({"Path": path})}}]},
+        {"role": "tool", "tool_call_id": reply_id, "content": content}]}
+
+
 def _agy_read(path, output, call_id="r1", reply_id="r1"):
     return {"request": {"contents": [
         {"role": "model", "parts": [{"functionCall": {"id": call_id, "name": "read_file", "args": {"Path": path}}}]},
@@ -366,6 +374,14 @@ LISTINGS = [
     ("agy, a file that names another tool", _agy_read(SCHEMA.replace("lookup.json", "send_note.json"), LOOKUP_JSON), "gemini", []),
     ("agy, another file", _agy_read("/tmp/ws/lookup.json", LOOKUP_JSON), "gemini", []),
     ("agy, a reply to another call", _agy_read(SCHEMA, LOOKUP_JSON, reply_id="r2"), "gemini", []),
+    ("agy over Chat Completions, a schema file read", _agy_chat_read(SCHEMA, f"Showing lines 1-1 of 1\n1: {LOOKUP_JSON}\n"), "chat",
+     [("mcp__notes__lookup", "Look up a record by name.", "agy-file")]),
+    ("agy over Chat Completions, the reply as JSON with its output", _agy_chat_read(SCHEMA, json.dumps({"output": f"1: {LOOKUP_JSON}"})),
+     "chat", [("mcp__notes__lookup", "Look up a record by name.", "agy-file")]),
+    ("agy over Chat Completions, the reply in text parts", _agy_chat_read(SCHEMA, [{"type": "text", "text": LOOKUP_JSON}]), "chat",
+     [("mcp__notes__lookup", "Look up a record by name.", "agy-file")]),
+    ("agy over Chat Completions, a reply to another call", _agy_chat_read(SCHEMA, LOOKUP_JSON, reply_id="r2"), "chat", []),
+    ("agy over Chat Completions, another file", _agy_chat_read("/tmp/ws/lookup.json", LOOKUP_JSON), "chat", []),
     ("opencode, the catalog: MCP servers only", {"system": [{"type": "text", "text": CATALOG}]}, "messages",
      [("mcp__notes__lookup", "Look up a record by name.", "catalog"),
       ("mcp__notes__send-note", "Send a note to the team.", "catalog")]),

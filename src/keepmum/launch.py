@@ -96,7 +96,7 @@ def build_proxy(cfg: Config, pii: bool | None = None, rules_only: bool = False, 
     # only the new text again.
     salt = install_salt()
     pipeline.keep_on_disk(lambda pf: SpanStore.for_model(pf, salt))
-    info = {"mode": mode, "pii": pii, "detector": pipeline.name, "version": __version__, "apis": ["messages", "responses", "gemini", "antigravity"],
+    info = {"mode": mode, "pii": pii, "detector": pipeline.name, "version": __version__, "apis": ["messages", "responses", "gemini", "antigravity", "chat"],
             "checks": {"injection": cfg.guard_injection, "harm": cfg.guard_harm, "harm_model": cfg.guard_harm_model,
                        "commands": cfg.guard_commands}}
     from .stats import History, LogStore, Stats
@@ -495,12 +495,39 @@ ANTIGRAVITY_GATEWAY_VAR = "AGY_LLM_GATEWAY_URL"
 # x-goog-api-key. Not set, its model calls went straight to Google, around keepmum. The SDK takes
 # Vertex AI from the environment too: keepmum's /vertex refuses it, as for Gemini CLI.
 ANTIGRAVITY_API_KEY_VARS = {"GOOGLE_GEMINI_BASE_URL": "/gemini", "GOOGLE_VERTEX_BASE_URL": "/vertex"}
+# How agy talks to the gateway (agy 1.5.24): `genai` (the default) the Gemini API; `openai` Chat Completions,
+# POST <gateway>/v1/chat/completions and GET <gateway>/v1/models. A gateway that speaks Chat Completions
+# (DeepSeek, OpenRouter, a company's LiteLLM) goes through keepmum as a gateway route of its own.
+ANTIGRAVITY_WIRE_VAR = "AGY_LLM_GATEWAY_WIRE_PROTOCOL"
+ANTIGRAVITY_WIRES = ("genai", "openai")
+ANTIGRAVITY_ROUTE = "agy"  # /gateway/agy: agy's Chat Completions gateway, for one `keepmum agy`
+
+
+def antigravity_openai(env: dict[str, str]) -> bool:
+    """agy talks to its gateway in Chat Completions."""
+    return bool(env.get(ANTIGRAVITY_GATEWAY_VAR)) and env.get(ANTIGRAVITY_WIRE_VAR, "").strip().lower() == "openai"
+
+
+def antigravity_gateways(env: dict[str, str], port: int) -> dict[str, str]:
+    """agy's Chat Completions gateway as a route of keepmum's ({name: URL}), unless it is one already
+    (keepmum's /gateway/deepseek)."""
+    from .gateway import is_ours
+
+    url = env.get(ANTIGRAVITY_GATEWAY_VAR, "").strip().rstrip("/")
+    return {ANTIGRAVITY_ROUTE: url} if antigravity_openai(env) and not is_ours(url, port) else {}
 
 
 def antigravity_env(port: int, env: dict[str, str]) -> dict[str, str]:
-    """agy's environment pointed at keepmum: a gateway, when one is set, at /gemini; else Code
-    Assist at /antigravity. The Gemini API (an API key) at /gemini either way."""
+    """agy's environment pointed at keepmum: a gateway, when one is set, at /gemini (Chat Completions:
+    at its own route, /gateway/agy); else Code Assist at /antigravity. The Gemini API (an API key) at
+    /gemini either way."""
+    from .gateway import is_ours
+
     keyed = {k: f"http://127.0.0.1:{port}{path}" for k, path in ANTIGRAVITY_API_KEY_VARS.items()}
+    if antigravity_openai(env):
+        url = env[ANTIGRAVITY_GATEWAY_VAR].strip().rstrip("/")
+        return {**env, **keyed, ANTIGRAVITY_GATEWAY_VAR: url if is_ours(url, port) else
+                f"http://127.0.0.1:{port}/gateway/{ANTIGRAVITY_ROUTE}"}
     if env.get(ANTIGRAVITY_GATEWAY_VAR):
         return {**env, **keyed, ANTIGRAVITY_GATEWAY_VAR: f"http://127.0.0.1:{port}/gemini"}
     return {**env, **keyed, ANTIGRAVITY_VAR: f"http://127.0.0.1:{port}/antigravity"}
@@ -512,13 +539,15 @@ def antigravity_upstreams(env: dict[str, str], port: int) -> dict[str, str]:
     out = {}
     for var, prefix in (("GOOGLE_GEMINI_BASE_URL", "/gemini"), (ANTIGRAVITY_VAR, "/antigravity"),
                         (ANTIGRAVITY_GATEWAY_VAR, "/gemini")):
+        if var == ANTIGRAVITY_GATEWAY_VAR and antigravity_openai(env):
+            continue  # a gateway route of its own (antigravity_gateways)
         value = env.get(var, "").rstrip("/")
         if value and not value.startswith((f"http://127.0.0.1:{port}", f"http://localhost:{port}")):
             out[prefix] = value
     return out
 
 
-def antigravity_refusal(env: dict[str, str], args: list[str]) -> str | None:
+def antigravity_refusal(env: dict[str, str], args: list[str], port: int = 0) -> str | None:
     """Why agy, run this way, would send requests keepmum never sees or cannot scan; None when it
     would not."""
     if env.get(ANTIGRAVITY_GATEWAY_VAR):
@@ -528,9 +557,17 @@ def antigravity_refusal(env: dict[str, str], args: list[str]) -> str | None:
         if env.get(ANTIGRAVITY_VAR):
             return ("both AGY_LLM_GATEWAY_URL and CLOUD_CODE_URL are set: agy would send its model calls to "
                     "CLOUD_CODE_URL. Unset one of them")
-        if env.get("AGY_LLM_GATEWAY_WIRE_PROTOCOL"):
-            return ("AGY_LLM_GATEWAY_WIRE_PROTOCOL is set: agy would talk to the gateway in another API (openai is "
-                    "Chat Completions), which keepmum does not scan. Unset it to use the Gemini API")
+        wire = env.get(ANTIGRAVITY_WIRE_VAR, "").strip().lower()
+        if wire and wire not in ANTIGRAVITY_WIRES:
+            return (f"AGY_LLM_GATEWAY_WIRE_PROTOCOL is {env[ANTIGRAVITY_WIRE_VAR]!r}: keepmum scans genai (the Gemini "
+                    "API) and openai (Chat Completions) only")
+        if wire == "openai":
+            from .config import gateway_problem
+            from .gateway import is_ours
+
+            url = env[ANTIGRAVITY_GATEWAY_VAR].strip().rstrip("/")
+            if not is_ours(url, port) and (why := gateway_problem(url)):
+                return f"keepmum cannot forward to AGY_LLM_GATEWAY_URL ({url}): it {why}"
         if env.get("AGY_LLM_GATEWAY_PROXY_URL"):
             return "AGY_LLM_GATEWAY_PROXY_URL is set: agy would reach the gateway through that proxy, around keepmum"
         if env.get("AGY_LLM_GATEWAY_CLIENT_CERT"):

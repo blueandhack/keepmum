@@ -1,4 +1,4 @@
-"""Requests as a whole: the Messages, Gemini and Responses APIs walked, each text masked in its place (Requests, a Redactor mixin)."""
+"""Requests as a whole: the Messages, Gemini, Responses and Chat Completions APIs walked, each text masked in its place (Requests, a Redactor mixin)."""
 
 from __future__ import annotations
 
@@ -123,6 +123,39 @@ def _gemini_results(contents) -> dict[int, str]:
                 if match is not None:
                     pending.pop(match)
     return out
+
+
+# Chat Completions parts that carry pictures and sound: as they are (a placeholder in base64 breaks it).
+CHAT_BINARY_PARTS = frozenset({"image_url", "input_audio"})
+
+
+def _chat_calls(messages: list) -> dict[str, str]:
+    """A Chat Completions tool call's id -> the tool its result is credited to (script_caller)."""
+    out = {}
+    for m in messages:
+        for c in (m.get("tool_calls") or []) if isinstance(m, dict) and isinstance(m.get("tool_calls"), list) else []:
+            fn = c.get("function") if isinstance(c, dict) else None
+            if not (isinstance(fn, dict) and isinstance(c.get("id"), str) and isinstance(fn.get("name"), str)):
+                continue
+            try:
+                args = json.loads(fn["arguments"]) if isinstance(fn.get("arguments"), str) else fn.get("arguments")
+            except ValueError:
+                args = None
+            out[c["id"]] = script_caller(fn["name"], args)
+    return out
+
+
+def _chat_with_hint(messages: list) -> list:
+    """The placeholder hint as the last part of the first system (or developer) message, or as a system
+    message of its own before the conversation: the same text every turn, so the prompt cache holds."""
+    first = messages[0] if messages else None
+    if isinstance(first, dict) and first.get("role") in ("system", "developer"):
+        content = first.get("content")
+        if isinstance(content, str):
+            return [{**first, "content": f"{content}\n\n{PLACEHOLDER_HINT}" if content else PLACEHOLDER_HINT}, *messages[1:]]
+        if isinstance(content, list):
+            return [{**first, "content": [*content, {"type": "text", "text": PLACEHOLDER_HINT}]}, *messages[1:]]
+    return [{"role": "system", "content": PLACEHOLDER_HINT}, *messages]
 
 
 class Requests:
@@ -336,6 +369,114 @@ class Requests:
                            and isinstance(i.get("call_id"), str) and isinstance(i.get("name"), str)}
             out["input"] = [RESPONSES_HINT, *(self._responses_item(i) for i in items)]
         return out
+
+    def redact_chat_request(self, body: dict) -> dict:
+        """A copy of a Chat Completions body (/v1/chat/completions) with every message masked.
+
+        Text and text parts are masked; images and audio pass; a PDF in a file part goes as its masked
+        text (pdf_in_place). An assistant's tool calls are the model's: their arguments, a JSON document
+        in a string, are masked value by value. A tool message is that call's result, credited to the
+        tool its call names. Reasoning the provider streamed (DeepSeek's reasoning_content) goes back
+        as written (Vault.thought). A predicted output (`prediction`) is the user's text: masked. The
+        placeholder hint goes last in the first system message, or as one before the conversation.
+        A tool call's reasoning the agent left out is put back (Vault.reasoning_for), and stream_options
+        without a stream is left out. Tools and every other field pass."""
+        return self._whole(lambda: self._redact_chat_request(body), body)
+
+    def _redact_chat_request(self, body: dict) -> dict:
+        out = dict(body)
+        # agy's search_web (1.5.24) asks with stream_options and no stream, which DeepSeek and OpenAI refuse
+        # (web-01 on agy over DeepSeek, Dec 4): without a stream the option means nothing.
+        if "stream_options" in out and out.get("stream") is not True:
+            del out["stream_options"]
+        messages = out.get("messages")
+        if isinstance(messages, list):
+            self._calls = _chat_calls(messages)
+            out["messages"] = _chat_with_hint([self._in_message(m, lambda m=m: self._chat_message(m)) if isinstance(m, dict) else m
+                                               for m in messages])
+        prediction = out.get("prediction")
+        if isinstance(prediction, dict) and "content" in prediction:
+            out["prediction"] = {**prediction, "content": self._chat_content(prediction["content"])}
+        return out
+
+    def _chat_message(self, m: dict) -> dict:
+        out = dict(m)
+        role = m.get("role")
+        # A tool call's reasoning the agent left out goes back with it, as the provider wrote it: DeepSeek's
+        # thinking mode refuses a tool loop without it (400, "The `reasoning_content` in the thinking mode must
+        # be passed back"), and agy (1.5.24) never sends it (9 of 61 cases on agy over DeepSeek, Dec 4).
+        if role == "assistant" and isinstance(m.get("tool_calls"), list) and not any(k in m for k in ("reasoning_content", "reasoning")):
+            kept = next((r for c in m["tool_calls"] if isinstance(c, dict) and (r := self.vault.reasoning_for(c.get("id")))), None)
+            if kept is not None:
+                return {**self._chat_message_inner(m, role), kept[0]: kept[1]}
+        return self._chat_message_inner(m, role)
+
+    def _chat_message_inner(self, m: dict, role) -> dict:
+        out = dict(m)
+        for key in ("reasoning_content", "reasoning"):
+            if isinstance(out.get(key), str):
+                out[key] = self.vault.thought(out[key])
+        if role in ("tool", "function"):
+            tool = self._calls.get(m.get("tool_call_id")) if role == "tool" else None
+            if tool is None and isinstance(m.get("name"), str):
+                tool = script_caller(m["name"], None)
+            with self._result_of(tool):
+                if "content" in out:
+                    out["content"] = self._chat_content(out["content"])
+            return out
+        if "content" in out:
+            out["content"] = self._chat_content(out["content"])
+        if isinstance(out.get("refusal"), str):
+            out["refusal"] = self.redact_text(out["refusal"])
+        if isinstance(out.get("tool_calls"), list):
+            out["tool_calls"] = [self._chat_call(c) for c in out["tool_calls"]]
+        if isinstance(out.get("function_call"), dict):
+            out["function_call"] = self._chat_function(out["function_call"])
+        return out
+
+    def _chat_call(self, call):
+        if not isinstance(call, dict) or not isinstance(call.get("function"), dict):
+            return call
+        return {**call, "function": self._chat_function(call["function"])}
+
+    def _chat_function(self, fn: dict) -> dict:
+        before, self._authoring = self._authoring, True
+        try:
+            return {**fn, "arguments": self._json_string(fn["arguments"])} if isinstance(fn.get("arguments"), str) else fn
+        finally:
+            self._authoring = before
+
+    def _chat_content(self, content):
+        if isinstance(content, str):
+            return self.redact_text(content)
+        if not isinstance(content, list):
+            return content
+        if any(isinstance(p, dict) and p.get("type") == "image_url" for p in content):
+            texts = [p["text"] for p in content if isinstance(p, dict) and isinstance(p.get("text"), str)]
+            if (text := self.pages_in_place(texts)) is not None:
+                content = [p for p in content if not (isinstance(p, dict) and p.get("type") == "image_url")]
+                content.append({"type": "text", "text": text})
+        return [self._chat_part(p) for p in content]
+
+    def _chat_part(self, part):
+        if isinstance(part, str):
+            return self.redact_text(part)
+        if not isinstance(part, dict):
+            return part
+        kind = part.get("type")
+        if kind in CHAT_BINARY_PARTS:
+            return part
+        if kind == "file" and isinstance(part.get("file"), dict):
+            file = part["file"]
+            data = file.get("file_data")
+            if isinstance(data, str) and (data.startswith("data:application/pdf") or str(file.get("filename", "")).lower().endswith(".pdf")):
+                if (text := self.pdf_in_place(data, file.get("filename"))) is not None:
+                    return {"type": "text", "text": text}
+            return part
+        for key in ("text", "refusal"):
+            if isinstance(part.get(key), str):
+                return {**part, key: self.redact_text(part[key])}
+        return {k: (self._values(v) if k in CONTENT_KEYS else v) for k, v in part.items()}
 
     def redact_search_request(self, body: dict) -> dict:
         """A copy of Codex's web search request (/alpha/search, Codex 0.169) masked: `input`, the
