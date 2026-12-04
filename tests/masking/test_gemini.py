@@ -239,7 +239,8 @@ def _fake_agy(tmp_path, monkeypatch, body: str):
     """A stand-in `agy` on PATH running body, with keepmum's HOME and config in tmp_path."""
     monkeypatch.setenv("HOME", str(tmp_path))
     for k in launch.BYPASS_KEYS + ("CLOUD_CODE_URL", "AGY_LLM_GATEWAY_URL", "AGY_LLM_GATEWAY_PROXY_URL",
-                                   "AGY_LLM_GATEWAY_WIRE_PROTOCOL", "AGY_LLM_GATEWAY_CLIENT_CERT"):
+                                   "AGY_LLM_GATEWAY_WIRE_PROTOCOL", "AGY_LLM_GATEWAY_CLIENT_CERT",
+                                   "GOOGLE_GEMINI_BASE_URL", "GOOGLE_VERTEX_BASE_URL"):
         monkeypatch.delenv(k, raising=False)
     cfg = tmp_path / ".config" / "keepmum"
     cfg.mkdir(parents=True, exist_ok=True)
@@ -289,6 +290,7 @@ GATEWAY = {"AGY_LLM_GATEWAY_URL": "https://llm.corp.example"}
                                        ({**GATEWAY, "AGY_LLM_GATEWAY_PROXY_URL": "http://proxy.corp.example"}, []),
                                        ({**GATEWAY, "AGY_LLM_GATEWAY_CLIENT_CERT": "/x/cert.pem"}, []),
                                        ({**GATEWAY, "CLOUD_CODE_URL": "https://cc.corp.example"}, []),
+                                       ({**GATEWAY, "GOOGLE_GEMINI_BASE_URL": "https://gl.corp.example"}, []),
                                        ({}, ["--remote-agent", "-p", "hi"])])
 def test_keepmum_agy_refuses_what_would_go_around_it(tmp_path, monkeypatch, env, args):
     from keepmum.cli import app
@@ -329,6 +331,45 @@ def test_keepmum_agy_scans_a_gateway(tmp_path, monkeypatch):
     sent = b"".join(mock.received).decode()
     assert "generateContent" in sent and canary not in sent and PLACEHOLDER.search(sent)
     assert canary in out.read_text()
+
+
+def test_keepmum_agy_scans_a_gemini_api_key(tmp_path, monkeypatch):
+    """With `"modelProvider": "gemini"` in its settings, agy uses GEMINI_API_KEY: the Gemini API at
+    GOOGLE_GEMINI_BASE_URL, the key in x-goog-api-key. Left unset, its calls went to Google around
+    keepmum. keepmum takes the variable's place (an address set before is where it forwards), and
+    points Vertex AI at its own refusal."""
+    from keepmum.cli import app
+
+    canary = selftest.make_canary()
+    out = tmp_path / "reply.txt"
+    _fake_agy(tmp_path, monkeypatch, f"""\
+        import json, os, urllib.request
+        base = os.environ["GOOGLE_GEMINI_BASE_URL"]
+        assert base.endswith("/gemini") and os.environ["GOOGLE_VERTEX_BASE_URL"].endswith("/vertex"), base
+        body = json.dumps({{"contents": [{{"role": "user", "parts": [{{"text": "token {canary}"}}]}}]}}).encode()
+        req = urllib.request.Request(base + "/v1beta/models/m:streamGenerateContent?alt=sse", data=body,
+                                     headers={{"content-type": "application/json", "x-goog-api-key": "AIza-test"}})
+        open({str(out)!r}, "w").write(urllib.request.urlopen(req).read().decode())
+        """)
+    mock = selftest.MockUpstream()
+    upstream = launch.BackgroundServer(_App(mock.app))
+    upstream.start()
+    monkeypatch.setenv("GOOGLE_GEMINI_BASE_URL", f"http://127.0.0.1:{upstream.port}")
+    try:
+        result = CliRunner().invoke(app, ["agy"])
+    finally:
+        upstream.stop()
+    assert result.exit_code == 0, result.output
+    sent = b"".join(mock.received).decode()
+    assert "streamGenerateContent" in sent and canary not in sent and PLACEHOLDER.search(sent)
+    assert canary in out.read_text()
+
+
+def test_antigravity_env_points_every_model_address_at_keepmum():
+    for given in ({}, GATEWAY):
+        env = launch.antigravity_env(7788, given)
+        assert env["GOOGLE_GEMINI_BASE_URL"] == "http://127.0.0.1:7788/gemini"
+        assert env["GOOGLE_VERTEX_BASE_URL"] == "http://127.0.0.1:7788/vertex"
 
 
 def test_stats_name_antigravity():

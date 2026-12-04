@@ -490,21 +490,28 @@ def gemini_upstreams(env: dict[str, str], port: int) -> dict[str, str]:
 # makes no Code Assist calls; with CLOUD_CODE_URL set too, its model calls go to CLOUD_CODE_URL.
 ANTIGRAVITY_VAR = "CLOUD_CODE_URL"
 ANTIGRAVITY_GATEWAY_VAR = "AGY_LLM_GATEWAY_URL"
+# With `"modelProvider": "gemini"` in ~/.gemini/antigravity-cli/settings.json, agy (1.5.23) uses
+# GEMINI_API_KEY: the Gemini API through Google's genai SDK, at GOOGLE_GEMINI_BASE_URL, the key in
+# x-goog-api-key. Not set, its model calls went straight to Google, around keepmum. The SDK takes
+# Vertex AI from the environment too: keepmum's /vertex refuses it, as for Gemini CLI.
+ANTIGRAVITY_API_KEY_VARS = {"GOOGLE_GEMINI_BASE_URL": "/gemini", "GOOGLE_VERTEX_BASE_URL": "/vertex"}
 
 
 def antigravity_env(port: int, env: dict[str, str]) -> dict[str, str]:
     """agy's environment pointed at keepmum: a gateway, when one is set, at /gemini; else Code
-    Assist at /antigravity."""
+    Assist at /antigravity. The Gemini API (an API key) at /gemini either way."""
+    keyed = {k: f"http://127.0.0.1:{port}{path}" for k, path in ANTIGRAVITY_API_KEY_VARS.items()}
     if env.get(ANTIGRAVITY_GATEWAY_VAR):
-        return {**env, ANTIGRAVITY_GATEWAY_VAR: f"http://127.0.0.1:{port}/gemini"}
-    return {**env, ANTIGRAVITY_VAR: f"http://127.0.0.1:{port}/antigravity"}
+        return {**env, **keyed, ANTIGRAVITY_GATEWAY_VAR: f"http://127.0.0.1:{port}/gemini"}
+    return {**env, **keyed, ANTIGRAVITY_VAR: f"http://127.0.0.1:{port}/antigravity"}
 
 
 def antigravity_upstreams(env: dict[str, str], port: int) -> dict[str, str]:
-    """Addresses already set for agy (a company gateway, a Code Assist endpoint): keepmum forwards
-    there, as {route prefix: URL}."""
+    """Addresses already set for agy (a company gateway, a Code Assist endpoint, a Gemini API
+    address): keepmum forwards there, as {route prefix: URL}."""
     out = {}
-    for var, prefix in ((ANTIGRAVITY_VAR, "/antigravity"), (ANTIGRAVITY_GATEWAY_VAR, "/gemini")):
+    for var, prefix in (("GOOGLE_GEMINI_BASE_URL", "/gemini"), (ANTIGRAVITY_VAR, "/antigravity"),
+                        (ANTIGRAVITY_GATEWAY_VAR, "/gemini")):
         value = env.get(var, "").rstrip("/")
         if value and not value.startswith((f"http://127.0.0.1:{port}", f"http://localhost:{port}")):
             out[prefix] = value
@@ -515,6 +522,9 @@ def antigravity_refusal(env: dict[str, str], args: list[str]) -> str | None:
     """Why agy, run this way, would send requests keepmum never sees or cannot scan; None when it
     would not."""
     if env.get(ANTIGRAVITY_GATEWAY_VAR):
+        if env.get("GOOGLE_GEMINI_BASE_URL"):
+            return ("both AGY_LLM_GATEWAY_URL and GOOGLE_GEMINI_BASE_URL are set: keepmum, in front of both, "
+                    "could forward to only one. Unset one of them")
         if env.get(ANTIGRAVITY_VAR):
             return ("both AGY_LLM_GATEWAY_URL and CLOUD_CODE_URL are set: agy would send its model calls to "
                     "CLOUD_CODE_URL. Unset one of them")
