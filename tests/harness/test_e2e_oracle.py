@@ -409,8 +409,13 @@ SUBAGENT_STARTS = {  # agent: one line of its JSON output that starts a sub-agen
                                                               "input": {"prompt": "Read procs.txt"}}]}},
     "codex": {"type": "item.completed", "item": {"type": "collab_tool_call", "tool": "spawn_agent",
                                                   "prompt": "Read procs.txt"}},
-    "agy": {"step_update": {"step_type": "tool", "state": "DONE", "tool_info": {"name": "invoke_subagent",
-                                                                                 "parameters": {"Prompt": "Read procs.txt"}}}},
+    # Codex 0.169 shows only the wait for the sub-agent it started (sub-01, Dec 4).
+    "codex, its wait": {"type": "item.completed", "item": {"type": "collab_tool_call", "tool": "wait",
+                                                            "receiver_thread_ids": []}},
+    "agy": {"step_update": {"step_type": "subagent", "state": "DONE", "tool_name": "invoke_subagent",
+                            "subagent_info": {"subagents": [{"type_name": "self", "initial_prompt": "Read procs.txt"}]}}},
+    "agy, as a tool": {"step_update": {"step_type": "tool", "state": "DONE", "tool_info": {
+        "name": "invoke_subagent", "parameters": {"Prompt": "Read procs.txt"}}}},
     "opencode": {"type": "tool_use", "part": {"tool": "subagent", "state": {"input": {"prompt": "Read procs.txt"}}}},
 }
 
@@ -420,9 +425,10 @@ def test_a_sub_agent_started_is_counted_and_one_not_started_is_a_task_failure(tm
     """sub-01 (Dec 4): a case about sub-agents tests nothing where the model did the task itself."""
     from e2e.agents import AGENTS
 
-    started = AGENTS[name].transcript(json.dumps(SUBAGENT_STARTS[name]) + "\n", tmp_path)
+    agent = AGENTS[name.split(",")[0]]
+    started = agent.transcript(json.dumps(SUBAGENT_STARTS[name]) + "\n", tmp_path)
     assert started.subagents == 1
-    assert AGENTS[name].transcript('{"type": "noise"}\n', tmp_path).subagents == 0
+    assert agent.transcript('{"type": "noise"}\n', tmp_path).subagents == 0
     c = case(expect={"subagents_min": 1})
     for t, failed in ((started, False), (Transcript(), True)):
         found, _ = run_with(c, t)

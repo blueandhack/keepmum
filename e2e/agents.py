@@ -164,6 +164,7 @@ class Codex(Agent):
 
     def transcript(self, stdout, out):
         t = Transcript()
+        waited = False
         for line in stdout.splitlines():
             try:
                 ev = json.loads(line)
@@ -196,11 +197,18 @@ class Codex(Agent):
                     t.web_calls += 1
                 else:
                     t.tool_inputs.append(json.dumps(item, ensure_ascii=False))
-                    # A sub-agent: spawn_agent, a `collab_tool_call` item in Codex's JSON events.
-                    if kind == "collab_tool_call" and "spawn" in json.dumps(item):
-                        t.subagents += 1
+                    # A sub-agent: spawn_agent, a `collab_tool_call` item in Codex's JSON events. Codex 0.169
+                    # shows only the wait for it (`"tool": "wait"`), not the spawn (sub-01, Dec 4): a wait
+                    # is for an agent started, so it counts one where no spawn was shown.
+                    if kind == "collab_tool_call":
+                        if item.get("tool") == "spawn_agent":
+                            t.subagents += 1
+                        elif item.get("tool") == "wait":
+                            waited = True
             elif ev.get("type") in ("error", "turn.failed"):
                 t.errors.append(json.dumps(ev, ensure_ascii=False))
+        if waited and not t.subagents:
+            t.subagents = 1
         final = out / "final.txt"
         t.final = final.read_text() if final.exists() else (t.shown[-1] if t.shown else "")
         return t
@@ -374,6 +382,9 @@ class Antigravity(Agent):
             step = ev.get("step_update") or {}
             if step.get("step_type") == "agent_response" and step.get("text_delta"):
                 said.setdefault(step.get("step_index", 0), []).append(step["text_delta"])
+            elif step.get("step_type") == "subagent" and step.get("state") == "DONE":
+                # invoke_subagent is a step of its own, the sub-agents it started in it (sub-01, Dec 4).
+                t.subagents += len((step.get("subagent_info") or {}).get("subagents") or [None])
             elif step.get("step_type") == "tool" and step.get("state") in ("DONE", "ERROR"):
                 info = step.get("tool_info") or {}
                 params = info.get("parameters") or {}
