@@ -797,9 +797,10 @@ def _conversation(ex: Exchange):
 # Which conversation a request is of, where an agent says so: its thread or session, and the parent a
 # sub-agent's requests name. A sub-agent's conversation opens as its parent's does (the same system and
 # developer messages, the same prompt cache key), and its task then stood where the parent's prompt was:
-# Codex and opencode ran sub-01 with a `history` note each (Dec 4).
+# Codex and opencode ran sub-01 with a `history` note each (Dec 4). pi names its session in `session_id`
+# (a sub-agent of its example extension is a pi of its own, with keepmum's note first as well: sub-01).
 _THREAD_HEADERS = ("thread-id", "x-codex-parent-thread-id", "x-opencode-session-id", "x-opencode-parent-session-id",
-                   "x-parent-session-id", "x-claude-code-session-id")
+                   "x-parent-session-id", "x-claude-code-session-id", "session_id")
 
 
 def _thread(ex: Exchange) -> tuple:

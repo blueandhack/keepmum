@@ -462,7 +462,11 @@ HISTORIES = [  # (requests as (headers, texts sent), a `history` note): sub-01 o
     # One thread sending its own earlier message differently is still reported.
     ([(_PARENT, ("Start a sub-agent", "ok")), (_PARENT, ("Start a sub-agent", "OK", "next"))], True),
     ([(_CHILD, ("Read procs.txt", "ok")), (_CHILD, ("Read procs.txt", "fine", "done"))], True),
-    # No thread named (agy, pi): as before, by model and first message.
+    # pi's sub-agent: a pi of its own, its session in `session_id` (sub-01 on pi, Dec 4).
+    ([({"session_id": "p-1"}, ("keepmum's note", "tools", "Start a sub-agent", "ok")),
+      ({"session_id": "p-2"}, ("keepmum's note", "tools and subagent", "Task: read procs.txt", "ok", "done"))], False),
+    ([({"session_id": "p-1"}, ("keepmum's note", "tools", "ok")), ({"session_id": "p-1"}, ("keepmum's note", "TOOLS", "ok", "x"))], True),
+    # No thread named (agy): as before, by model and first message.
     ([({}, ("Start a sub-agent", "ok")), ({}, ("Start a sub-agent", "OK", "next"))], True),
 ]
 
