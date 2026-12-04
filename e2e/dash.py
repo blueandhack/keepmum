@@ -5,8 +5,10 @@ planned, then each result as it lands; the dashboard follows the newest folder's
 run's printed output instead (a run from before progress.jsonl, or one whose output went to a file),
 taking the runs to come from the case files. Besides the run itself it reads:
 
-- the agents running now, from `ps`: each one's case (by its prompt), how long it has run, and the
-  files it has touched in its workspace so far;
+- the agents running now, from `ps`: each one's case (by its prompt), how long it has run, the files
+  it has touched in its workspace so far, and what keepmum has done in it so far (from the files keepmum
+  keeps in the case's HOME: requests, the types it masked and the rules that found them, values given
+  back to tools, injection and harm checks; counts and types, never a value);
 - a run's details on demand: its result, and for a run with recordings (a failed one, or every one
   with --keep) the agent's transcript, each request keepmum sent with the placeholders in it, the
   workspace after the run, and the logs;
@@ -23,6 +25,7 @@ import re
 import subprocess
 import threading
 import time
+from collections import Counter
 from dataclasses import asdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -253,6 +256,85 @@ def _workspace(scratch: Path, since: float, now: float) -> dict | None:
             "recent": [{"path": p, "ago": round(now - t), "size": s} for t, p, s in touched[:8]]}
 
 
+def _tail_jsonl(path: Path, n: int = 256 * 1024) -> list[dict]:
+    """A JSON-lines file's last `n` bytes, line by line (the first, cut, line dropped; a line being
+    written skipped)."""
+    try:
+        with path.open("rb") as f:
+            f.seek(0, os.SEEK_END)
+            size = f.tell()
+            f.seek(max(0, size - n))
+            lines = f.read().decode(errors="replace").splitlines()
+    except OSError:
+        return []
+    out = []
+    for line in lines[1:] if size > n else lines:
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(e, dict):
+            out.append(e)
+    return out
+
+
+def keepmum_live(scratch: Path, events: int = 30) -> dict | None:
+    """What keepmum has done in a running case so far, from the files it keeps in the case's HOME
+    (run.py moves HOME to scratch/home): history.jsonl, a line per request (its outcome, the values new
+    in it, the values given back to tools on this Mac and why, the scan's time), and logs.jsonl, a line
+    per value masked (its type and the rule that found it) and per injection or harm check. Neither
+    holds a value: the page shows types and counts."""
+    d = scratch / "home" / ".config" / "keepmum"
+    hist, logs = _tail_jsonl(d / "history.jsonl"), _tail_jsonl(d / "logs.jsonl")
+    if not hist and not logs:
+        return None
+    outcomes, types, rules, restored, tools, checks = Counter(), Counter(), Counter(), Counter(), Counter(), []
+    scans: list[float] = []
+    ev: list[dict] = []
+    for h in hist:
+        outcomes[h.get("outcome") or "?"] += 1
+        restored.update({k: int(v) for k, v in (h.get("restored") or {}).items()})
+        if h.get("scan_ms") is not None:
+            scans.append(round(float(h["scan_ms"]), 1))
+        ev.append({"ts": h.get("ts"), "k": "req", "outcome": h.get("outcome"), "status": h.get("status"),
+                   "path": h.get("path"), "new": h.get("new") or 0, "scan_ms": h.get("scan_ms"),
+                   "masked": sum((h.get("redacted") or {}).values()), "restored": sum((h.get("restored") or {}).values())})
+        for t in h.get("tools") or []:
+            tools[(t.get("tool"), t.get("action"), t.get("reason"))] += int(t.get("values") or 0)
+            ev.append({"ts": h.get("ts"), "k": "tool", "tool": t.get("tool"), "action": t.get("action"),
+                       "reason": t.get("reason"), "values": t.get("values"), "types": t.get("types")})
+    for e in logs:
+        if e.get("t") == "value":
+            types[e.get("type") or "?"] += 1
+            rules[e.get("rule") or e.get("detector") or "?"] += 1
+            last = ev[-1] if ev else None
+            # A request's values land together: one line per type and rule, with a count.
+            if last and last["k"] == "value" and last["type"] == e.get("type") and last["rule"] == (e.get("rule") or e.get("detector")) \
+                    and abs((last["ts"] or 0) - (e.get("ts") or 0)) < 1:
+                last["n"] += 1
+            else:
+                ev.append({"ts": e.get("ts"), "k": "value", "type": e.get("type"), "n": 1, "outcome": e.get("outcome"),
+                           "rule": e.get("rule") or e.get("detector"), "earlier": bool(e.get("earlier"))})
+        elif e.get("t") == "check":
+            c = {"check": e.get("check"), "score": e.get("score"), "action": e.get("action"), "source": e.get("source"),
+                 "threshold": e.get("threshold")}
+            checks.append(c)
+            ev.append({"ts": e.get("ts"), "k": "check", **c})
+    ev = sorted((e for e in ev if e.get("ts")), key=lambda e: e["ts"])[-events:]
+    seen: Counter = Counter()
+    for e in ev:  # an id that stays the same while the file grows: the page marks only new lines
+        base = f"{e['ts']:.3f}:{e['k']}"
+        e["id"] = f"{base}:{seen[base]}"
+        seen[base] += 1
+    return {"requests": len(hist), "outcomes": dict(outcomes), "values": sum(types.values()),
+            "new": sum(int(h.get("new") or 0) for h in hist), "types": dict(types.most_common()),
+            "rules": dict(rules.most_common(6)), "restored": dict(restored),
+            "tools": [{"tool": t, "action": a, "reason": r, "values": n} for (t, a, r), n in tools.most_common(6)],
+            "checks": checks[-6:], "scan": {"avg": round(sum(scans) / len(scans), 1) if scans else None,
+                                             "max": max(scans) if scans else None, "last": scans[-30:]},
+            "events": ev, "last": ev[-1]["ts"] if ev else None}
+
+
 def runner() -> dict:
     """The scheduler's settings, from the e2e runner's command line (`python -m e2e run … -j 4`), as
     run.py takes them: for a run whose progress.jsonl does not carry them."""
@@ -338,7 +420,8 @@ def running(now: float | None = None) -> list[dict]:
             continue
         found[k] = {"agent": agent, "case": match["id"] if match else None, "pid": int(pid),
                     "elapsed": elapsed, "timeout": match["timeout"] if match else 300, "isolated": isolated,
-                    "workspace": _workspace(Path(scratch), now - elapsed, now) if sm else None}
+                    "workspace": _workspace(Path(scratch), now - elapsed, now) if sm else None,
+                    "keepmum": keepmum_live(Path(scratch)) if sm else None}
     return sorted(found.values(), key=lambda r: -r["elapsed"])
 
 

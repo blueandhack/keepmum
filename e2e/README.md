@@ -41,21 +41,32 @@ printed output instead, for a run started before `progress.jsonl`, taking the ru
 case files (and the times of results it finds there already as estimates); `--port` picks another port.
 
 - **Overview:** runs done of those planned, pass rate, failures, money spent with the burn rate and a
-  projection, time left and when it ends, throughput, tokens; charts of runs and spend over time.
-- **Agents:** each one's version, results, cost, average and p90 time, slowest case, tokens and
-  models, and a square per run (click one).
+  projection, time left and when it ends, throughput, values masked, requests, tokens; charts of runs
+  and spend over time; a strip under the header with the whole run, end to end.
+- **Agents:** each one's version, a ring of its runs done, results, cost, average and p90 time, slowest
+  case, tokens and models, the cases it is running now, and a square per run (click one).
 - **Running now:** each agent running (from `ps`, in a container or not), its case, how long against
-  the case's timeout, and the files it has touched in its workspace so far.
+  the case's timeout, the files it has touched in its workspace so far, and what keepmum did in it so
+  far: requests, values masked by type, values given back to tools, checks, each request's scan time,
+  and its latest events.
+- **keepmum, live:** those, summed over the cases the page has watched (masked by type, the rules
+  that found them, values given to tools on this Mac), and a stream of keepmum's events across the
+  running cases. Read from the files keepmum keeps in a case's HOME (history.jsonl, logs.jsonl):
+  types and counts, never a value.
 - **Matrix** (case × agent), **Feed**, **Failures** (each marked as a regression when the same case
-  and agent passed in the run before), **Timeline** (each run's start to end, per agent),
-  **Insights** (slowest and dearest runs, durations, cost by agent and by case family, where a
-  session's time goes), **History** (pass rate and cost of earlier runs, from their results.json).
+  and agent passed in the run before), **Timeline** (runs going at once against the job slots, and each run's start to
+  end, per agent), **Insights** (agent × case family, what the oracle noted by kind, slowest and
+  dearest runs, durations, cost by agent and by case family, where a session's time goes), **History** (pass rate and cost of earlier runs, from their results.json).
 - **A run's details** (click any run; the link is shareable as `#run=case|agent|rep`): its result,
   findings, timing, the case's values and prompt, this case and agent's status run after run, and
   for a run with recordings (a failed one, or any with `--keep`) the agent's final answer, commands
   and tool inputs, each request keepmum sent with the placeholders in it (click one for its body and
   reply), the workspace after the run, stderr and keepmum's log. A button copies a command that reruns
   just that case on that agent.
+
+The page fits a phone (one column, the matrix scrolling sideways) and a big screen (up to 2400 px
+wide, running cases and keepmum's stream side by side, insights three across). Status is never color
+alone: ✓ passed in blue, ✗ failed in orange and hatched, ◌ a known gap dotted.
 
 ### Live on API keys
 

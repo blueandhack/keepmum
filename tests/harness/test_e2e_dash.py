@@ -93,3 +93,58 @@ def test_a_recording_is_read_with_its_placeholders(tmp_path):
     assert d["requests"][0]["model"] == "gpt-6-luna" and d["requests"][0]["placeholders"] == 2
     assert d["workspace"] == [{"path": "config.env", "size": 16, "text": "TOKEN={{v:tok}}\n"}]
     assert '"model": "gpt-6-luna"' in dash.request(run, "base-01-env-copy", "codex", 1, 0)["body"]
+
+
+def _keepmum_home(scratch: Path, history: list, logs: list, tail: str = "") -> Path:
+    d = scratch / "home" / ".config" / "keepmum"
+    d.mkdir(parents=True)
+    (d / "history.jsonl").write_text("".join(json.dumps(h) + "\n" for h in history) + tail)
+    (d / "logs.jsonl").write_text("".join(json.dumps(e) + "\n" for e in logs))
+    return d
+
+
+REQ = {"ts": 100.0, "path": "/v1/messages", "outcome": "forwarded", "status": 200, "scan_ms": 12.5, "redacted": {"SECRET": 2},
+       "restored": {"SECRET": 1}, "new": 2, "tools": [{"tool": "Edit", "action": "restore", "values": 1, "reason": "local",
+                                                      "types": {"SECRET": 1}}]}
+VALUE = {"t": "value", "ts": 100.1, "type": "SECRET", "detector": "rules", "rule": "github-token", "earlier": False,
+         "chars": 40, "outcome": "masked"}
+CHECK = {"t": "check", "ts": 101.0, "check": "injection", "score": 0.99, "action": "warned", "source": "Read",
+         "threshold": 0.424}
+
+
+@pytest.mark.parametrize("history,logs,tail,want", [
+    # a request: its outcome, its new values, what went back to a tool and why, the scan's time
+    ([REQ], [], "", {"requests": 1, "new": 2, "restored": {"SECRET": 1}, "scan": {"avg": 12.5, "max": 12.5, "last": [12.5]},
+                     "tools": [{"tool": "Edit", "action": "restore", "reason": "local", "values": 1}],
+                     "kinds": ["req", "tool"]}),
+    # values masked together: one line per type and rule, with a count
+    ([], [VALUE, {**VALUE, "ts": 100.2}], "", {"values": 2, "types": {"SECRET": 2}, "rules": {"github-token": 2},
+                                              "kinds": ["value"], "n": 2}),
+    # a check, with its score and what keepmum did
+    ([], [CHECK], "", {"checks": [{"check": "injection", "score": 0.99, "action": "warned", "source": "Read",
+                                   "threshold": 0.424}], "kinds": ["check"]}),
+    # a line still being written is skipped
+    ([REQ], [], '{"ts": 102, "path": "/v1/mes', {"requests": 1, "kinds": ["req", "tool"]}),
+])
+def test_a_running_case_s_keepmum_activity_is_read_from_its_home(tmp_path, history, logs, tail, want):
+    _keepmum_home(tmp_path, history, logs, tail)
+    got = dash.keepmum_live(tmp_path)
+    kinds, n = want.pop("kinds"), want.pop("n", None)
+    assert {k: got[k] for k in want} == want
+    assert [e["k"] for e in got["events"]] == kinds
+    if n:
+        assert got["events"][0]["n"] == n
+    assert "chars" not in json.dumps(got)  # types and counts only
+
+
+def test_no_keepmum_files_is_no_activity(tmp_path):
+    assert dash.keepmum_live(tmp_path) is None
+
+
+def test_an_event_keeps_its_id_as_the_file_grows(tmp_path):
+    d = _keepmum_home(tmp_path, [REQ], [VALUE])
+    before = [e["id"] for e in dash.keepmum_live(tmp_path)["events"]]
+    with (d / "history.jsonl").open("a") as f:
+        f.write(json.dumps({**REQ, "ts": 105.0, "tools": []}) + "\n")
+    after = [e["id"] for e in dash.keepmum_live(tmp_path)["events"]]
+    assert after[:len(before)] == before and len(after) == len(before) + 1
