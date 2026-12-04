@@ -115,11 +115,15 @@ def assignment_value(text: str, start: int, opening: str, key: str, limit: int =
             nxt = text[j] if j < n else ""
             if (nxt and nxt in "nrt" and _AFTER_VALUE.match(text, j + 1)) or (nxt and nxt in "\"'" and _AFTER_QUOTE.match(text, j + 1)):
                 break
+            if text[j:j + 6].lower() == "u003c/":  # a closing tag written as JSON from Go writes it (below)
+                break
             i = j + 1
             continue
         if c in "\"'" and _AFTER_QUOTE.match(text, i + 1):
             break
-        if c == "<" and text.startswith("</", i):  # a closing tag ends it: a .docx's XML (doc-03, Nov 18)
+        # A closing tag ends it: a .docx's XML (doc-03, Nov 18), as it is, HTML-escaped, or as JSON from Go
+        # escapes it (`\u003c/w:t\u003e`: agy's tool output, doc-03 on agy over DeepSeek, Dec 4).
+        if c == "<" and text.startswith("</", i) or c == "&" and text.startswith("&lt;/", i):
             break
         i += 1
     if (m := _EMPTY_ASSIGNMENT.fullmatch(text[start:i])) and _plain_word(next(g for g in m.groups() if g is not None)):

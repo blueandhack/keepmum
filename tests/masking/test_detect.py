@@ -923,9 +923,22 @@ def test_document_text_the_model_took_for_secrets(rules, text, piece):
     assert Pipeline(rules, _FakePF(_guess(text, piece)), pii=False).detect(text) == []
 
 
-def test_a_password_in_word_xml_ends_at_its_tag(rules):
+# A .docx's XML as an agent's tool may hand it on: (case, the closing tag after the value, as written).
+CLOSING_TAGS = [
+    ("as it is", "</w:t></w:r></w:p></w:body>"),
+    # agy's tool output is JSON from Go, which writes < and > as \u003c and \u003e (doc-03 on agy over
+    # DeepSeek, Dec 4): the password ran on through the XML.
+    ("Go's JSON escape", "\\u003c/w:t\\u003e\\u003c/w:r\\u003e\\u003c/w:body\\u003e"),
+    ("that escape inside a JSON string", "\\\\u003c/w:t\\\\u003e\\\\u003c/w:body\\\\u003e"),
+    ("upper-case hex", "\\u003C/w:t\\u003E"),
+    ("HTML-escaped", "&lt;/w:t&gt;&lt;/w:r&gt;"),
+]
+
+
+@pytest.mark.parametrize("closing", [c[1] for c in CLOSING_TAGS], ids=[c[0] for c in CLOSING_TAGS])
+def test_a_password_in_word_xml_ends_at_its_tag(rules, closing):
     pw = "Kq7vX2mLp9RtW4zB8n"
-    text = f'<w:p><w:r><w:t xml:space="preserve">Staging admin: admin / password: {pw}</w:t></w:r></w:p></w:body>'
+    text = f'<w:p><w:r><w:t xml:space="preserve">Staging admin: admin / password: {pw}{closing}'
     assert values(text, Pipeline(rules, None, pii=False).detect(text)) == [pw]
 
 
