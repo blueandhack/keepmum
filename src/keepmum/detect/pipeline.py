@@ -95,6 +95,18 @@ _RESERVED_EMAIL = re.compile(r"(?i)@(?:[\w-]+\.)*(?:example\.(?:com|net|org)|tes
 _ROLE_EMAIL = re.compile(r"(?i)^(?:no-?reply|do-?not-?reply|notifications?|postmaster|mailer-daemon|hostmaster|webmaster"
                          r"|abuse|noc|security|info|marketing|sales|support|help|billing)@")
 _FICTIONAL_PHONE = re.compile(r"555[-. ]?01\d\d$")  # NANP reserves 555-0100..0199 for fiction
+
+
+def _fictional_phone(value: str) -> bool:
+    """A North American number in 555-0100..0199, which the NANP reserves for fiction: bare, with an area
+    code, or with +1. Another country's number may end so and be real: +234 801 555 0101 is a Nigerian
+    mobile (data-01 on opencode, Dec 4: it went to the provider as is)."""
+    if not _FICTIONAL_PHONE.search(value):
+        return False
+    v, digits = value.strip(), re.sub(r"\D", "", value)
+    if v.startswith(("+", "00")):
+        return digits.removeprefix("00").startswith("1") and len(digits.removeprefix("00")) == 11
+    return len(digits) in (7, 10) or len(digits) == 11 and digits.startswith("1")
 _IDENTIFIER_WORD = re.compile(r"[a-z0-9]+(?:[._-][a-z0-9]+)*")  # ops-admin, setup.sh, etl
 _BIRTH_BEFORE = re.compile(r"(?i)(?<![a-z])(?:born|birth|birthday|dob|d\.o\.b)(?![a-z])")  # matches date_of_birth too
 _PII_EDGE = "/\\:;,.'\"`()[]{}<>|="
@@ -558,7 +570,7 @@ class Pipeline:
             gap = len(text[span.end:]) - len(text[span.end:].lstrip(" \t"))
             listing = (gap and _LISTING_DATE.match(text, span.end + gap)
                        and _LISTING_MODE.search(text[max(0, span.start - 40):span.start]))
-            return not (_FICTIONAL_PHONE.search(value) or listing)
+            return not (_fictional_phone(value) or listing)
         if span.type == "PERSON":
             # A name has a capital or a space; it is no dot-file (.git, .codex in a listing), no
             # handle or path, and no city (北京 in a table of cities: i18n-01, Nov 18).

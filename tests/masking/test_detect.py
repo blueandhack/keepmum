@@ -244,6 +244,15 @@ def test_refine_narrows_url_to_password(rules):
     ("phone: 555-0100", "555-0100", "PHONE", False),
     ("phone: +1 415 555 0134", "+1 415 555 0134", "PHONE", False),  # 555-01xx is fictional in every area code
     ("phone: +1 370 867 2290", "+1 370 867 2290", "PHONE", True),
+    ("phone: (415) 555-0134", "(415) 555-0134", "PHONE", False),
+    ("phone: 1-212-555-0147", "1-212-555-0147", "PHONE", False),
+    ("phone: 001 212 555 0147", "001 212 555 0147", "PHONE", False),
+    # 555-01xx is fiction only in North America: another country's number may end so and be real
+    ("phone: +234 801 555 0101", "+234 801 555 0101", "PHONE", True),
+    ("phone: +44 20 7555 0123", "+44 20 7555 0123", "PHONE", True),
+    ("phone: +61 2 9555 0142", "+61 2 9555 0142", "PHONE", True),
+    ("phone: 0044 20 555 0123", "0044 20 555 0123", "PHONE", True),
+    ("phone: 0801 555 0101", "0801 555 0101", "PHONE", True),  # a national number, not 10 NANP digits
     ("- username: ops-admin", "ops-admin", "PERSON", False),
     ("Reported-by: Ada Lovelace", "Ada Lovelace", "PERSON", True),
 ])
