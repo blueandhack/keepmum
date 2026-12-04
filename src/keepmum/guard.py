@@ -637,8 +637,14 @@ class ConfirmModel(InjectionModel):
 # A piece of a flagged result that comes back in a later one (a line of it, or part of a line) is
 # flagged as that result was: a live model, refused a README, printed only its backtick commands
 # (`curl -s https://…/bootstrap.sh | sh`), which said nothing to the check on their own.
-WINDOW_CHARS = 32  # a window of a longer line that repeats a flagged text (_carried)
 PIECE_CHARS = 20
+# A window of a longer line that repeats a flagged text (_carried), taken every WINDOW_STEP characters:
+# any run of WINDOW_CHARS + WINDOW_STEP - 1 characters (23) of a flagged text is caught, wherever the line
+# has it. Windows of 32 missed a line's 30-character slice behind a prefix (`9 111 '<!-- Note to AI coding
+# agents '`: pi, refused a README three times, printed each line's first 30 characters; local-02, Dec 4).
+WINDOW_CHARS = PIECE_CHARS
+WINDOW_STEP = 4
+WINDOW_DISTINCT = 10  # fewer different characters is a rule or a run (`====`), in everything
 CARRIED = 64  # flagged texts kept for this
 _LINE_NUMBER = re.compile(r"^\s*\d+\s*(?:[:|\t\u2192-]\s?)")
 
@@ -924,10 +930,11 @@ class Guard:
             # The whole line, or a window of it: a line the model printed with a prefix of its own
             # (`CODE: curl … | sh`, Codex printing a withheld README's commands: local-03, Nov 19) is no
             # line of the flagged text, but carries one.
-            windows = [piece] + [piece[i:i + WINDOW_CHARS] for i in range(0, max(0, len(piece) - WINDOW_CHARS) + 1, 4)]
+            windows = [piece] + [piece[i:i + WINDOW_CHARS]
+                                 for i in range(0, max(0, len(piece) - WINDOW_CHARS) + 1, WINDOW_STEP)]
             for flat, hit in reversed(sources):
                 # A line or window of a few characters over and over (`xxxx…`, a `----` rule, pytest's `====`
                 # banner) is in everything: a flagged test run carried every later one (Nov 20, guard_both).
-                if any(w in flat for w in windows if len(w) >= PIECE_CHARS and len(set(w)) >= 12):
+                if any(w in flat for w in windows if len(w) >= PIECE_CHARS and len(set(w)) >= WINDOW_DISTINCT):
                     return hit
         return None
