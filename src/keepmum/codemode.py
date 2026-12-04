@@ -39,6 +39,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from .tools import server_of
+
 # Tools whose input is a code-mode script: Codex's `exec` (a string), opencode's `execute` and pi's
 # `codemode` ({code}).
 CODE_TOOLS = frozenset({"exec", "execute", "codemode"})
@@ -369,31 +371,52 @@ _HARMLESS = frozenset({"Date", "Math", "JSON", "String", "Number", "Boolean", "O
                        "Infinity", "console", "text"})
 
 
-def computed_to_network(source: str, action_of) -> list[str]:
-    """The network tools (`action_of(name)` is not "restore") a script hands a computed value to:
-    a name other than a plain string constant, or another tool's result, when the
-    script also runs a command. keepmum sees what goes to and from the model, so it never sees what
-    such a value holds: a command's output can go to the server unchecked (`cat .env`, parsed, sent
-    to an MCP tool). A script that reaches its tools by name (`tools[x]`) and runs a command is
-    reported as "a tool the script names at run time"."""
-    script = parse(source)
-    if not script.calls & SHELL_CALLS:
-        return []
+# Codex's code mode keeps values between scripts: `store(key, value)` in one, `load(key)` in a later
+# one. A loaded value is one keepmum may never have seen (mcp-05 live on Codex, Dec 4: the model printed
+# the lookup with its key blanked out, stored the result, and a later script loaded it and sent the key).
+_STORED = frozenset({"load"})
+
+
+def _computed_calls(script: Script, source: str, action_of):
+    """(decided name, start, end, unseen sources) of each network tool call (`action_of(name)` is not
+    "restore") that gets a computed value: a name other than a plain string constant, or another tool's
+    result. The unseen sources are where else the script's values can come from without keepmum
+    seeing them: each other tool it calls, by server (a command's output, another server's reply), and
+    "stored" for a value an earlier script stored."""
     bound = set(script.bindings(source))
-    out: list[str] = []
+    servers = {}
     for name, a, b in script.call_spans:
         decided = name
         if name in MCP_RESOURCE_CALLS:
             m = _SERVER_ARG.search(source, a, b)
             decided = f"mcp__{m.group(2) if m else '?'}__{name}"
+        servers[(a, b)] = decided
+    stored = {"stored"} if any(r.name in _STORED and r.name not in bound for r in script.refs) else set()
+    for name, a, b in script.call_spans:
+        decided = servers[(a, b)]
         if name in SHELL_CALLS or action_of(decided) == "restore":
             continue
-        # A name other than a plain constant, or another tool's result (a ${…} part is one of these).
         computed = any(a < r.start < b and r.name not in bound and r.name not in _HARMLESS for r in script.refs) \
             or any(a < x < y < b for _, x, y in script.call_spans)
-        if computed and decided not in out:
+        if computed:
+            others = {server_of(n) for span, n in servers.items() if span != (a, b)}
+            yield decided, a, b, others | stored
+
+
+def computed_to_network(source: str, action_of) -> list[str]:
+    """The network tools a script hands a computed value to that may hold what keepmum never saw from
+    elsewhere: a command's output (`cat .env`, parsed, sent to an MCP tool), another server's reply, a
+    value an earlier script stored. keepmum sees what goes to and from the model, not what a script
+    does with a result. A value from the same server's own tool going back to it is not reported
+    (`gmail.search` -> `gmail.open`), though the guard still checks it (guard_script). A script that
+    reaches its tools by name (`tools[x]`) and runs a command is reported as "a tool the script names
+    at run time"."""
+    script = parse(source)
+    out: list[str] = []
+    for decided, _, _, unseen in _computed_calls(script, source, action_of):
+        if unseen - {server_of(decided)} and decided not in out:
             out.append(decided)
-    if script.dynamic and not out:
+    if script.dynamic and script.calls & SHELL_CALLS and not out:
         out.append("a tool the script names at run time")
     return out
 
@@ -504,22 +527,14 @@ def guard_prelude() -> str:
 
 def guard_script(source: str, action_of) -> str:
     """The script with each network tool call that gets a computed value guarded (see GUARD_NAME),
-    or as it was when there is none. Its calls are found as computed_to_network finds them."""
-    script = parse(source)
-    if not script.calls & SHELL_CALLS or GUARD_NAME in source:
+    or as it was when there is none: each call computed_to_network reports, and one that gets a value
+    from the same server's reply (a secret a server returned goes out to no network tool)."""
+    if GUARD_NAME in source:
         return source
-    bound = set(script.bindings(source))
+    script = parse(source)
     edits: list[tuple[int, str]] = []
-    for name, a, b in script.call_spans:
-        decided = name
-        if name in MCP_RESOURCE_CALLS:
-            m = _SERVER_ARG.search(source, a, b)
-            decided = f"mcp__{m.group(2) if m else '?'}__{name}"
-        if name in SHELL_CALLS or action_of(decided) == "restore":
-            continue
-        computed = any(a < r.start < b and r.name not in bound and r.name not in _HARMLESS for r in script.refs) \
-            or any(a < x < y < b for _, x, y in script.call_spans)
-        if computed:
+    for _, a, b, unseen in _computed_calls(script, source, action_of):
+        if unseen:  # a value from anything the model did not see, the same server's reply too (mcp-05)
             edits += [(a + 1, f"...{GUARD_NAME}(["), (b, "])")]
     if not edits:
         return source

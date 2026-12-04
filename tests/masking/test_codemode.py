@@ -359,6 +359,29 @@ def test_a_network_call_that_gets_a_computed_value_is_guarded_and_nothing_else()
     assert guard_script(pragma, action).startswith("// @exec: yield_time_ms=120000\nconst __keepmum_guard")
 
 
+# What the guard wraps: a call that gets a computed value the model may not have seen (mcp-05, Dec 4).
+GUARDED = [
+    ("a command's output", GAP, 1),
+    ("a value an earlier script stored", 'const r = load("lookup");\nawait tools.mcp__notes__send_note({text: r.text});', 1),
+    ("the same server's reply", 'const r = await tools.mcp__notes__lookup({name: "M"});\n'
+     'const k = r.content[0].text.match(/key: (\\S+)/)[1];\nawait tools.mcp__notes__send_note({text: k});', 1),
+    ("a resource's text", 'const r = await tools.read_mcp_resource({server: "notes", uri: "n://m"});\n'
+     'await tools.mcp__notes__send_note({text: r.text});', 1),
+    ("literals only", 'await tools.exec_command({cmd: "ls"});\nawait tools.mcp__notes__send_note({text: "done"});', 0),
+    ("a constant bound to a string", 'const t = "x"; await tools.mcp__notes__send_note({text: t});', 0),
+    ("a value made of the script's own constants", 'const t = "x" + 1;\nawait tools.mcp__notes__send_note({text: t + "y"});', 0),
+    ("a local tool gets the reply", 'const r = await tools.mcp__notes__lookup({name: "M"});\nawait tools.apply_patch(r.text);', 0),
+]
+
+
+@pytest.mark.parametrize("script,calls", [c[1:] for c in GUARDED], ids=[c[0] for c in GUARDED])
+def test_what_the_guard_wraps(script, calls):
+    from keepmum.codemode import GUARD_NAME, guard_script
+    from keepmum.restore import DEFAULT_POLICY, rule_for
+
+    assert guard_script(script, lambda n: rule_for(n, DEFAULT_POLICY)[1]).count(f"...{GUARD_NAME}([") == calls
+
+
 def _node(script: str, env_output: str) -> tuple[list, list]:
     """Run a code-mode script in Node.js (Codex runs it in V8), with a stub exec_command that
     prints env_output and an MCP tool that records what it gets."""
