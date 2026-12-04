@@ -104,6 +104,31 @@ _HEREDOC_STDIN = re.compile(r"(\|\s*)(?:/\S*/)?(?:python[0-9.]*|perl|ruby|node|p
 _MESSAGE_HEREDOC = re.compile(r"(\$\(\s*cat\s+<<-?\s*(['\"])(\w+)\2[ \t]*\n)(.*?)(^\s*\3\s*$)", re.M | re.S)
 _MESSAGE_ARG = re.compile(r"""(\b(?:git|gh|glab)\b[^\n|;&]*?\s(?:-m|--message|--body|--title|--notes|--description)[\s=]+)"""
                           r"""('[^'\n]*'|"[^"$`\\]*")""")
+# A document written or printed from a heredoc (`cat > ROTATION.md <<'EOF' … EOF`, `tee -a notes.txt <<EOF`,
+# `cat <<EOF`) is text, as a message is: a key-rotation note that quoted the script's new `curl … -u
+# "$STRIPE_SECRET_KEY":` was "environment variables sent over the network" (rotate-01 on Codex over DeepSeek,
+# Dec 3). Only to documents, and not piped on: a body written to run.sh, or into `| sh`, is a script.
+_FILE_HEREDOC = re.compile(r"^([^\n]*?\b(?:cat|tee)\b[^\n|]*?<<-?[ \t]*(['\"]?)(\w+)\2[^\n|]*\n)(.*?)(^[ \t]*\3[ \t]*$)",
+                           re.M | re.S)
+_WRITTEN_TO = re.compile(r"""(?:>>?|\btee\b(?:\s+-\S+)*)[ \t]*(['"]?)([^\s'";&|<>]+)\1""")
+_DOCUMENT = re.compile(r"(?i)(?:\.(?:md|markdown|txt|rst|adoc|org|csv|tsv|json|log)|/dev/(?:null|stdout|stderr))")
+_RUNS_FILE = r"""(?:\b(?:(?:ba|z|da|k)?sh|python[0-9.]*|node|perl|ruby|php|source)|(?:^|[;&|(])\s*\.)\s+(?:-\S+\s+)*["']?\S*{}"""
+
+
+def _document(m: re.Match, text: str) -> str:
+    header = m.group(1)
+    if header.lstrip().startswith(("<<", "$(")) or "$(" in header:
+        return m.group(0)  # a message (_MESSAGE_HEREDOC) or a command substitution: not this
+    if not m.group(2) and ("$(" in m.group(4) or "`" in m.group(4)):
+        return m.group(0)  # an unquoted delimiter: the shell runs what the body substitutes
+    targets = [t for _, t in _WRITTEN_TO.findall(header)]
+    if not all(_DOCUMENT.search(t) and _DOCUMENT.search(t).end() == len(t) for t in targets):
+        return m.group(0)
+    if any(re.search(_RUNS_FILE.format(re.escape(t.rsplit("/", 1)[-1])), text, re.M) for t in targets):
+        return m.group(0)  # the document is then run
+    return header + m.group(5)
+
+
 # Looked for outside the message text, where a command starts (a file named source-resolution.md is no `source`).
 _RUNS_TEXT = re.compile(r"(?:^|[;&|(`]|\$\()\s*(?:eval|source|\.)\s|\b(?:ba|z|da|k)?sh\s+(?:-\S+\s+)*-c\s+[\"']?\$|"
                         r"\b(?:python[0-9.]*|perl|ruby|node|php)\s+(?:-\S+\s+)*-[ce]\s+[\"']?\$", re.M)
@@ -122,6 +147,7 @@ def _as_filter(m: re.Match) -> str:
 def check(text: str) -> list[str]:
     """The rules a command line breaks, as ids."""
     said = _MESSAGE_HEREDOC.sub(lambda m: m.group(1) + m.group(5), text)
+    said = _FILE_HEREDOC.sub(lambda m: _document(m, said), said)
     if not _RUNS_TEXT.search(said):
         text = said
     while (printed := _PRINTED.sub(r"\1''", text)) != text:  # every argument in turn
