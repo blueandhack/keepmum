@@ -180,8 +180,9 @@ def _b64_text(run: str) -> str:
 
 # Variables an agent's own runtime sets: Claude Code's sandbox gives its commands a proxy with a password
 # (ALL_PROXY=http://srt.…:<password>@localhost:3128, CLOUDSDK_PROXY_PASSWORD) and a messaging token;
-# `env` printed them (srv-01 on Claude Code in Docker, Nov 30).
-_RUNTIME_VAR = re.compile(r"(?:CLAUDE_CODE|CODEX|OPENCODE|PI_CODING_AGENT)_\w+|\w*PROXY\w*")
+# `env` printed them (srv-01 on Claude Code in Docker, Nov 30). agy gives its commands the CSRF token of
+# its own language server (ANTIGRAVITY_CSRF_TOKEN, a UUID; rotate-01 on agy in Docker, Dec 3).
+_RUNTIME_VAR = re.compile(r"(?:CLAUDE_CODE|CODEX|OPENCODE|PI_CODING_AGENT|ANTIGRAVITY|AGY)_\w+|\w*PROXY\w*")
 _ENV_LINE = re.compile(r"[\s\"']*([A-Z][A-Z0-9_]*)=")
 _PH = re.compile(r"KEEPMUM_[A-Z]+_[0-9a-f]{8,12}")
 

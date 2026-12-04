@@ -31,9 +31,9 @@ from pathlib import Path
 
 DOCKERFILE = Path(__file__).parent / "docker"
 # Agents with an image: the package that installs each (docker/install.sh), at the version on this Mac.
-# The Antigravity CLI has none (no Linux package to install, and its live runs sign in with Google).
+# The Antigravity CLI's is Google's Linux build (install.sh), live on a Gemini API key only.
 PACKAGES = {"claude": "@anthropic-ai/claude-code", "codex": "@openai/codex", "opencode": "opencode",
-            "pi": "@earendil-works/pi-coding-agent"}
+            "pi": "@earendil-works/pi-coding-agent", "agy": "agy"}
 _VERSION = re.compile(r"\d+\.\d+\.\d+")
 _PORT = re.compile(r"(?:127\.0\.0\.1|localhost):(\d+)")
 

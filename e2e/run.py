@@ -280,8 +280,7 @@ def run_one(case, agent, mode: str, rep: int, model: str | None, extra: list[str
             other = agent if name == "same" else AGENTS[name]
             out2 = scratch / "out2"
             out2.mkdir()
-            # In a container too with --isolate, where it has an image (agy has none: it runs on this Mac,
-            # scripted only; see main()).
+            # In a container too with --isolate, where it has an image.
             boxed = isolate_all() and other.name in isolate.PACKAGES
             home2 = str(scratch / "agent-home2") if boxed else REAL_HOME
             if boxed:
@@ -611,7 +610,9 @@ def main(argv: list[str] | None = None) -> int:
             elif args.mode == "live" and args.auth == "keys" and args.provider == "deepseek" and not agent.deepseek:
                 reason = f"{agent.name} speaks neither the Messages nor the Responses API, DeepSeek's formats keepmum scans"
             elif args.mode == "live" and args.auth == "keys" and not agent.key_auth:
-                reason = f"{agent.name} signs in with Google, not an OpenAI or Anthropic key"
+                reason = f"{agent.name} runs on no API key"
+            elif args.mode == "live" and args.auth == "keys" and agent.name == "agy" and not args.isolate:
+                reason = "agy runs on a Gemini key only in a container (--isolate): its own sandbox cannot run there"
             elif case.mcp and args.mode not in agent.mcp_modes:
                 reason = f"{agent.name} gets no MCP server in {args.mode} runs"
             elif agent.name in case.isolate and args.mode == "live" and args.auth == "login":

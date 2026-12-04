@@ -57,3 +57,18 @@ def test_deepseek_is_priced_at_peak_or_off_peak_by_when_the_call_was_sent():
     assert billed(at(2026, 11, 28, 2, 30)) == off             # Saturday
     assert billed(None) == peak                               # no time recorded: at most
     assert cost.price_of("claude-haiku-5-5", at(2026, 11, 28, 2, 30)) == cost.PRICES["claude-haiku-5-5"]
+
+
+def test_a_gemini_stream_is_priced_from_its_last_chunk_thoughts_as_output():
+    """agy on a Gemini API key: each chunk carries the usage so far; thinking is billed as output."""
+    def chunk(prompt, cached, out, thoughts):
+        return {"candidates": [{"content": {"parts": [{"text": "x"}]}}], "modelVersion": "gemini-3.8-flash",
+                "usageMetadata": {"promptTokenCount": prompt, "cachedContentTokenCount": cached,
+                                  "candidatesTokenCount": out, "thoughtsTokenCount": thoughts}}
+    reply = "".join(f"data: {json.dumps(c)}\r\n\r\n" for c in (chunk(1_000, 600, 5, 40), chunk(1_000, 600, 90, 40))).encode()
+    plain = json.dumps({"usageMetadata": {"promptTokenCount": 10, "candidatesTokenCount": 2}}).encode()
+    u = cost.of([Exchange("gemini", "POST", "/v1beta/models/gemini-3.8-flash:streamGenerateContent?alt=sse", "", {}, b"", 200, reply),
+                 Exchange("gemini", "POST", "/v1beta/models/gemini-3.5-flash-lite:generateContent", "", {}, b"", 200, plain)])
+    assert (u.calls, u.input, u.cached, u.output) == (2, 410, 600, 132)
+    assert u.models == {"gemini-3.8-flash", "gemini-3.5-flash-lite"} and not u.unpriced
+    assert round(u.cost, 9) == round((400 * 0.75 + 600 * 0.075 + 130 * 3.75 + 10 * 0.30 + 2 * 2.50) / 1e6, 9)

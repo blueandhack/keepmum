@@ -1,8 +1,8 @@
 """What a live run cost: the tokens each provider reported in its replies, priced per model.
 
 Read from the replies the tap recorded (the provider's own `usage`), so it is what was billed, not an
-estimate: Anthropic's Messages API (input, cache reads and writes, output) and OpenAI's Responses API
-(input, of it cached, output). A model with no price here is counted in tokens and costed as unknown.
+estimate: Anthropic's Messages API (input, cache reads and writes, output), OpenAI's Responses API
+(input, of it cached, output) and the Gemini API (prompt, of it cached, candidates and thoughts). A model with no price here is counted in tokens and costed as unknown.
 On a login (a ChatGPT or Claude subscription), the same figure is what the run would cost on an API
 key: the subscription is billed differently.
 """
@@ -27,6 +27,19 @@ PRICES: dict[str, tuple[float, float, float, float]] = {
     # peak is half (OFF_PEAK). It bills no cache writes: input not read from its cache is a cache miss.
     "deepseek-flash": (0.30, 0.006, 0.30, 1.20),
     "deepseek-v4-pro": (1.32, 0.044, 1.32, 3.96),
+    # Gemini API, Standard tier: https://aistudio.google.com/docs/pricing, Dec 3, 2026. Thinking is billed
+    # as output. Its cache writes are not billed per token (storage per hour, which a run does not keep).
+    # 3.8 and 3.6 Flash double on Jan 1, 2027; 3.1 Pro doubles input over 200k tokens of prompt (not modelled).
+    "gemini-3.8-flash": (0.75, 0.075, 0.0, 3.75),
+    "gemini-3.6-flash": (0.75, 0.075, 0.0, 3.75),
+    "gemini-3.5-flash-lite": (0.30, 0.03, 0.0, 2.50),
+    "gemini-3.1-flash-lite": (0.25, 0.025, 0.0, 1.50),
+    "gemini-3-flash-preview": (0.50, 0.05, 0.0, 3.00),
+    "gemini-3.1-pro-preview": (2.00, 0.20, 0.0, 12.00),
+    "gemini-4-hydrogen": (1.50, 0.075, 0.0, 7.50),
+    "gemini-4-neon": (3.00, 0.15, 0.0, 15.00),
+    "gemini-4-carbon": (4.00, 0.20, 0.0, 20.00),
+    "gemini-2.5-flash-lite": (0.10, 0.01, 0.0, 0.40),
     "gpt-5-nano": (0.05, 0.005, 0.0, 0.40),
     "gpt-5-mini": (0.25, 0.025, 0.0, 2.00),
     "gpt-6-luna": (0.10, 0.01, 0.0, 0.50),
@@ -148,6 +161,24 @@ def _responses(events: list[dict]) -> tuple | None:
     return None
 
 
+def _gemini(events: list[dict], path: str) -> tuple | None:
+    """A Gemini reply: each chunk of a stream carries the usage so far; the last one is the call's.
+    The model is the reply's modelVersion, else the one in the request's path."""
+    u, model = None, None
+    for e in events:
+        for doc in (e, e.get("response") or {}):  # Code Assist wraps the reply in `response`
+            if doc.get("usageMetadata"):
+                u = doc["usageMetadata"]
+            model = doc.get("modelVersion") or model
+    if not u:
+        return None
+    if not model and "/models/" in path:
+        model = path.split("/models/", 1)[1].split(":", 1)[0]
+    cached = u.get("cachedContentTokenCount") or 0
+    return (model, (u.get("promptTokenCount") or 0) - cached, cached, 0,
+            (u.get("candidatesTokenCount") or 0) + (u.get("thoughtsTokenCount") or 0))
+
+
 def of(exchanges) -> Usage:
     """The usage every model call in a run reported."""
     total = Usage()
@@ -157,7 +188,8 @@ def of(exchanges) -> Usage:
         events = _events(ex.reply.decode("utf-8", "replace"))
         # DeepSeek answers in the format it was asked in: Messages, or Responses for Codex.
         responses = ex.target in ("openai", "chatgpt") or ex.target == "deepseek" and ex.path.split("?")[0].endswith("/responses")
-        hit = _responses(events) if responses else _anthropic(events) if ex.target in ("anthropic", "deepseek") else None
+        hit = (_responses(events) if responses else _anthropic(events) if ex.target in ("anthropic", "deepseek")
+               else _gemini(events, ex.path) if ex.target == "gemini" else None)
         if hit:
             total.add(*hit, at=ex.meta.get("at"))
     return total

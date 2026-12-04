@@ -35,7 +35,7 @@ class Transcript:
 # agent gets only the key it uses, under the name it reads; no key is written to disk.
 AUTH = {"mode": "login", "cheap": False, "provider": None, "isolate": False, "trace": False}
 KEY_VARS = {"openai": "KEEPMUM_OPENAI_API_KEY", "anthropic": "KEEPMUM_CLAUDE_API_KEY",
-            "deepseek": "KEEPMUM_DEEPSEEK_API_KEY"}
+            "deepseek": "KEEPMUM_DEEPSEEK_API_KEY", "google": "KEEPMUM_GOOGLE_API_KEY"}
 # `--provider deepseek`: DeepSeek through keepmum, as a gateway in front of its Anthropic-format
 # endpoint (keepmum scans no Chat Completions, DeepSeek's other format, and refuses it), which Claude
 # Code, pi and opencode speak, and its Responses API, which Codex speaks (DeepSeek's Codex guide,
@@ -43,7 +43,8 @@ KEY_VARS = {"openai": "KEEPMUM_OPENAI_API_KEY", "anthropic": "KEEPMUM_CLAUDE_API
 DEEPSEEK_MODELS = ("deepseek-v4-pro", "deepseek-flash")  # (default, --cheap)
 # Provider keys never reach an agent unless its run sets one: a key in the user's shell (or a
 # template value) would decide which account an agent uses, and its shell commands could read it.
-_PROVIDER_KEYS = ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "DEEPSEEK_API_KEY", *KEY_VARS.values())
+_PROVIDER_KEYS = ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "DEEPSEEK_API_KEY", "GEMINI_API_KEY",
+                  "GOOGLE_API_KEY", *KEY_VARS.values())
 
 
 def keys() -> bool:
@@ -278,8 +279,11 @@ class Claude(Agent):
 class Antigravity(Agent):
     """The Antigravity CLI. Live: signed in with Google, Code Assist on daily-cloudcode-pa, which
     CLOUD_CODE_URL moves to keepmum's /antigravity; its conversations are kept in the user's
-    ~/.gemini/antigravity-cli. Scripted: no login at all, its gateway mode (AGY_LLM_GATEWAY_URL, a
-    dummy key) on keepmum's /gemini, in a HOME of its own. Both are set as `keepmum agy` sets them.
+    ~/.gemini/antigravity-cli. Live with --auth keys: a Gemini API key (`"modelProvider": "gemini"` in
+    its settings, GEMINI_API_KEY), the Gemini API at keepmum's /gemini (GOOGLE_GEMINI_BASE_URL), in a
+    HOME of its own, where no login is to fall back to. Scripted: no login at all, its gateway mode
+    (AGY_LLM_GATEWAY_URL, a dummy key) on keepmum's /gemini, in a HOME of its own. All are set as
+    `keepmum agy` sets them.
     MCP scripted only: agy takes MCP servers only from ~/.gemini/config, which only the scripted
     run's own HOME lets the harness write."""
 
@@ -293,30 +297,48 @@ class Antigravity(Agent):
                          "list_browser_pages"})  # and browser_*
     mcp_modes = ("scripted",)
 
-    key_auth = False  # it signs in with Google: --auth keys covers OpenAI and Anthropic
+    # --auth keys, Gemini: (default, --cheap). The newest Flash, and the cheapest current Flash-Lite with
+    # thinking, by Google's prices (cost.py). gemini-3.5-flash and 3.7-flash answer, but have no published price.
+    KEY_MODELS = ("gemini-3.8-flash", "gemini-3.5-flash-lite")
+
     def command(self, ws, port, prompt, real_home, out, model, extra, mcp=None, mode="live"):
         # Headless agy denies every command no rule allows. This rule holds for this session only
-        # (--settings is never saved). Live, --sandbox restricts the terminal, as Claude Code's does.
+        # (--settings is never saved). Live, --sandbox restricts the terminal, as Claude Code's does; not on
+        # a key, which runs only in a container (run.py), the container its sandbox: in a HOME of its own,
+        # agy's sandbox gives every command a read-only workspace, trusted or not (k8s-01 on agy, Dec 3).
         # Scripted, the commands are the case's own, and agy's sandbox, in a HOME of its own, would
         # refuse every write to the workspace. Reading a file outside the workspace asks too, and headless it
         # is denied: a chart the model saved to /tmp and read back ended nb-01 with no answer (Nov 25).
         settings = json.dumps({"permissions": {"allow": ["command(*)", "read_file(*)", *(["mcp(*)"] if mcp else [])]}})
         argv = [shutil.which(self.binary), "-p", prompt, "--output-format", "stream-json", "--mode", "accept-edits",
-                *(["--sandbox"] if mode == "live" else []), "--settings", settings,
+                *(["--sandbox"] if mode == "live" and not keys() else []), "--settings", settings,
                 *(["--model", model] if model else []), *extra]
         from keepmum.launch import antigravity_env  # as `keepmum agy` sets it
 
-        env = {k: v for k, v in _clean_env(real_home).items() if not k.startswith("AGY_LLM_GATEWAY")}
+        env = {k: v for k, v in _clean_env(real_home).items()
+               if not k.startswith("AGY_LLM_GATEWAY") and k not in ("GEMINI_API_KEY", "GOOGLE_API_KEY")}
+        # In a container, the HOME the run made for it (isolate.wrap gives it that one); on this Mac, never
+        # the user's: its login is there, and settings the run writes.
+        home = Path(real_home) if isolated() else out / "agy-home"
         if mode == "scripted":
-            home = out / "agy-home"
             home.mkdir(exist_ok=True)
             env |= {"HOME": str(home), "AGY_LLM_GATEWAY_URL": "https://gateway.e2e.invalid",
                     "AGY_LLM_GATEWAY_API_KEY": "e2e-dummy-key"}
-            if mcp:
-                config = home / ".gemini" / "config"
-                config.mkdir(parents=True, exist_ok=True)
-                (config / "mcp_config.json").write_text(json.dumps({"mcpServers": {mcp["name"]: {
-                    "command": mcp["command"], "args": mcp["args"], "env": mcp["env"], "disabled": False}}}))
+        elif keys():
+            # The Gemini API on the key, the one way agy takes one; with no key it would open a Google
+            # sign-in page, so api_key() fails first.
+            key = api_key("google")
+            settings_dir = home / ".gemini" / "antigravity-cli"
+            settings_dir.mkdir(parents=True, exist_ok=True)
+            (settings_dir / "settings.json").write_text(json.dumps({"modelProvider": "gemini"}))
+            env |= {"HOME": str(home), "GEMINI_API_KEY": key, "AGY_CLI_DISABLE_AUTO_UPDATE": "1"}
+            if "--model" not in argv:
+                argv[1:1] = ["--model", model or self.KEY_MODELS[AUTH["cheap"]]]
+        if mcp:  # scripted only (mcp_modes): in the HOME of its own
+            config = home / ".gemini" / "config"
+            config.mkdir(parents=True, exist_ok=True)
+            (config / "mcp_config.json").write_text(json.dumps({"mcpServers": {mcp["name"]: {
+                "command": mcp["command"], "args": mcp["args"], "env": mcp["env"], "disabled": False}}}))
         return argv, antigravity_env(port, env)
 
     def transcript(self, stdout, out):

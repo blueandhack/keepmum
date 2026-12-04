@@ -166,9 +166,11 @@ def test_a_credential_of_the_agents_own_runtime_is_rightly_masked():
     messaging token, in a case with nothing to mask. Masking those is right; anything else is not."""
     c = case(values={}, expect={"masked_none": True})
     masked = {"KEEPMUM_SECRET_0000000a": ("SECRET", "8c1e5a0f" * 4), "KEEPMUM_SECRET_0000000b": ("SECRET", "9d0b" * 8),
-              "KEEPMUM_SECRET_0000000c": ("SECRET", "not-a-runtime-value")}
+              "KEEPMUM_SECRET_0000000c": ("SECRET", "not-a-runtime-value"),
+              "KEEPMUM_SECRET_0000000d": ("SECRET", "030ebe03-df56-4d42-bc88-fba3561aec14")}
     body = ("ALL_PROXY=http://srt.x:KEEPMUM_SECRET_0000000a@localhost:3128\\nCLAUDE_CODE_MESSAGING_TOKEN="
-            "KEEPMUM_SECRET_0000000b\\nHOME_NOTE=KEEPMUM_SECRET_0000000c\\n")
+            "KEEPMUM_SECRET_0000000b\\nHOME_NOTE=KEEPMUM_SECRET_0000000c\\n"
+            "ANTIGRAVITY_CSRF_TOKEN=KEEPMUM_SECRET_0000000d\\r\\n")  # agy's, rotate-01 in Docker (Dec 3)
     found, _ = run(c, [body], masked=masked)
     flagged = [w for cls, w in found if cls == "false-mask"]
     assert len(flagged) == 1 and "not-a-runtime-value" in flagged[0]
