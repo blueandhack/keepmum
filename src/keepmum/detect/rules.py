@@ -400,6 +400,20 @@ def is_hostname(value: str) -> bool:
 _REFERENCE = re.compile(r"[A-Z]{2,10}(?:-\d{1,8})+")
 # What brackets a value (`(none)`), and a lowercase name set to it inside another's value (`arn=`).
 _BRACKETS = "()[]{}<>"
+# <, > and & as JSON, HTML or both write them: agy wraps a tool's output in Go's JSON, which escapes them
+# (`ACME_API_KEY=\u003cset\u003e`, an agent's own stand-in for a key it hid: doc-02 on DeepSeek, Dec 4), and
+# again inside a JSON string (`\\u003c`).
+_ESCAPED_MARK = re.compile(r"(?i)\\+u0026(?:lt|gt|amp);?|\\+u003[ce]|\\+u0026|&(?:lt|gt|amp);|&#0*(?:60|62|38);|&#x0*(?:3c|3e|26);")
+_MARKS = {"": "&", "lt": "<", "gt": ">", "amp": "&", "003c": "<", "003e": ">", "0026": "&", "60": "<", "62": ">", "38": "&",
+          "3c": "<", "3e": ">", "26": "&"}
+
+
+def unescape_marks(value: str) -> str:
+    """`value` with <, > and & as written, however JSON or HTML escaped them: what a placeholder test reads."""
+    def mark(m: re.Match) -> str:
+        key = re.sub(r"(?i)^\\+u0026|^\\+u|^&#x?0*|^&|;$", "", m.group()).lower()
+        return _MARKS.get(key, m.group())
+    return _ESCAPED_MARK.sub(mark, value)
 _NESTED_NAME = re.compile(r"[a-z]+(?:_[a-z]+)*=(?![=>])")  # `arn=`: a lowercase name before the value
 _CLOSERS = {"'": "'", '"': '"', "(": ")", "[": "]", "{": "}", "<": ">"}
 _FIELD_END = ("", ",", ";", ")", "]", "}", ">", " ", "\t", "\n", "\r")
@@ -1266,7 +1280,8 @@ class RulesDetector:
         if not level:
             return False
         filters = {"all": self._all_filters, "prose": self._prose_filters}.get(level, self._placeholder_filters)
-        return any(p.search(value) for p in filters)
+        plain = unescape_marks(value)
+        return any(p.search(v) for v in {value, plain, plain.strip(_BRACKETS)} for p in filters)
 
     def detect(self, text: str, personal: bool = True, allowlist: bool = True) -> list[Span]:
         """Spans over `text`. With `personal` off, only secrets and your own rules: the pipeline
@@ -1277,6 +1292,7 @@ class RulesDetector:
         # whose rule wants a word to end before it, joined to an escape's or short flag's letter.
         blanks = [m.span() for m in _JOINER.finditer(text)] if "\\" in text or "-" in text else []
         joined, unjoined = _blank(text, blanks), []
+        blank_ends = {b: a for a, b in blanks}
         for rule in self.rules + self.user_rules:
             if not rule.user and (rule.id in self.off or not personal and rule.type != "SECRET"):
                 continue
@@ -1310,8 +1326,13 @@ class RulesDetector:
                 value = src[start:end]
                 # Code closes calls after a value (`flag=False))`), and a tool brackets a lack of one (`(none)`,
                 # `<none>`): judge the value without them.
+                # Over the joined text, an escape blanked right before the value is the value's own when it
+                # writes a bracket (`KEY=\u003cset\u003e`, agy's JSON: a stand-in, Dec 4): judge it with it.
+                if src is joined and start in blank_ends:
+                    value = text[blank_ends[start]:end]
                 if any(self.looks_like_placeholder(v, rule.filters) for v in {value.rstrip(")]}>"), value.strip(_BRACKETS)}):
                     continue
+                value = src[start:end]
                 # A value that is another name set to something: a field of a repr or a summary, which the name
                 # before it only labels. It is that field's: no secret when it is such a word (`arn=(none in
                 # state)`), nor when the field's name is no secret's and its value is quoted or bracketed

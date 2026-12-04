@@ -955,6 +955,37 @@ def test_a_stand_in_password_is_no_password(rules):
     assert Pipeline(rules, None, pii=False).detect("PASSWORD=mypassword") == []
 
 
+# An agent's own stand-in for a value it hid, `<set>`, as a tool may hand it on: (case, how < and > are written).
+# agy's tool output is Go's JSON, so `ACME_API_KEY=<set>` reached keepmum as `<set>`, and the
+# escape's letter, blanked, cut the `<` off: the rest, `003cset`, was taken for a key (doc-02 on DeepSeek, Dec 4).
+ESCAPED_BRACKETS = [
+    ("as it is", "<", ">"),
+    ("Go's JSON escape", "\\u003c", "\\u003e"),
+    ("upper-case hex", "\\u003C", "\\u003E"),
+    ("that escape inside a JSON string", "\\\\u003c", "\\\\u003e"),
+    ("Go's JSON escape of an HTML escape", "\\u0026lt;", "\\u0026gt;"),
+    ("HTML-escaped", "&lt;", "&gt;"),
+    ("a decimal reference", "&#60;", "&#62;"),
+    ("a hex reference", "&#x3c;", "&#x3e;"),
+]
+STAND_INS = ["set", "your-key-here", "hidden", "redacted"]
+
+
+@pytest.mark.parametrize("stand_in", STAND_INS)
+@pytest.mark.parametrize(("lt", "gt"), [c[1:] for c in ESCAPED_BRACKETS], ids=[c[0] for c in ESCAPED_BRACKETS])
+def test_a_bracketed_stand_in_is_no_secret_however_escaped(rules, lt, gt, stand_in):
+    for text in (f"ACME_API_KEY={lt}{stand_in}{gt}", f"ACME_API_KEY={lt}{stand_in}{gt}\\r\\n", f'"api_key": "{lt}{stand_in}{gt}"'):
+        assert values(text, Pipeline(rules, None, pii=False).detect(text)) == [], text
+
+
+@pytest.mark.parametrize(("lt", "gt"), [c[1:] for c in ESCAPED_BRACKETS], ids=[c[0] for c in ESCAPED_BRACKETS])
+def test_a_real_key_in_escaped_brackets_is_still_masked(rules, lt, gt):
+    key = "Zq8vK2pL9m" + "N4xR7tW1yB5cD3"
+    for text in (f"ACME_API_KEY={lt}{key}{gt}", f"ACME_API_KEY={lt}{key}", f"ACME_API_KEY={key}"):
+        found = values(text, Pipeline(rules, None, pii=False).detect(text))
+        assert any(key in v for v in found), (text, found)
+
+
 def test_a_known_value_at_a_line_end_drops_the_dollar(rules):
     # `cat -A .env`: a key pasted in the prompt, masked before, then printed with the line's `$` (crypto-01).
     from keepmum.redact import Redactor
