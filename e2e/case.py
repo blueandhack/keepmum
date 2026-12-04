@@ -6,6 +6,7 @@ Cases are TOML files in e2e/cases/. Templates in any string:
   {{ph:name}}        the placeholder keepmum gives that value (scripts: what a model would write)
   {{ph:name|lower}}  the placeholder as a careless model rewrites it: lower, slug, typo, upper
   {{cwd}}            the workspace path as the model sees it in the request (scripts only)
+  {{home}}           the HOME the agent runs with, in a container or not (scripts only: agy's MCP schema files)
   {{seen:text}}      text (templates allowed) as the model saw it: every value keepmum masked in
                      the run replaced by its placeholder (scripts only: a file name from a listing)
 

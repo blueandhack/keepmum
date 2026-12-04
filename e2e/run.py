@@ -176,7 +176,9 @@ def run_one(case, agent, mode: str, rep: int, model: str | None, extra: list[str
     seen.mask = mask
 
     if mode == "scripted":
-        scripted = ScriptedModel(case.script, lambda t, cwd: case.resolve(t, salt, seen=seen).replace("{{cwd}}", cwd))
+        agent_home: list[str] = [""]  # the HOME the agent runs with, once its command is made: {{home}}
+        scripted = ScriptedModel(case.script, lambda t, cwd: case.resolve(t, salt, seen=seen).replace("{{cwd}}", cwd)
+                                 .replace("{{home}}", agent_home[0]))
         targets = dict.fromkeys(PROVIDERS, scripted.app)
     else:
         targets = dict(PROVIDERS)
@@ -282,6 +284,8 @@ def run_one(case, agent, mode: str, rep: int, model: str | None, extra: list[str
         args = [_pi_example(a, scratch) for a in args]
         argv, env = agent.command(ws, server.port, case.resolve(case.prompt, salt), home, out, model,
                                   [*extra, *args], mcp, mode)
+        if scripted is not None:
+            agent_home[0] = env.get("HOME") or home
         if isolated:
             from .agents import _clean_env
 
