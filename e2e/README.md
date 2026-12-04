@@ -18,21 +18,52 @@ Codex, Claude Code, the Antigravity CLI (`agy`), pi or opencode, running real to
 op run --env-file e2e/keys.env -- .venv/bin/python -m e2e run --mode live --auth keys --cheap
                                                       # live on API keys (below), the smallest models
 .venv/bin/python -m e2e run --isolate -j 4            # each agent in a Docker container of its own (below)
+.venv/bin/python -m e2e.dash                          # watch the newest run in the browser (below)
 ```
 
 `-j N` runs N at once, each in a process of its own (a run moves HOME). Runs that use a model on
-this Mac (`needs`, the Privacy Filter) still go one at a time, through a lock file other runners
-honour too, and live, an agent runs once at a time, as its login is the user's own. A scripted run
+this Mac (`needs`, the Privacy Filter) each start model servers of their own, and take one of
+`--model-jobs` slots (default `-j`, at most 3), lock files other runners share. Live on this Mac an
+agent runs once at a time, as its login is the user's own; in containers (`--isolate`) it runs in
+several at once. Three model slots ran the scripted model cases 2.3x faster than one (Dec 4), the
+checks' scans about twice as slow, far inside their timeouts. A scripted run
 stops after 120 s (a case's `timeout` wins), live after 300 s.
 
 The exit code is 0 when nothing regressed. Results go to `e2e/results/<mode>-<time>/summary.md`
 (not committed).
 
+### Watching a run
+
+`python -m e2e.dash` serves a page at http://127.0.0.1:8765 that follows the newest run, refreshed
+every 3 s. It only reads: each run writes `progress.jsonl` in its results folder (the runs it planned,
+then each result as it lands), and the page follows the newest one. `--out FILE` follows a run's
+printed output instead, for a run started before `progress.jsonl`, taking the runs to come from the
+case files (and the times of results it finds there already as estimates); `--port` picks another port.
+
+- **Overview:** runs done of those planned, pass rate, failures, money spent with the burn rate and a
+  projection, time left and when it ends, throughput, tokens; charts of runs and spend over time.
+- **Agents:** each one's version, results, cost, average and p90 time, slowest case, tokens and
+  models, and a square per run (click one).
+- **Running now:** each agent running (from `ps`, in a container or not), its case, how long against
+  the case's timeout, and the files it has touched in its workspace so far.
+- **Matrix** (case × agent), **Feed**, **Failures** (each marked as a regression when the same case
+  and agent passed in the run before), **Timeline** (each run's start to end, per agent),
+  **Insights** (slowest and dearest runs, durations, cost by agent and by case family, where a
+  session's time goes), **History** (pass rate and cost of earlier runs, from their results.json).
+- **A run's details** (click any run; the link is shareable as `#run=case|agent|rep`): its result,
+  findings, timing, the case's values and prompt, this case and agent's status run after run, and
+  for a run with recordings (a failed one, or any with `--keep`) the agent's final answer, commands
+  and tool inputs, each request keepmum sent with the placeholders in it (click one for its body and
+  reply), the workspace after the run, stderr and keepmum's log. A button copies a command that reruns
+  just that case on that agent.
+
 ### Live on API keys
 
-`--auth keys` runs live on an OpenAI and an Anthropic API key in place of the user's logins: Codex,
-opencode and pi on `KEEPMUM_OPENAI_API_KEY`, Claude Code on `KEEPMUM_CLAUDE_API_KEY`; agy, which signs
-in with Google, is skipped. The keys come from 1Password, through its CLI:
+`--auth keys` runs live on API keys in place of the user's logins: Codex, opencode and pi on
+`KEEPMUM_OPENAI_API_KEY`, Claude Code on `KEEPMUM_CLAUDE_API_KEY`, and agy on `KEEPMUM_GOOGLE_API_KEY`
+(the Gemini API, `"modelProvider": "gemini"` in a HOME of its own), in a container only (`--isolate`):
+there agy's own sandbox would make the workspace read-only. agy takes only the models it lists; the
+runs use Gemini 3.8 Flash at its Low thinking. The keys come from 1Password, through its CLI:
 
 ```sh
 cp e2e/keys.env.example e2e/keys.env      # git ignores it; point each line at your own item

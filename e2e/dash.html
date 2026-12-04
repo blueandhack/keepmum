@@ -1,0 +1,789 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>keepmum e2e</title>
+<link rel="icon" id="favicon" href="data:,">
+<style>
+:root{
+  color-scheme:dark;
+  --plane:#0b0b0b;--card:#141414;--card2:#1b1b1b;--card3:#222;--line:#262626;--grid:#2c2c2c;
+  --fg:#efefef;--muted:#9c9c9c;--faint:#6b6b6b;
+  --ok:#0aac23;--bad:#dc3c3d;--warn:#fbb315;--run:#9887ef;--skipc:#3d3d3d;--pend:#2a2a2a;
+  --oktxt:#5fd07a;--badtxt:#f07a70;--warntxt:#fbb315;--runtxt:#b3a6f5;
+  --accent:#338ced;--glow1:rgba(51,140,237,.16);--glow2:rgba(152,135,239,.12);
+  --s1:#338ced;--s2:#e76624;--s3:#00a888;--s4:#d28e05;--s5:#e24d8b;--s6:#0aac23;--s7:#9887ef;--s8:#eb6263;
+  --shadow:0 1px 0 rgba(255,255,255,.03) inset,0 8px 30px rgba(0,0,0,.35);
+  --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+}
+@media (prefers-color-scheme:light){:root:not([data-theme="dark"]){
+  color-scheme:light;
+  --plane:#f4f4f1;--card:#ffffff;--card2:#f7f7f5;--card3:#efefec;--line:#e4e4df;--grid:#e7e7e7;
+  --fg:#191919;--muted:#666;--faint:#9a9a94;--skipc:#d0d0cc;--pend:#ececea;
+  --oktxt:#006c10;--badtxt:#b3261e;--warntxt:#8a5a00;--runtxt:#5a43c9;
+  --accent:#257de0;--glow1:rgba(37,125,224,.10);--glow2:rgba(106,76,226,.07);
+  --s1:#257de0;--s2:#f47230;--s3:#00b894;--s4:#f2a600;--s5:#ee7fac;--s6:#008a17;--s7:#6a4ce2;--s8:#ec4647;
+  --shadow:0 1px 2px rgba(0,0,0,.04),0 6px 24px rgba(0,0,0,.05);
+}}
+:root[data-theme="light"]{
+  color-scheme:light;
+  --plane:#f4f4f1;--card:#ffffff;--card2:#f7f7f5;--card3:#efefec;--line:#e4e4df;--grid:#e7e7e7;
+  --fg:#191919;--muted:#666;--faint:#9a9a94;--skipc:#d0d0cc;--pend:#ececea;
+  --oktxt:#006c10;--badtxt:#b3261e;--warntxt:#8a5a00;--runtxt:#5a43c9;
+  --accent:#257de0;--glow1:rgba(37,125,224,.10);--glow2:rgba(106,76,226,.07);
+  --s1:#257de0;--s2:#f47230;--s3:#00b894;--s4:#f2a600;--s5:#ee7fac;--s6:#008a17;--s7:#6a4ce2;--s8:#ec4647;
+  --shadow:0 1px 2px rgba(0,0,0,.04),0 6px 24px rgba(0,0,0,.05);
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--plane);color:var(--fg);font:14px/1.45 -apple-system,BlinkMacSystemFont,"Inter","Segoe UI",sans-serif;
+  background-image:radial-gradient(900px 420px at 8% -8%,var(--glow1),transparent 70%),radial-gradient(700px 380px at 96% -4%,var(--glow2),transparent 70%);
+  background-repeat:no-repeat;min-height:100vh}
+.num,td,.tabular{font-variant-numeric:tabular-nums}
+code,pre,.mono{font-family:var(--mono);font-size:12px}
+a{color:var(--accent)}
+button{font:inherit;color:inherit}
+.muted{color:var(--muted)}.faint{color:var(--faint)}
+.oktxt{color:var(--oktxt)}.badtxt{color:var(--badtxt)}.warntxt{color:var(--warntxt)}.runtxt{color:var(--runtxt)}
+
+/* header */
+.top{position:sticky;top:0;z-index:20;backdrop-filter:saturate(1.4) blur(14px);-webkit-backdrop-filter:saturate(1.4) blur(14px);
+  background:color-mix(in srgb,var(--plane) 72%,transparent);border-bottom:1px solid var(--line)}
+.top .in{max-width:1320px;margin:0 auto;padding:10px 20px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.logo{display:flex;align-items:center;gap:10px;font-weight:650;letter-spacing:-.01em;font-size:16px}
+.logo svg{display:block}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;border:1px solid var(--line);background:var(--card);font-size:12px;white-space:nowrap}
+.chip .dot{width:7px;height:7px;border-radius:50%;background:currentColor}
+.live{color:var(--runtxt)}.live .dot{box-shadow:0 0 0 0 currentColor;animation:ping 1.6s infinite}
+.fin-ok{color:var(--oktxt)}.fin-bad{color:var(--badtxt)}
+@keyframes ping{0%{box-shadow:0 0 0 0 color-mix(in srgb,currentColor 60%,transparent)}80%,100%{box-shadow:0 0 0 7px transparent}}
+.vers{display:flex;gap:6px;flex-wrap:wrap}
+.grow{flex:1}
+.iconbtn{border:1px solid var(--line);background:var(--card);border-radius:8px;padding:5px 9px;cursor:pointer;font-size:12px}
+.iconbtn:hover{border-color:var(--faint)}
+
+main{max-width:1320px;margin:0 auto;padding:18px 20px 80px}
+section{margin:0 0 22px}
+h2{font-size:13px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:0 0 10px;display:flex;align-items:center;gap:10px}
+h2 .count{font-weight:500;letter-spacing:0;text-transform:none}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow)}
+
+/* hero */
+.hero{display:grid;grid-template-columns:260px 1fr;gap:16px}
+@media (max-width:820px){.hero{grid-template-columns:1fr}}
+.ringcard{display:flex;flex-direction:column;align-items:center;justify-content:center;padding:16px}
+.ringwrap{position:relative;width:210px;height:210px}
+.ringwrap svg{position:absolute;inset:0}
+.ringc{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
+.ringc b{font-size:40px;font-weight:680;letter-spacing:-.03em;line-height:1}
+.ringc span{font-size:12px;color:var(--muted);margin-top:4px}
+.legend{display:flex;flex-wrap:wrap;gap:4px 12px;justify-content:center;margin-top:10px;font-size:12px;color:var(--muted)}
+.legend i{display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+.tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+@media (max-width:1100px){.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:520px){.tiles{grid-template-columns:1fr}}
+.tile{padding:14px 16px;position:relative;overflow:hidden;min-height:108px}
+.tile .lab{font-size:12px;color:var(--muted);display:flex;align-items:center;gap:6px}
+.tile .val{font-size:28px;font-weight:660;letter-spacing:-.02em;margin:4px 0 2px;line-height:1.15}
+.tile .sub{font-size:12px;color:var(--muted)}
+.tile .spark{position:absolute;right:10px;bottom:10px;opacity:.9}
+.bar{height:8px;border-radius:4px;background:var(--pend);overflow:hidden;display:flex;gap:2px}
+.bar i{display:block;height:100%}
+.bar i:first-child{border-radius:4px 0 0 4px}.bar i:last-child{border-radius:0 4px 4px 0}
+
+/* charts */
+.charts{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+@media (max-width:900px){.charts{grid-template-columns:1fr}}
+.chart{padding:14px 16px 8px}
+.chart h3{margin:0;font-size:13px;font-weight:600}
+.chart .cap{font-size:12px;color:var(--muted);margin:2px 0 6px}
+.chart .plot{position:relative;min-height:170px}
+svg text{fill:var(--muted);font-size:11px;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+.axis line,.gridl{stroke:var(--grid);stroke-width:1}
+.keyrow{display:flex;gap:14px;font-size:12px;color:var(--muted);margin-top:2px}
+.keyrow span{display:inline-flex;align-items:center;gap:6px}
+.keyrow i{width:14px;height:2px;border-radius:1px;display:inline-block}
+
+/* agents */
+.agents{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px}
+.agent{padding:14px 16px;position:relative;overflow:hidden}
+.agent:before{content:"";position:absolute;left:0;top:0;right:0;height:3px;background:var(--c)}
+.agent .nm{display:flex;align-items:baseline;gap:8px}
+.agent .nm b{font-size:16px}
+.agent .big{font-size:22px;font-weight:650;margin:6px 0 8px;letter-spacing:-.01em}
+.agent .big small{font-size:12px;color:var(--muted);font-weight:500}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:4px 12px;font-size:12px;margin-top:10px}
+.stats div{display:flex;justify-content:space-between;gap:8px}
+.stats span{color:var(--muted)}
+.waffle{display:flex;flex-wrap:wrap;gap:2px;margin-top:12px}
+.waffle i{width:9px;height:9px;border-radius:2px;cursor:pointer;display:block}
+.waffle i:hover{outline:2px solid var(--fg);outline-offset:1px}
+.models{font-size:11px;color:var(--faint);margin-top:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* status fills */
+.f-pass{background:var(--ok)}.f-gap-passed{background:var(--ok);opacity:.7}.f-fail{background:var(--bad)}.f-gap{background:var(--warn)}
+.f-skip{background:var(--skipc)}.f-pending{background:transparent;box-shadow:inset 0 0 0 1px var(--faint);opacity:.55}
+.f-running{background:var(--run);animation:breathe 1.4s ease-in-out infinite}
+@keyframes breathe{50%{opacity:.45}}
+
+/* running */
+.runs{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}
+.runc{padding:12px 14px;cursor:pointer;transition:transform .15s,border-color .15s}
+.runc:hover{transform:translateY(-1px);border-color:var(--faint)}
+.runc .hd{display:flex;align-items:center;gap:8px}
+.runc .cs{font-family:var(--mono);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.runc .tt{font-size:12px;color:var(--muted);margin:4px 0 8px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.prog{height:6px;border-radius:3px;background:var(--pend);overflow:hidden}
+.prog i{display:block;height:100%;border-radius:3px;background-image:repeating-linear-gradient(-45deg,var(--run) 0 6px,color-mix(in srgb,var(--run) 70%,var(--card)) 6px 12px);background-size:17px 17px;animation:slide 1s linear infinite}
+.prog i.late{background-image:repeating-linear-gradient(-45deg,var(--warn) 0 6px,color-mix(in srgb,var(--warn) 70%,var(--card)) 6px 12px)}
+@keyframes slide{to{background-position:17px 0}}
+.runc .meta{display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin-top:6px}
+.files{margin-top:8px;font-size:11px;font-family:var(--mono);color:var(--muted)}
+.files div{display:flex;justify-content:space-between;gap:8px;white-space:nowrap}
+.files div span:first-child{overflow:hidden;text-overflow:ellipsis}
+.why{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:12px;color:var(--muted);margin:-2px 0 12px}
+.slots{display:inline-flex;gap:3px;margin-right:4px}
+.slots i{width:14px;height:14px;border-radius:4px;background:var(--pend);box-shadow:inset 0 0 0 1px var(--line)}
+.slots i.on{background:var(--run);box-shadow:none}
+.slots i.m{background:var(--s7);box-shadow:none}
+.wchip{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;border:1px solid var(--line);background:var(--card)}
+.wchip b{color:var(--fg)}
+.empty{padding:18px;text-align:center;color:var(--muted);border:1px dashed var(--line);border-radius:14px}
+
+/* tabs */
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:14px;overflow-x:auto;position:sticky;top:53px;z-index:10;background:color-mix(in srgb,var(--plane) 85%,transparent);backdrop-filter:blur(10px)}
+.tab{border:0;background:none;padding:10px 14px;cursor:pointer;color:var(--muted);border-bottom:2px solid transparent;margin-bottom:-1px;white-space:nowrap;font-weight:550}
+.tab:hover{color:var(--fg)}
+.tab.on{color:var(--fg);border-bottom-color:var(--accent)}
+.tab .n{font-size:11px;background:var(--card3);border-radius:999px;padding:1px 7px;margin-left:6px;color:var(--muted)}
+.tab .n.bad{background:color-mix(in srgb,var(--bad) 22%,transparent);color:var(--badtxt)}
+.pane{display:none}.pane.on{display:block;animation:fade .2s}
+@keyframes fade{from{opacity:0;transform:translateY(3px)}}
+.tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px}
+.search{flex:1;min-width:200px;max-width:380px;border:1px solid var(--line);background:var(--card);border-radius:9px;padding:7px 11px;color:var(--fg);font:inherit}
+.search:focus{outline:2px solid color-mix(in srgb,var(--accent) 50%,transparent);border-color:transparent}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:9px;overflow:hidden;background:var(--card)}
+.seg button{border:0;background:none;padding:6px 11px;cursor:pointer;font-size:12px;color:var(--muted)}
+.seg button.on{background:var(--card3);color:var(--fg)}
+
+/* matrix */
+.mx{width:100%;border-collapse:separate;border-spacing:3px;font-size:12px}
+.mx th{font-weight:600;color:var(--muted);text-align:center;padding:4px 2px}
+.mx th.cn{text-align:left}
+.mx th .sw{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px}
+.mx td.cn{font-family:var(--mono);white-space:nowrap;padding-right:8px;max-width:380px;overflow:hidden;text-overflow:ellipsis}
+.mx td.cn small{font-family:-apple-system,BlinkMacSystemFont,sans-serif;color:var(--faint);margin-left:6px}
+.mx tr.fam td{padding:10px 0 2px;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--faint);font-weight:600}
+.cell{height:26px;min-width:64px;border-radius:6px;text-align:center;cursor:pointer;color:#fff;font-weight:600;transition:transform .1s}
+.cell:hover{transform:scale(1.06);outline:2px solid var(--fg)}
+.cell.f-gap{color:#0b0b0b}.cell.f-pending,.cell.f-skip{color:var(--muted);font-weight:500}
+.cell small{font-weight:500;opacity:.85;margin-left:4px}
+.mx td.rs{white-space:nowrap;color:var(--muted);padding-left:8px}
+
+/* feed */
+.feed{display:flex;flex-direction:column;gap:2px}
+.fi{display:grid;grid-template-columns:70px 22px 110px minmax(0,1fr) 70px 80px 120px;gap:10px;align-items:center;padding:7px 10px;border-radius:8px;cursor:pointer}
+.fi:hover{background:var(--card)}
+.fi.new{animation:flash 2.4s}
+@keyframes flash{0%{background:color-mix(in srgb,var(--accent) 22%,transparent)}100%{background:transparent}}
+.fi .t{color:var(--faint);font-size:12px}
+.fi .c{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.fi .c code{margin-right:8px}
+.fi .r{text-align:right;font-size:12px;color:var(--muted)}
+@media (max-width:800px){.fi{grid-template-columns:22px minmax(0,1fr) 70px}.fi .t,.fi .ag,.fi .r.x,.fi .r.y{display:none}}
+.glyph{font-weight:700;text-align:center}
+.agchip{display:inline-flex;align-items:center;gap:6px;font-size:12px;white-space:nowrap}
+.agchip i{width:8px;height:8px;border-radius:50%;display:inline-block}
+
+/* failures */
+.fails{display:grid;grid-template-columns:repeat(auto-fill,minmax(360px,1fr));gap:12px}
+.fail{padding:14px 16px;border-left:3px solid var(--bad);cursor:pointer}
+.fail:hover{border-color:var(--faint);border-left-color:var(--bad)}
+.fail .hd{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.badge{font-size:11px;border-radius:999px;padding:1px 8px;border:1px solid var(--line);color:var(--muted)}
+.badge.reg{border-color:color-mix(in srgb,var(--bad) 60%,transparent);color:var(--badtxt);background:color-mix(in srgb,var(--bad) 12%,transparent)}
+.badge.again{border-color:color-mix(in srgb,var(--warn) 50%,transparent);color:var(--warntxt)}
+.badge.new{border-color:color-mix(in srgb,var(--accent) 50%,transparent);color:var(--accent)}
+.finding{font-size:12px;margin-top:8px;padding:8px 10px;border-radius:8px;background:var(--card2);border:1px solid var(--line)}
+.finding b{color:var(--badtxt);font-family:var(--mono);font-size:11px}
+.groups{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+
+/* insights */
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+@media (max-width:900px){.grid2{grid-template-columns:1fr}}
+.hb{display:grid;grid-template-columns:minmax(0,230px) 1fr 70px;gap:8px;align-items:center;font-size:12px;margin:5px 0;cursor:pointer}
+.hb .l{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--mono)}
+.hb .b{height:14px;border-radius:0 4px 4px 0;background:var(--accent);min-width:2px}
+.hb .v{text-align:right;color:var(--muted)}
+table.t{width:100%;border-collapse:collapse;font-size:12px}
+table.t th{color:var(--muted);font-weight:600;text-align:left;padding:6px 8px;border-bottom:1px solid var(--line)}
+table.t td{padding:6px 8px;border-bottom:1px solid var(--line)}
+table.t tr:last-child td{border-bottom:0}
+table.t td.r,table.t th.r{text-align:right}
+table.t tr.cur td{background:color-mix(in srgb,var(--accent) 10%,transparent)}
+table.t tr.click{cursor:pointer}table.t tr.click:hover td{background:var(--card2)}
+.pad{padding:14px 16px}
+
+/* drawer */
+.scrim{position:fixed;inset:0;background:rgba(0,0,0,.45);opacity:0;pointer-events:none;transition:opacity .2s;z-index:40}
+.scrim.on{opacity:1;pointer-events:auto}
+.drawer{position:fixed;top:0;right:0;bottom:0;width:min(860px,100vw);background:var(--plane);border-left:1px solid var(--line);z-index:41;
+  transform:translateX(102%);transition:transform .25s cubic-bezier(.2,.8,.2,1);overflow-y:auto;box-shadow:-20px 0 60px rgba(0,0,0,.3)}
+.drawer.on{transform:none}
+.dh{position:sticky;top:0;z-index:2;background:color-mix(in srgb,var(--plane) 88%,transparent);backdrop-filter:blur(12px);border-bottom:1px solid var(--line);padding:14px 20px;display:flex;gap:12px;align-items:flex-start}
+.dh .st{width:40px;height:40px;border-radius:12px;display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:700;color:#fff;flex:none}
+.dh h3{margin:0;font-size:15px;font-family:var(--mono);word-break:break-all}
+.dh p{margin:2px 0 0;font-size:13px;color:var(--muted)}
+.db{padding:16px 20px 60px}
+.db h4{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:22px 0 8px;font-weight:600}
+.db h4 .count{text-transform:none;letter-spacing:0;font-weight:500}
+.kv{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px}
+.kv div{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 10px}
+.kv span{display:block;font-size:11px;color:var(--muted)}
+.kv b{font-size:15px;font-weight:620}
+pre.box{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:0;white-space:pre-wrap;word-break:break-word;max-height:420px;overflow:auto;line-height:1.5}
+pre.term{background:#0d0f12;color:#d7dde4;border-color:#1d2228}
+.cmd{border-bottom:1px solid #1d2228;padding:5px 0}.cmd:last-child{border:0}
+.cmd:before{content:"$ ";color:#5fd07a}
+details{margin:6px 0}
+summary{cursor:pointer;color:var(--muted);font-size:12px;padding:4px 0}
+summary:hover{color:var(--fg)}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.tag{font-size:11px;border-radius:6px;padding:2px 7px;background:var(--card2);border:1px solid var(--line);font-family:var(--mono)}
+.tag.cls{font-family:inherit;font-weight:600}
+.hist{display:flex;gap:3px;align-items:flex-end;flex-wrap:wrap}
+.hist i{width:14px;height:22px;border-radius:3px;display:block}
+.hist i.cur{outline:2px solid var(--fg);outline-offset:1px}
+.tbar{display:flex;height:22px;border-radius:6px;overflow:hidden;gap:2px}
+.tbar i{display:flex;align-items:center;justify-content:center;font-size:10px;color:#fff;font-style:normal;overflow:hidden;white-space:nowrap}
+.btn{border:1px solid var(--line);background:var(--card);border-radius:8px;padding:6px 10px;cursor:pointer;font-size:12px}
+.btn:hover{border-color:var(--faint)}
+.reqs tr{cursor:pointer}
+.wsf{display:grid;grid-template-columns:260px 1fr;gap:10px}
+@media (max-width:700px){.wsf{grid-template-columns:1fr}}
+.wsf ul{list-style:none;margin:0;padding:0;max-height:420px;overflow:auto;border:1px solid var(--line);border-radius:10px;background:var(--card)}
+.wsf li{padding:5px 10px;font-family:var(--mono);font-size:11px;cursor:pointer;display:flex;justify-content:space-between;gap:8px;border-bottom:1px solid var(--line)}
+.wsf li:last-child{border:0}
+.wsf li.on,.wsf li:hover{background:var(--card3)}
+.wsf li span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+mark{background:color-mix(in srgb,var(--warn) 35%,transparent);color:inherit;border-radius:3px;padding:0 1px}
+mark.ph{background:color-mix(in srgb,var(--accent) 30%,transparent)}
+
+/* tooltip & toasts */
+#tip{position:fixed;z-index:60;pointer-events:none;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:12px;box-shadow:0 10px 30px rgba(0,0,0,.35);max-width:360px;opacity:0;transition:opacity .1s}
+#tip.on{opacity:1}
+#tip .h{font-weight:600;margin-bottom:3px}
+#toasts{position:fixed;right:16px;bottom:16px;z-index:70;display:flex;flex-direction:column;gap:8px;align-items:flex-end}
+.toast{background:var(--card);border:1px solid var(--line);border-left:3px solid var(--bad);border-radius:10px;padding:10px 14px;box-shadow:0 10px 30px rgba(0,0,0,.35);font-size:13px;cursor:pointer;animation:tin .3s;max-width:380px}
+.toast.ok{border-left-color:var(--ok)}
+@keyframes tin{from{opacity:0;transform:translateY(10px)}}
+#confetti{position:fixed;inset:0;pointer-events:none;z-index:80}
+.kbd{font-family:var(--mono);font-size:11px;border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;padding:0 5px;color:var(--muted)}
+.foot{color:var(--faint);font-size:12px;margin-top:30px;display:flex;gap:14px;flex-wrap:wrap}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<header class="top"><div class="in">
+  <div class="logo">
+    <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="var(--s1)"/><stop offset="1" stop-color="var(--s7)"/></linearGradient></defs><rect x="1" y="1" width="24" height="24" rx="7" fill="url(#lg)"/><path d="M8 11.5V10a5 5 0 0 1 10 0v1.5" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round"/><rect x="6.5" y="11.5" width="13" height="9" rx="2.5" fill="#fff"/><circle cx="13" cy="16" r="1.6" fill="url(#lg)"/></svg>
+    keepmum e2e
+  </div>
+  <span id="status" class="chip"><span class="dot"></span><span>connecting…</span></span>
+  <span id="runname" class="chip mono" hidden></span>
+  <select id="runpick" class="iconbtn mono" hidden title="Runs with progress.jsonl: ● still going"></select>
+  <div id="vers" class="vers"></div>
+  <div class="grow"></div>
+  <span class="faint" style="font-size:12px" id="updated"></span>
+  <button class="iconbtn" id="theme" title="Theme (t)">◐</button>
+</div></header>
+
+<main>
+  <section class="hero">
+    <div class="card ringcard">
+      <div class="ringwrap"><svg id="ring" viewBox="0 0 210 210"></svg>
+        <div class="ringc"><b id="pct" class="num">–</b><span id="pctsub">runs done</span></div></div>
+      <div class="legend" id="ringlegend"></div>
+    </div>
+    <div class="tiles" id="tiles"></div>
+  </section>
+
+  <section class="charts">
+    <div class="card chart"><h3>Runs finished</h3><div class="cap" id="cap1">over the run so far</div><div class="plot" id="chart-done"></div>
+      <div class="keyrow"><span><i style="background:var(--accent)"></i>finished</span><span><i style="background:var(--bad)"></i>failed</span><span><i style="background:var(--faint);height:0;border-top:2px dashed var(--faint)"></i>at today's pace</span></div></div>
+    <div class="card chart"><h3>Spend</h3><div class="cap" id="cap2">dollars so far</div><div class="plot" id="chart-cost"></div>
+      <div class="keyrow"><span><i style="background:var(--s3)"></i>spent</span><span><i style="background:var(--faint);height:0;border-top:2px dashed var(--faint)"></i>projected</span></div></div>
+  </section>
+
+  <section><h2>Agents <span class="count muted" id="agcount"></span></h2><div class="agents" id="agents"></div></section>
+
+  <section><h2>Running now <span class="count muted" id="runcount"></span></h2><div id="why" class="why"></div><div class="runs" id="running"></div></section>
+
+  <section>
+    <nav class="tabs" id="tabs"></nav>
+    <div class="pane" id="p-matrix"></div>
+    <div class="pane" id="p-feed"></div>
+    <div class="pane" id="p-failures"></div>
+    <div class="pane" id="p-timeline"></div>
+    <div class="pane" id="p-insights"></div>
+    <div class="pane" id="p-history"></div>
+  </section>
+
+  <div class="foot"><span id="dir"></span><span><span class="kbd">1</span>–<span class="kbd">6</span> tabs · <span class="kbd">/</span> search · <span class="kbd">esc</span> close · <span class="kbd">t</span> theme</span></div>
+</main>
+
+<div class="scrim" id="scrim"></div>
+<aside class="drawer" id="drawer" aria-label="Run details"></aside>
+<div id="tip"></div>
+<div id="toasts"></div>
+<canvas id="confetti"></canvas>
+
+<script>
+"use strict";
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const dur=s=>{s=Math.max(0,Math.round(s||0));const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;return h?`${h}h ${String(m).padStart(2,"0")}m`:m?`${m}m ${String(x).padStart(2,"0")}s`:`${x}s`};
+const secs=s=>s==null?"–":s<100?(+s).toFixed(1)+"s":dur(s);
+const money=c=>"$"+(c||0).toFixed((c||0)<1?4:2);
+const money2=c=>"$"+(c||0).toFixed(2);
+const kfmt=n=>n==null?"–":n>=1e9?(n/1e9).toFixed(2)+"B":n>=1e6?(n/1e6).toFixed(2)+"M":n>=1e3?(n/1e3).toFixed(1)+"k":String(Math.round(n));
+const bytes=n=>n>=1048576?(n/1048576).toFixed(1)+" MB":n>=1024?(n/1024).toFixed(1)+" KB":n+" B";
+const clock=t=>new Date(t*1000).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit",second:"2-digit"});
+const hm=t=>new Date(t*1000).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"});
+const ago=s=>s<5?"just now":s<60?Math.round(s)+"s ago":s<3600?Math.round(s/60)+"m ago":(s/3600).toFixed(1)+"h ago";
+const OK=s=>s==="pass"||s==="gap-passed";
+const ST={pass:["✓","passed"],"gap-passed":["!","known gap now passes"],fail:["✗","failed"],gap:["◌","known gap"],skip:["–","skipped"],running:["●","running"],pending:["·","to come"]};
+const ink=s=>s==="fail"?"badtxt":OK(s)?"oktxt":s==="gap"?"warntxt":s==="running"?"runtxt":"muted";
+const fill=s=>"f-"+s;
+const K=(c,a,r)=>`${c}|${a}|${r||1}`;
+const store={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
+
+let D=null, CASES={}, ORDER=[], HIST=null, fetchedAt=0, seenFails=null, wasDone=null, seenRows=new Set(), firstRender=true;
+let ui={tab:store.get("dash.tab")||"matrix", q:"", st:"all", feedSt:"all", openKey:null, run:new URLSearchParams(location.search).get("run")||""};
+const RQ=()=>ui.run?`run=${encodeURIComponent(ui.run)}`:"";
+const api=(p,extra)=>p+"?"+[RQ(),extra].filter(Boolean).join("&");
+
+const agentColor=n=>{const i=ORDER.indexOf(n);return i>=0&&i<8?`var(--s${i+1})`:"var(--faint)"};
+const agchip=n=>`<span class="agchip"><i style="background:${agentColor(n)}"></i>${esc(n)}</span>`;
+const title=c=>(CASES[c]||{}).title||"";
+
+/* ---------- theme ---------- */
+function applyTheme(t){if(t)document.documentElement.dataset.theme=t;else delete document.documentElement.dataset.theme}
+applyTheme(store.get("dash.theme"));
+$("#theme").onclick=toggleTheme;
+function toggleTheme(){const cur=document.documentElement.dataset.theme||(matchMedia("(prefers-color-scheme: light)").matches?"light":"dark");const n=cur==="dark"?"light":"dark";applyTheme(n);store.set("dash.theme",n);if(D)render(D)}
+
+/* ---------- tooltip ---------- */
+const tip=$("#tip");
+function showTip(html,e){tip.innerHTML=html;tip.classList.add("on");moveTip(e)}
+function moveTip(e){const w=tip.offsetWidth,h=tip.offsetHeight;let x=e.clientX+14,y=e.clientY+14;if(x+w>innerWidth-8)x=e.clientX-w-14;if(y+h>innerHeight-8)y=e.clientY-h-14;tip.style.left=x+"px";tip.style.top=y+"px"}
+function hideTip(){tip.classList.remove("on")}
+document.addEventListener("mouseover",e=>{const el=e.target.closest("[data-k]");if(!el||!D)return;const h=tipFor(el.dataset.k);if(h)showTip(h,e)});
+document.addEventListener("mousemove",e=>{if(tip.classList.contains("on")&&e.target.closest("[data-k],[data-tip]"))moveTip(e)});
+document.addEventListener("mouseout",e=>{if(e.target.closest("[data-k],[data-tip]"))hideTip()});
+document.addEventListener("click",e=>{const el=e.target.closest("[data-k]");if(el&&!e.target.closest(".drawer")){hideTip();openDrawer(el.dataset.k)}});
+
+function rowOf(k){return D&&D._byKey[k]}
+function runOf(k){const [c,a]=k.split("|");return D&&D.running.find(r=>r.case===c&&r.agent===a)}
+function tipFor(k){
+  const [c,a,rep]=k.split("|"),r=rowOf(k),run=runOf(k),st=r?r.status:run?"running":"pending";
+  let h=`<div class="h"><span class="${ink(st)}">${ST[st][0]} ${ST[st][1]}</span> · ${agchip(a)}</div><div class="mono">${esc(c)}${+rep>1?" #"+rep:""}</div><div class="muted" style="margin:3px 0">${esc(title(c))}</div>`;
+  if(r){h+=`<div>${secs(r.seconds)} · ${money(r.cost)}${r.usage?` · ${kfmt(r.usage.input)} in / ${kfmt(r.usage.output)} out`:""}</div>`;
+    if(r.reason)h+=`<div class="badtxt" style="margin-top:4px">${esc(String(r.reason).slice(0,240))}</div>`;
+    if(r.findings&&r.findings.length)h+=`<div class="badtxt" style="margin-top:4px">${r.findings.length} finding${r.findings.length>1?"s":""}: ${esc(r.findings.map(f=>f.cls).join(", "))}</div>`;
+    const p=prevOf(c,a);if(p)h+=`<div class="faint" style="margin-top:4px">last run: ${esc(p.status)} (${esc(p.run)})</div>`}
+  else if(run)h+=`<div>running ${dur(run.elapsed+(Date.now()/1000-fetchedAt))} of ${dur(run.timeout)}</div>`;
+  return h}
+function prevOf(c,a){return HIST&&HIST.prev?HIST.prev[`${c}|${a}`]:null}
+
+/* ---------- number tweens ---------- */
+const tweens=new WeakMap();
+function tween(el,to,fmt){const from=tweens.get(el)??to;tweens.set(el,to);if(from===to||firstRender){el.textContent=fmt(to);return}
+  const t0=performance.now(),d=600;const step=t=>{const p=Math.min(1,(t-t0)/d),e=1-Math.pow(1-p,3);el.textContent=fmt(from+(to-from)*e);if(p<1)requestAnimationFrame(step)};requestAnimationFrame(step)}
+
+/* ---------- fetch loop ---------- */
+async function boot(){
+  try{const c=await (await fetch("/api/cases")).json();CASES=c.cases;ORDER=c.agents}catch(e){}
+  {const t=location.hash.slice(1);if(TABS.some(x=>x[0]===t))ui.tab=t}
+  renderTabs();tick();setInterval(tick,3000);loadHistory();setInterval(loadHistory,60000);setInterval(clockTick,1000);
+}
+async function tick(){
+  loadRuns();let d;try{d=await (await fetch(api("/api"),{cache:"no-store"})).json()}catch(e){setStatus("offline","not reachable");return}
+  if(d.none){setStatus("idle",d.none);return}
+  if(d.error){setStatus("offline",d.error);return}
+  fetchedAt=Date.now()/1000;d._byKey={};for(const r of d.rows)d._byKey[K(r.case,r.agent,r.rep)]=r;
+  D=d;render(d);if(firstRender){firstRender=false;const m=/^#run=(.+)$/.exec(location.hash);if(m)openDrawer(decodeURIComponent(m[1]))}
+}
+let runsAt=0;
+async function loadRuns(){if(Date.now()-runsAt<10000)return;runsAt=Date.now();let r;try{r=(await (await fetch("/api/runs",{cache:"no-store"})).json()).runs}catch(e){return}
+  const sel=$("#runpick");if(!r||r.length<2){sel.hidden=true;return}sel.hidden=false;
+  const cur=ui.run||(D&&D.run_name)||"";
+  sel.innerHTML=r.map(x=>{const ag=(x.head.split(": ")[1]||"").split(", ").map(a=>a.split(" ")[0]).join(" ");return `<option value="${esc(x.name)}" ${x.name===cur?"selected":""}>${x.active?"● ":"  "}${esc(x.name)} · ${esc(ag)} · ${x.results}/${x.planned||"?"}</option>`}).join("")}
+$("#runpick").onchange=e=>{ui.run=e.target.value;const u=new URL(location);u.searchParams.set("run",ui.run);history.replaceState(null,"",u);
+  seenFails=null;wasDone=null;seenRows=new Set();firstRender=true;HIST=null;$("#tiles").innerHTML="";tick();loadHistory()};
+async function loadHistory(){try{HIST=await (await fetch(api("/api/history"),{cache:"no-store"})).json();if(D)renderPane()}catch(e){}}
+function setStatus(kind,text){const s=$("#status");s.className="chip "+(kind==="live"?"live":kind==="ok"?"fin-ok":kind==="bad"?"fin-bad":"");s.innerHTML=`<span class="dot"></span><span>${esc(text)}</span>`}
+
+/* ---------- render ---------- */
+function render(d){
+  const c=d.counts,pass=c.pass+c["gap-passed"],fail=c.fail;
+  setStatus(d.done?(fail?"bad":"ok"):"live",d.done?(fail?`finished · ${fail} failed`:"finished · all passed"):`running · ${d.running.length} now`);
+  const rn=$("#runname");rn.hidden=!d.run_name;rn.textContent=d.run_name+(d.source==="output"?" · printed output":"");
+  $("#vers").innerHTML=Object.entries(d.versions).map(([n,v])=>`<span class="chip">${agchip(n)}<span class="faint mono">${esc(v)}</span></span>`).join("");
+  $("#updated").textContent="updated "+clock(d.now);
+  ring(d);tiles(d);charts(d);agents(d);runningCards(d);renderTabs();renderPane();notify(d);favicon(d);
+  document.title=`${d.done?"✔":"▶"} ${d.finished}/${d.total}${fail?` · ${fail}✗`:""} · keepmum e2e`;
+  $("#dir").innerHTML=(d.summary?esc(d.summary)+" · ":"")+(d.run_dir?`results and recordings: <code>${esc(d.run_dir)}</code>`:"");
+}
+
+function ring(d){
+  const R=90,C=2*Math.PI*R,c=d.counts,T=Math.max(d.total,1);
+  const segs=[[c.pass,"var(--ok)"],[c["gap-passed"],"var(--ok)"],[c.fail,"var(--bad)"],[c.gap,"var(--warn)"],[c.skip,"var(--skipc)"],[d.running.length,"var(--run)"]];
+  let off=0,h=`<circle cx="105" cy="105" r="${R}" fill="none" stroke="var(--pend)" stroke-width="16"/>`;
+  for(const [n,col] of segs){if(!n)continue;const len=C*n/T,gap=len>4?2:0;
+    h+=`<circle cx="105" cy="105" r="${R}" fill="none" stroke="${col}" stroke-width="16" stroke-dasharray="${Math.max(len-gap,.5)} ${C}" stroke-dashoffset="${-off}" transform="rotate(-90 105 105)" stroke-linecap="butt"${col==="var(--run)"?' class="f-running" style="background:none"':""}/>`;off+=len}
+  $("#ring").innerHTML=h;
+  tween($("#pct"),100*d.finished/T,v=>Math.round(v)+"%");
+  $("#pctsub").textContent=`${d.finished} of ${d.total} runs`;
+  $("#ringlegend").innerHTML=[["var(--ok)","passed",c.pass+c["gap-passed"]],["var(--bad)","failed",c.fail],["var(--warn)","known gap",c.gap],["var(--skipc)","skipped",c.skip],["var(--run)","running",d.running.length]]
+    .filter(x=>x[2]).map(([col,l,n])=>`<span><i style="background:${col}"></i>${n} ${l}</span>`).join("");
+}
+
+function spark(vals,col,w=84,h=26){if(vals.length<2)return"";const mx=Math.max(...vals,1e-9),mn=Math.min(...vals);const X=i=>i/(vals.length-1)*w,Y=v=>h-2-(h-4)*(v-mn)/((mx-mn)||1);
+  const p=vals.map((v,i)=>`${i?"L":"M"}${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join("");
+  return `<svg class="spark" width="${w}" height="${h}"><path d="${p}L${w},${h}L0,${h}Z" fill="${col}" opacity=".12"/><path d="${p}" fill="none" stroke="${col}" stroke-width="2" stroke-linejoin="round"/></svg>`}
+
+function series(d){
+  const rows=[...d.rows].filter(r=>r.at).sort((a,b)=>a.at-b.at);let n=0,f=0,cost=0;const pts=[{t:0,n:0,f:0,cost:0}];
+  for(const r of rows){n++;if(r.status==="fail")f++;cost+=r.cost||0;pts.push({t:Math.max(0,r.at-d.started),n,f,cost,r})}
+  return pts}
+
+function tiles(d){
+  const c=d.counts,pass=c.pass+c["gap-passed"],ran=d.finished-c.skip,pts=series(d);
+  const rate=ran?100*pass/ran:0,el=d.done?d.elapsed:d.elapsed+(Date.now()/1000-fetchedAt);
+  const burn=el>0?d.cost/(el/60):0,toks=Object.values(d.agents).reduce((a,x)=>{if(x.tokens){a.i+=x.tokens.input;a.c+=x.tokens.cached;a.o+=x.tokens.output;a.k+=x.tokens.calls;a.any=1}return a},{i:0,c:0,o:0,k:0,any:0});
+  const secsAll=d.rows.filter(r=>r.status!=="skip").map(r=>r.seconds||0),avg=secsAll.length?secsAll.reduce((a,b)=>a+b,0)/secsAll.length:0;
+  const lastFail=[...d.rows].reverse().find(r=>r.status==="fail");
+  const T=[
+    {id:"pass",lab:"✓ Pass rate",val:rate,fmt:v=>v.toFixed(1)+"%",sub:`${pass} passed of ${ran} run${ran===1?"":"s"}${c.skip?` · ${c.skip} skipped`:""}`,cls:"oktxt",sp:pts.map(p=>p.n?100*(p.n-p.f)/p.n:100).slice(-40),col:"var(--ok)"},
+    {id:"fail",lab:"✗ Failed",val:c.fail,fmt:v=>Math.round(v),sub:lastFail?`latest: <span class="mono">${esc(lastFail.case)}</span> · ${esc(lastFail.agent)}`:"none so far",cls:c.fail?"badtxt":"",sp:pts.map(p=>p.f).slice(-40),col:"var(--bad)"},
+    {id:"cost",lab:"$ Spent",val:d.cost,fmt:v=>"$"+v.toFixed(2),sub:`${money2(burn)}/min · ${d.done?"total":"~"+money2(d.projected)+" projected"}`,sp:pts.map(p=>p.cost).slice(-40),col:"var(--s3)"},
+    {id:"time",lab:"◷ Elapsed",val:el,fmt:v=>dur(v),sub:d.done?`finished ${hm(d.started+d.elapsed)}`:d.eta?`~${dur(d.eta)} left · done ≈ ${hm(Date.now()/1000+d.eta)}`:"estimating…",live:true},
+    {id:"rate",lab:"⚡ Throughput",val:d.rate,fmt:v=>v.toFixed(1)+"/min",sub:`avg run ${secs(avg)} · ${d.total-d.finished} to go`},
+    {id:"tok",lab:"⌁ Tokens",val:toks.any?toks.i+toks.o:0,fmt:v=>toks.any?kfmt(v):"–",sub:toks.any?`${kfmt(toks.i)} in (${kfmt(toks.c)} cached) · ${kfmt(toks.o)} out · ${kfmt(toks.k)} calls`:"per-run usage lands with progress.jsonl or results.json"},
+  ];
+  const box=$("#tiles");if(!box.children.length)box.innerHTML=T.map(t=>`<div class="card tile" id="t-${t.id}"><div class="lab">${t.lab}</div><div class="val num"></div><div class="sub"></div><div class="sp"></div></div>`).join("");
+  for(const t of T){const el=$("#t-"+t.id);const v=el.querySelector(".val");v.className="val num "+(t.cls||"");if(t.live){v.textContent=t.fmt(t.val);v.dataset.live="1"}else tween(v,t.val,t.fmt);
+    el.querySelector(".sub").innerHTML=t.sub;el.querySelector(".sp").innerHTML=t.sp?spark(t.sp,t.col):""}
+}
+
+function clockTick(){if(!D||D.done)return;const extra=Date.now()/1000-fetchedAt;
+  const v=document.querySelector("#t-time .val");if(v)v.textContent=dur(D.elapsed+extra);
+  document.querySelectorAll("[data-el]").forEach(e=>{const base=+e.dataset.el;e.textContent=dur(base+extra)});
+  document.querySelectorAll("[data-elbar]").forEach(e=>{const [b,t]=e.dataset.elbar.split(",").map(Number);const p=Math.min(100,100*(b+extra)/t);e.style.width=p+"%";e.classList.toggle("late",p>66)})}
+
+/* ---------- line chart with crosshair ---------- */
+function timeStep(v){return [15,30,60,120,300,600,900,1200,1800,3600,5400,7200,10800,21600].find(s=>s>=v)||21600}
+function niceMax(v){if(v<=0)return 1;const p=Math.pow(10,Math.floor(Math.log10(v))),n=v/p;return ([1,1.2,1.6,2,2.4,3,4,5,6,8,10].find(s=>n<=s+1e-9))*p}
+function lineChart(el,o){
+  const W=Math.max(300,el.clientWidth),H=170,m={l:44,r:12,t:10,b:22},iw=W-m.l-m.r,ih=H-m.t-m.b;
+  const xmax=Math.max(o.xmax,1),ymax=niceMax(o.ymax*1.05);
+  const X=x=>m.l+iw*Math.min(x,xmax)/xmax,Y=y=>m.t+ih*(1-y/ymax);
+  let h=`<svg width="${W}" height="${H}" role="img" aria-label="${esc(o.label)}">`;
+  for(let i=0;i<=4;i++){const v=ymax*i/4,y=Y(v);h+=`<line class="gridl" x1="${m.l}" x2="${W-m.r}" y1="${y}" y2="${y}"/><text x="${m.l-6}" y="${y+4}" text-anchor="end">${o.yfmt(v)}</text>`}
+  const xt=timeStep(xmax/6);for(let x=0;x<=xmax+1;x+=xt){h+=`<text x="${X(x)}" y="${H-5}" text-anchor="middle">${dur(x)}</text>`}
+  for(const s of o.series){if(!s.pts.length)continue;let p=`M${X(s.pts[0][0])},${Y(s.pts[0][1])}`;for(let i=1;i<s.pts.length;i++){p+=`H${X(s.pts[i][0])}V${Y(s.pts[i][1])}`}
+    if(s.area){const id="g"+Math.random().toString(36).slice(2,7);h+=`<defs><linearGradient id="${id}" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="${s.color}" stop-opacity=".28"/><stop offset="1" stop-color="${s.color}" stop-opacity="0"/></linearGradient></defs><path d="${p}V${Y(0)}H${X(s.pts[0][0])}Z" fill="url(#${id})"/>`}
+    h+=`<path d="${p}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round"/>`;
+    const L=s.pts[s.pts.length-1];if(s.end)h+=`<circle cx="${X(L[0])}" cy="${Y(L[1])}" r="4" fill="${s.color}" stroke="var(--card)" stroke-width="2"/>`}
+  if(o.proj)h+=`<line x1="${X(o.proj[0])}" y1="${Y(o.proj[1])}" x2="${X(o.proj[2])}" y2="${Y(o.proj[3])}" stroke="var(--faint)" stroke-width="1.5" stroke-dasharray="4 4"/>`;
+  for(const mk of o.marks||[])h+=`<circle cx="${X(mk[0])}" cy="${Y(mk[1])}" r="4" fill="var(--bad)" stroke="var(--card)" stroke-width="2"/>`;
+  h+=`<line class="xh" x1="0" x2="0" y1="${m.t}" y2="${m.t+ih}" stroke="var(--faint)" stroke-width="1" opacity="0"/><rect x="${m.l}" y="${m.t}" width="${iw}" height="${ih}" fill="transparent" class="hit"/></svg>`;
+  el.innerHTML=h;const svg=el.querySelector("svg"),xh=svg.querySelector(".xh"),hit=svg.querySelector(".hit");
+  hit.addEventListener("mousemove",e=>{const r=svg.getBoundingClientRect(),x=(e.clientX-r.left-m.l)/iw*xmax;const pts=o.series[0].pts;let i=0;while(i<pts.length-1&&pts[i+1][0]<=x)i++;
+    xh.setAttribute("x1",X(x));xh.setAttribute("x2",X(x));xh.setAttribute("opacity",1);showTip(o.tip(i,x),e)});
+  hit.addEventListener("mouseleave",()=>{xh.setAttribute("opacity",0);hideTip()});
+}
+function charts(d){
+  const pts=series(d),el=d.done?d.elapsed:d.elapsed+(Date.now()/1000-fetchedAt),end=d.done?el:el+(d.eta||0);
+  const est=d.rows.some(r=>r.est);
+  $("#cap1").textContent=(d.done?"":`${d.finished} of ${d.total} · `)+(est?"times before the dashboard started are spread evenly (estimated)":"each step is one run landing");
+  const doneS=pts.map(p=>[p.t,p.n]);if(!d.done)doneS.push([el,d.finished]);
+  const failS=pts.map(p=>[p.t,p.f]);if(!d.done)failS.push([el,d.counts.fail]);
+  lineChart($("#chart-done"),{label:"Runs finished over time",xmax:end,ymax:d.total,yfmt:v=>Math.round(v),
+    series:[{pts:doneS,color:"var(--accent)",area:1,end:1},{pts:failS,color:"var(--bad)",end:1}],
+    proj:d.done||!d.eta?null:[el,d.finished,end,d.total],
+    tip:(i,x)=>{const p=pts[i];return `<div class="h">${dur(x)} in</div>${p.n} finished · <span class="badtxt">${p.f} failed</span>${p.r?`<div class="muted" style="margin-top:3px">last: ${esc(p.r.case)} · ${esc(p.r.agent)}</div>`:""}`}});
+  const costS=pts.map(p=>[p.t,p.cost]);if(!d.done)costS.push([el,d.cost]);
+  $("#cap2").textContent=`${money2(d.cost)} so far`+(d.done?"":` · about ${money2(d.projected)} at the end`);
+  lineChart($("#chart-cost"),{label:"Spend over time",xmax:end,ymax:Math.max(d.cost,d.done?0:d.projected,0.01),yfmt:v=>"$"+(v<1?v.toFixed(2):v.toFixed(1)),
+    series:[{pts:costS,color:"var(--s3)",area:1,end:1}],proj:d.done||!d.eta?null:[el,d.cost,end,d.projected],
+    tip:(i,x)=>{const p=pts[i];return `<div class="h">${dur(x)} in</div>${money(p.cost)} spent${p.r?`<div class="muted" style="margin-top:3px">last: ${esc(p.r.case)} · ${esc(p.r.agent)} ${money(p.r.cost)}</div>`:""}`}});
+}
+
+/* ---------- agents ---------- */
+function stateOf(p){const k=K(p.case,p.agent,p.rep),r=D._byKey[k];if(r)return r.status;return runOf(k)?"running":"pending"}
+function agents(d){
+  const names=Object.keys(d.agents);$("#agcount").textContent=names.length+" in this run";
+  $("#agents").innerHTML=names.map(n=>{const a=d.agents[n],E=Math.max(a.expected,1),ran=a.done-a.skip,run=d.running.filter(r=>r.agent===n).length;
+    const w=x=>(100*x/E).toFixed(2)+"%";
+    const wf=d.plan.filter(p=>p.agent===n).map(p=>{const s=stateOf(p);return `<i class="${fill(s)}" data-k="${K(p.case,p.agent,p.rep)}"></i>`}).join("");
+    return `<div class="card agent" style="--c:${agentColor(n)}">
+      <div class="nm"><b>${esc(n)}</b><span class="faint mono">${esc(a.version||"")}</span>${run?`<span class="chip live" style="margin-left:auto;padding:1px 8px"><span class="dot"></span>${run}</span>`:""}</div>
+      <div class="big num">${a.done}<small> / ${a.expected} runs</small> ${a.fail?`<small class="badtxt">· ${a.fail} ✗</small>`:""}</div>
+      <div class="bar"><i class="f-pass" style="width:${w(a.pass)}"></i><i class="f-fail" style="width:${w(a.fail)}"></i><i class="f-gap" style="width:${w(a.gap)}"></i><i class="f-skip" style="width:${w(a.skip)}"></i><i class="f-running" style="width:${w(run)}"></i></div>
+      <div class="stats num">
+        <div><span>pass rate</span><b class="${a.fail?"":"oktxt"}">${ran?(100*a.pass/ran).toFixed(0)+"%":"–"}</b></div>
+        <div><span>cost</span><b>${money(a.cost)}</b></div>
+        <div><span>avg</span><b>${secs(a.avg)}</b></div><div><span>$/run</span><b>${money(a.per_run)}</b></div>
+        <div><span>p50</span><b>${secs(a.p50)}</b></div><div><span>p90</span><b>${secs(a.p90)}</b></div>
+        ${a.tokens?`<div><span>in</span><b>${kfmt(a.tokens.input)}</b></div><div><span>out</span><b>${kfmt(a.tokens.output)}</b></div>`:""}
+      </div>
+      ${a.slowest?`<div class="models" data-k="${K(a.slowest.case,n,1)}" style="cursor:pointer">slowest: ${esc(a.slowest.case)} · ${secs(a.slowest.seconds)}</div>`:""}
+      ${a.models&&a.models.length?`<div class="models">${esc(a.models.join(" · "))}</div>`:""}
+      <div class="waffle">${wf}</div></div>`}).join("");
+}
+
+/* ---------- running ---------- */
+function whyLine(d){
+  const q=d.queue;if(d.done||!q){$("#why").innerHTML="";return}
+  const w=q.waiting,slots=Array.from({length:Math.max(q.jobs,q.running)},(_,i)=>`<i class="${i<q.running?"on":""}"></i>`).join("");
+  const parts=[];
+  if(w.model)parts.push(`<span class="wchip" title="A case that uses a model on this Mac (the injection or harm check, the Privacy Filter, the local model) waits for a model slot: --model-jobs ${q.model_jobs}."><b>${w.model}</b> wait for a model slot · ${q.models_now} of ${q.model_jobs} in use</span>`);
+  if(w.agent)parts.push(`<span class="wchip" title="Live on the user's logins an agent runs once at a time; in containers (--isolate) it may run in several at once."><b>${w.agent}</b> wait for their agent to be free</span>`);
+  if(w.slot)parts.push(`<span class="wchip" title="Every job slot (-j ${q.jobs}) is busy."><b>${w.slot}</b> ${q.running>=q.jobs?"wait for a free slot":"can start"}</span>`);
+  $("#why").innerHTML=`<span class="slots" title="job slots (-j)">${slots}</span><span>${q.running} of ${q.jobs} slots in use${q.known?"":" (settings guessed)"}</span>${parts.join("")}`+
+    (q.running<q.jobs&&w.model&&!w.slot&&!w.agent?`<span>· the rest are cases that use a model, ${q.model_jobs===1?"one at a time":q.model_jobs+" at a time"}: <code>--model-jobs</code> raises it</span>`:"");
+}
+function runningCards(d){
+  whyLine(d);
+  $("#runcount").textContent=d.done?"":`${d.running.length} agent${d.running.length===1?"":"s"}`;
+  if(!d.running.length){$("#running").innerHTML=`<div class="empty">${d.done?"Nothing: the run is over.":"No agent running this instant: between cases."}</div>`;return}
+  $("#running").innerHTML=d.running.map(r=>{const c=CASES[r.case]||{},p=Math.min(100,100*r.elapsed/r.timeout),ws=r.workspace;
+    return `<div class="card runc" ${r.case?`data-k="${K(r.case,r.agent,1)}"`:""}>
+      <div class="hd">${agchip(r.agent)}<span class="faint" style="font-size:11px">${r.isolated?"container":"host"} · pid ${r.pid}</span><span style="margin-left:auto" class="num runtxt" data-el="${r.elapsed}">${dur(r.elapsed)}</span></div>
+      <div class="cs" style="margin-top:6px">${esc(r.case||"(a companion agent, or a case not matched)")}</div>
+      <div class="tt">${esc(c.title||"")}</div>
+      <div class="prog"><i data-elbar="${r.elapsed},${r.timeout}" class="${p>66?"late":""}" style="width:${p}%"></i></div>
+      <div class="meta"><span>timeout ${dur(r.timeout)}</span><span>${ws?`${ws.files} files · ${ws.touched} touched`:""}</span></div>
+      ${ws&&ws.recent.length?`<div class="files">${ws.recent.slice(0,4).map(f=>`<div><span>✎ ${esc(f.path)}</span><span>${ago(f.ago)}</span></div>`).join("")}</div>`:""}
+    </div>`}).join("");
+}
+
+/* ---------- tabs ---------- */
+const TABS=[["matrix","Matrix"],["feed","Feed"],["failures","Failures"],["timeline","Timeline"],["insights","Insights"],["history","History"]];
+function renderTabs(){const f=D?D.counts.fail:0,n=D?D.finished:0;
+  $("#tabs").innerHTML=TABS.map(([id,l])=>`<button class="tab ${ui.tab===id?"on":""}" data-tab="${id}">${l}${id==="failures"&&f?`<span class="n bad">${f}</span>`:id==="feed"&&n?`<span class="n">${n}</span>`:""}</button>`).join("");
+  document.querySelectorAll(".pane").forEach(p=>p.classList.toggle("on",p.id==="p-"+ui.tab))}
+$("#tabs").addEventListener("click",e=>{const b=e.target.closest("[data-tab]");if(b)setTab(b.dataset.tab)});
+function setTab(t){ui.tab=t;store.set("dash.tab",t);if(!ui.openKey)history.replaceState(null,"","#"+t);renderTabs();renderPane()}
+function renderPane(){if(!D)return;const a=document.activeElement,typing=a&&a.id==="q",pos=typing?a.selectionStart:0;
+  ({matrix,feed,failures,timeline,insights,history:historyPane})[ui.tab]();
+  if(typing){const q=$("#q");if(q){q.focus();q.setSelectionRange(pos,pos)}}}
+function toolbar(withSt,stKey){return `<div class="tools"><input class="search" id="q" placeholder="Search cases, titles, agents…  ( / )" value="${esc(ui.q)}">
+  ${withSt?`<div class="seg" data-seg="${stKey}">${[["all","All"],["fail","Failed"],["pass","Passed"],["gap","Gaps"],["running","Running"],["pending","To come"]].map(([v,l])=>`<button data-v="${v}" class="${ui[stKey]===v?"on":""}">${l}</button>`).join("")}</div>`:""}</div>`}
+document.addEventListener("input",e=>{if(e.target.id==="q"){ui.q=e.target.value;renderPane()}});
+document.addEventListener("click",e=>{const b=e.target.closest("[data-seg] button");if(b){ui[b.parentElement.dataset.seg]=b.dataset.v;renderPane()}});
+const match=(c,a)=>{if(!ui.q)return true;const q=ui.q.toLowerCase();return c.toLowerCase().includes(q)||title(c).toLowerCase().includes(q)||(a||"").includes(q)};
+const stMatch=(s,f)=>f==="all"||(f==="pass"?OK(s):f===s);
+
+function matrix(){
+  const d=D,ags=Object.keys(d.agents),byCase={};
+  for(const p of d.plan)(byCase[p.case]=byCase[p.case]||[]).push(p);
+  const ids=Object.keys(byCase).sort();let h=toolbar(true,"st")+`<div class="card" style="padding:8px 10px;overflow-x:auto"><table class="mx"><thead><tr><th class="cn">case</th>${ags.map(a=>`<th><span class="sw" style="background:${agentColor(a)}"></span>${esc(a)}</th>`).join("")}<th></th></tr></thead><tbody>`;
+  let fam="",shown=0;
+  for(const id of ids){const ps=byCase[id];if(!match(id,ps.map(p=>p.agent).join(" ")))continue;
+    const sts=ps.map(stateOf);if(ui.st!=="all"&&!sts.some(s=>stMatch(s,ui.st)))continue;shown++;
+    const f=id.split("-")[0];if(f!==fam){fam=f;h+=`<tr class="fam"><td colspan="${ags.length+2}">${esc(f)}</td></tr>`}
+    const okN=sts.filter(OK).length,fN=sts.filter(s=>s==="fail").length;
+    h+=`<tr><td class="cn" title="${esc(title(id))}">${esc(id)}<small>${esc(title(id).split(":")[0])}</small></td>`;
+    for(const a of ags){const p=ps.find(x=>x.agent===a);if(!p){h+=`<td></td>`;continue}const k=K(p.case,a,p.rep),s=stateOf(p),r=d._byKey[k];
+      h+=`<td class="cell ${fill(s)}" data-k="${k}">${ST[s][0]}${r&&r.status!=="skip"?`<small>${Math.round(r.seconds)}s</small>`:""}</td>`}
+    h+=`<td class="rs num"><span class="oktxt">${okN}</span>${fN?` <span class="badtxt">${fN}✗</span>`:""} / ${ps.length}</td></tr>`}
+  h+=`</tbody></table>${shown?"":`<div class="empty">Nothing matches.</div>`}</div>`;
+  $("#p-matrix").innerHTML=h}
+
+function feed(){
+  const d=D,rows=[...d.rows].sort((a,b)=>(b.at||0)-(a.at||0)).filter(r=>match(r.case,r.agent)&&stMatch(r.status,ui.feedSt));
+  let h=toolbar(true,"feedSt")+`<div class="feed">`;
+  for(const r of rows.slice(0,400)){const k=K(r.case,r.agent,r.rep),fresh=!seenRows.has(k)&&!firstRender;
+    h+=`<div class="fi ${fresh?"new":""}" data-k="${k}"><span class="t num">${r.at?clock(r.at):""}${r.est?"~":""}</span><span class="glyph ${ink(r.status)}">${ST[r.status][0]}</span><span class="ag">${agchip(r.agent)}</span>
+      <span class="c"><code>${esc(r.case)}</code><span class="muted">${esc(r.reason?String(r.reason):title(r.case))}</span></span><span class="r num">${secs(r.seconds)}</span><span class="r num x">${money(r.cost)}</span><span class="r num y">${r.usage?`${kfmt(r.usage.input)}→${kfmt(r.usage.output)}`:""}</span></div>`}
+  for(const r of d.rows)seenRows.add(K(r.case,r.agent,r.rep));
+  $("#p-feed").innerHTML=h+(rows.length?"":`<div class="empty">Nothing yet.</div>`)+"</div>"}
+
+function failures(){
+  const d=D,fails=d.rows.filter(r=>r.status==="fail"&&match(r.case,r.agent)),gaps=d.rows.filter(r=>r.status==="gap"||r.status==="gap-passed");
+  const byAgent={},byCase={};for(const r of d.rows.filter(r=>r.status==="fail")){byAgent[r.agent]=(byAgent[r.agent]||0)+1;(byCase[r.case]=byCase[r.case]||[]).push(r.agent)}
+  const multi=Object.entries(byCase).filter(([,a])=>a.length>1);
+  let h=toolbar(false)+`<div class="groups">${Object.entries(byAgent).map(([a,n])=>`<span class="chip">${agchip(a)}<b class="badtxt">${n} ✗</b></span>`).join("")}
+    ${multi.map(([c,a])=>`<span class="chip" data-tip="1" title="fails on ${esc(a.join(", "))}">⚠ <span class="mono">${esc(c)}</span> fails on ${a.length} agents</span>`).join("")}</div>`;
+  if(!fails.length)h+=`<div class="empty">${d.counts.fail?"Nothing matches.":"No failures. ✓"}</div>`;
+  h+=`<div class="fails">`;
+  for(const r of fails){const p=prevOf(r.case,r.agent),badge=!HIST?"":!p?`<span class="badge new">first run of this pair</span>`:OK(p.status)?`<span class="badge reg">regression · passed ${esc(p.run.replace(/^\w+-/,""))}</span>`:p.status==="fail"?`<span class="badge again">failed last run too</span>`:`<span class="badge">last: ${esc(p.status)}</span>`;
+    h+=`<div class="card fail" data-k="${K(r.case,r.agent,r.rep)}"><div class="hd"><span class="badtxt glyph">✗</span><code>${esc(r.case)}</code>${agchip(r.agent)}${badge}</div>
+      <div class="muted" style="font-size:12px;margin:4px 0">${esc(title(r.case))}</div>
+      <div class="num" style="font-size:12px">${secs(r.seconds)} · ${money(r.cost)}${r.exit!=null?` · exit ${r.exit}`:""}${r.requests!=null?` · ${r.requests} requests · ${r.masked} masked`:""}</div>
+      ${r.reason?`<div class="finding"><b>reason</b> ${esc(r.reason)}</div>`:""}
+      ${(r.findings||[]).slice(0,4).map(f=>`<div class="finding"><b>${esc(f.cls)}</b> ${esc(f.what)}${f.where?` <span class="faint">· ${esc(f.where)}</span>`:""}</div>`).join("")}
+      ${(r.findings||[]).length>4?`<div class="faint" style="font-size:12px;margin-top:6px">+${r.findings.length-4} more</div>`:""}
+      ${!r.reason&&!(r.findings||[]).length?`<div class="faint" style="font-size:12px;margin-top:8px">Open for the recording: transcript, requests, workspace, stderr.</div>`:""}</div>`}
+  h+=`</div>`;
+  if(gaps.length)h+=`<h2 style="margin-top:22px">Known gaps</h2><div class="feed">${gaps.map(r=>`<div class="fi" data-k="${K(r.case,r.agent,r.rep)}"><span class="t"></span><span class="glyph ${ink(r.status)}">${ST[r.status][0]}</span><span class="ag">${agchip(r.agent)}</span><span class="c"><code>${esc(r.case)}</code><span class="muted">${esc(r.status==="gap-passed"?"now passes: remove its known_gap":r.known_gap||"")}</span></span><span class="r">${secs(r.seconds)}</span><span class="r x"></span><span class="r y"></span></div>`).join("")}</div>`;
+  $("#p-failures").innerHTML=h}
+
+function timeline(){
+  const d=D,now=d.done?d.started+d.elapsed:Date.now()/1000,span=Math.max(now-d.started,1),ags=Object.keys(d.agents);
+  const box=$("#p-timeline");const W=Math.max(600,box.clientWidth||900),L=86,R=12,iw=W-L-R,X=t=>L+iw*(t-d.started)/span;
+  const bars=[...d.rows.filter(r=>r.at&&r.status!=="skip").map(r=>({k:K(r.case,r.agent,r.rep),a:r.agent,s:Math.max(d.started,r.at-(r.seconds||0)),e:r.at,st:r.status})),
+    ...d.running.filter(r=>r.case).map(r=>({k:K(r.case,r.agent,1),a:r.agent,s:now-r.elapsed,e:now,st:"running"}))];
+  let y=8,h="",lanesY={};const LH=11,G=3;
+  for(const a of ags){const mine=bars.filter(b=>b.a===a).sort((x,y)=>x.s-y.s),ends=[];
+    for(const b of mine){let i=ends.findIndex(e=>e<=b.s);if(i<0){i=ends.length;ends.push(0)}ends[i]=b.e;b.lane=i}
+    const n=Math.max(ends.length,1);lanesY[a]=[y,n];
+    h+=`<text x="8" y="${y+n*(LH+G)/2+4}" style="fill:var(--fg);font-weight:600">${esc(a)}</text><rect x="${L}" y="${y-2}" width="${iw}" height="${n*(LH+G)+2}" fill="var(--card2)" rx="4"/>`;
+    for(const b of mine){const x=X(b.s),w=Math.max(2,X(b.e)-x);h+=`<rect data-k="${b.k}" x="${x}" y="${y+b.lane*(LH+G)}" width="${w}" height="${LH}" rx="2" fill="${b.st==="fail"?"var(--bad)":OK(b.st)?agentColor(a):b.st==="gap"?"var(--warn)":"var(--run)"}" ${b.st==="running"?'class="f-running"':""} style="cursor:pointer"/>`}
+    y+=n*(LH+G)+12}
+  const tick=timeStep(span/10);for(let t=0;t<=span;t+=tick){const x=X(d.started+t);h=`<line x1="${x}" x2="${x}" y1="0" y2="${y}" class="gridl"/><text x="${x}" y="${y+12}" text-anchor="middle">${dur(t)}</text>`+h}
+  if(!d.done)h+=`<line x1="${X(now)}" x2="${X(now)}" y1="0" y2="${y}" stroke="var(--run)" stroke-width="1.5" stroke-dasharray="3 3"/>`;
+  box.innerHTML=`<div class="card pad"><div class="cap muted" style="font-size:12px;margin-bottom:8px">Each bar is one run, from start to result, in its agent's color; <span class="badtxt">red</span> failed, <span class="runtxt">violet</span> running. Parallel runs stack.${d.rows.some(r=>r.est)?" Runs that finished before the dashboard started have estimated times.":""}</div><div style="overflow-x:auto"><svg width="${W}" height="${y+18}">${h}</svg></div></div>`}
+
+function hbars(items,val,fmt,col,lab){const mx=Math.max(...items.map(val),1e-9);return items.map(it=>`<div class="hb" ${it.k?`data-k="${it.k}"`:""}><span class="l">${lab(it)}</span><span><span class="b" style="display:block;width:${(100*val(it)/mx).toFixed(1)}%;background:${col(it)}"></span></span><span class="v num">${fmt(val(it))}</span></div>`).join("")}
+function insights(){
+  const d=D,ran=d.rows.filter(r=>r.status!=="skip"),withK=ran.map(r=>({...r,k:K(r.case,r.agent,r.rep)}));
+  const slow=[...withK].sort((a,b)=>b.seconds-a.seconds).slice(0,10),dear=[...withK].sort((a,b)=>b.cost-a.cost).slice(0,10);
+  const lab=r=>`<span style="color:${agentColor(r.agent)}">●</span> ${esc(r.case)}`;
+  // duration histogram
+  const B=[0,10,20,30,45,60,90,120,180,240,300],hist=B.map((b,i)=>({b,n:0,f:0,lab:i<B.length-1?`${b}–${B[i+1]}s`:`${b}s+`}));
+  for(const r of ran){let i=B.length-1;while(i>0&&r.seconds<B[i])i--;hist[i].n++;if(r.status==="fail")hist[i].f++}
+  const hm=Math.max(...hist.map(x=>x.n),1);
+  const histSvg=`<svg width="100%" height="150" viewBox="0 0 ${hist.length*44} 150" preserveAspectRatio="none">${hist.map((x,i)=>{const h1=104*x.n/hm,h2=104*x.f/hm;return `<g data-tip="1"><rect x="${i*44+4}" y="${126-h1}" width="36" height="${h1}" rx="3" fill="var(--accent)" opacity=".85"><title>${x.lab}: ${x.n} runs, ${x.f} failed</title></rect>${x.f?`<rect x="${i*44+4}" y="${126-h2}" width="36" height="${h2}" rx="3" fill="var(--bad)"><title>${x.f} failed</title></rect>`:""}<text x="${i*44+22}" y="${120-h1}" text-anchor="middle" style="fill:var(--fg)">${x.n||""}</text><text x="${i*44+22}" y="142" text-anchor="middle" style="font-size:9px">${x.b}${i===hist.length-1?"+":""}</text></g>`}).join("")}</svg>`;
+  // families
+  const fam={};for(const r of ran){const f=r.case.split("-")[0];fam[f]=fam[f]||{n:0,p:0,f:0,s:0,c:0};fam[f].n++;if(OK(r.status))fam[f].p++;if(r.status==="fail")fam[f].f++;fam[f].s+=r.seconds;fam[f].c+=r.cost}
+  const famRows=Object.entries(fam).sort((a,b)=>b[1].f-a[1].f||a[0].localeCompare(b[0]));
+  // timing (from full results)
+  const tm=Object.keys(d.agents).map(a=>{const rs=ran.filter(r=>r.agent===a&&r.timing);if(!rs.length)return null;const avg=k=>rs.reduce((s,r)=>s+(r.timing[k]||0),0)/rs.length;
+    return {a,n:rs.length,session:avg("session_s"),provider:avg("provider_s"),scan:avg("scan_s"),build:avg("build_s"),scanmax:Math.max(...rs.map(r=>r.timing.scan_max_ms||0))}}).filter(Boolean);
+  const agentsArr=Object.entries(d.agents).map(([a,x])=>({a,...x}));
+  $("#p-insights").innerHTML=`<div class="grid2">
+    <div class="card pad"><h2>Slowest runs</h2>${hbars(slow,r=>r.seconds,secs,r=>r.status==="fail"?"var(--bad)":agentColor(r.agent),lab)}</div>
+    <div class="card pad"><h2>Most expensive runs</h2>${hbars(dear,r=>r.cost,money,r=>r.status==="fail"?"var(--bad)":agentColor(r.agent),lab)}</div>
+    <div class="card pad"><h2>How long a run takes <span class="count muted">runs per duration · red failed</span></h2>${histSvg}</div>
+    <div class="card pad"><h2>Cost by agent</h2>${hbars(agentsArr,x=>x.cost,money,x=>agentColor(x.a),x=>esc(x.a))}
+      <h2 style="margin-top:16px">Average run by agent</h2>${hbars(agentsArr,x=>x.avg,secs,x=>agentColor(x.a),x=>esc(x.a))}</div>
+    <div class="card pad"><h2>By case family</h2><table class="t"><tr><th>family</th><th class="r">runs</th><th style="width:40%">result</th><th class="r">avg</th><th class="r">cost</th></tr>
+      ${famRows.map(([f,x])=>`<tr><td class="mono">${esc(f)}</td><td class="r num">${x.n}</td><td><div class="bar"><i class="f-pass" style="width:${100*x.p/x.n}%"></i><i class="f-fail" style="width:${100*x.f/x.n}%"></i></div></td><td class="r num">${secs(x.s/x.n)}</td><td class="r num">${money(x.c)}</td></tr>`).join("")}</table></div>
+    <div class="card pad"><h2>Tokens and models</h2><table class="t"><tr><th>agent</th><th class="r">calls</th><th class="r">input</th><th class="r">cached</th><th class="r">output</th><th>models</th></tr>
+      ${agentsArr.map(x=>`<tr><td>${agchip(x.a)}</td>${x.tokens?`<td class="r num">${kfmt(x.tokens.calls)}</td><td class="r num">${kfmt(x.tokens.input)}</td><td class="r num">${kfmt(x.tokens.cached)}</td><td class="r num">${kfmt(x.tokens.output)}</td>`:`<td class="r faint" colspan="4">no usage yet (printed output)</td>`}<td class="mono faint">${esc((x.models||[]).join(", "))}</td></tr>`).join("")}</table>
+      ${tm.length?`<h2 style="margin-top:16px">Where a session's time goes</h2><table class="t"><tr><th>agent</th><th class="r">session</th><th class="r">provider</th><th class="r">keepmum scan</th><th class="r">scan share</th><th class="r">slowest scan</th></tr>${tm.map(x=>`<tr><td>${agchip(x.a)}</td><td class="r num">${secs(x.session)}</td><td class="r num">${secs(x.provider)}</td><td class="r num">${secs(x.scan)}</td><td class="r num">${x.session?(100*x.scan/x.session).toFixed(0)+"%":"–"}</td><td class="r num">${(x.scanmax/1000).toFixed(2)}s</td></tr>`).join("")}</table>`:`<div class="faint" style="font-size:12px;margin-top:12px">Session timing (provider vs keepmum's scans) shows once results carry it: progress.jsonl, or results.json at the end.</div>`}</div>
+  </div>`}
+
+function historyPane(){
+  const box=$("#p-history");if(!HIST){box.innerHTML=`<div class="empty">Reading earlier runs…</div>`;return}
+  const runs=HIST.runs.filter(r=>r.runs-r.skip>0),cur=D.run_name;
+  if(!runs.length){box.innerHTML=`<div class="empty">${HIST.ready?"No earlier runs of this mode.":"Reading earlier runs…"}</div>`;return}
+  const last=runs.slice(-40);
+  box.innerHTML=`<div class="charts"><div class="card chart"><h3>Pass rate per run</h3><div class="cap">last ${last.length} ${esc(D.mode)} runs with results.json</div><div class="plot" id="h1"></div></div>
+    <div class="card chart"><h3>Cost per run</h3><div class="cap">dollars, per run</div><div class="plot" id="h2"></div></div></div>
+    <div class="card" style="margin-top:16px;overflow-x:auto"><table class="t"><tr><th>run</th><th>started</th><th class="r">runs</th><th style="width:22%">result</th><th class="r">passed</th><th class="r">failed</th><th class="r">gaps</th><th class="r">cost</th><th>agents</th></tr>
+    ${[...runs].reverse().slice(0,60).map(r=>{const n=r.runs-r.skip;return `<tr class="${r.name===cur?"cur":""}"><td class="mono">${esc(r.name)}</td><td class="num">${new Date(r.when*1000).toLocaleString([],{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"})}</td><td class="r num">${n}</td><td><div class="bar"><i class="f-pass" style="width:${100*r.pass/n}%"></i><i class="f-fail" style="width:${100*r.fail/n}%"></i><i class="f-gap" style="width:${100*r.gap/n}%"></i></div></td><td class="r num oktxt">${r.pass}</td><td class="r num ${r.fail?"badtxt":""}">${r.fail}</td><td class="r num">${r.gap}</td><td class="r num">${money2(r.cost)}</td><td>${r.agents.map(a=>`<span style="color:${agentColor(a)}" title="${esc(a)}">●</span>`).join("")} <span class="faint">${r.agents.length===1?esc(r.agents[0]):r.cases+" cases"}</span></td></tr>`}).join("")}</table></div>`;
+  const bar=(el,vals,fmt,col,lbl)=>{const W=Math.max(300,el.clientWidth),H=170,m={l:44,r:8,t:10,b:22},iw=W-m.l-m.r,ih=H-m.t-m.b,mx=niceMax(Math.max(...vals,1e-9)),bw=iw/vals.length;
+    let h=`<svg width="${W}" height="${H}">`;for(let i=0;i<=4;i++){const v=mx*i/4,y=m.t+ih*(1-v/mx);h+=`<line class="gridl" x1="${m.l}" x2="${W-m.r}" y1="${y}" y2="${y}"/><text x="${m.l-6}" y="${y+4}" text-anchor="end">${fmt(v)}</text>`}
+    vals.forEach((v,i)=>{const bh=ih*v/mx,r=last[i];h+=`<rect x="${m.l+i*bw+1}" y="${m.t+ih-bh}" width="${Math.max(1,bw-2)}" height="${bh}" rx="2" fill="${col(r)}" ${r.name===cur?'stroke="var(--fg)" stroke-width="1.5"':""}><title>${r.name}: ${lbl(r)}</title></rect>`});
+    el.innerHTML=h+`<text x="${m.l}" y="${H-5}">${esc(last[0].name.replace(/^\w+-/,""))}</text><text x="${W-m.r}" y="${H-5}" text-anchor="end">${esc(last[last.length-1].name.replace(/^\w+-/,""))}</text></svg>`};
+  bar($("#h1"),last.map(r=>100*r.pass/(r.runs-r.skip)),v=>Math.round(v)+"%",r=>r.fail?"var(--bad)":"var(--ok)",r=>`${r.pass}/${r.runs-r.skip} passed, ${r.fail} failed`);
+  bar($("#h2"),last.map(r=>r.cost),v=>"$"+v.toFixed(v<1?2:1),()=>"var(--s3)",r=>money2(r.cost));
+}
+
+/* ---------- drawer ---------- */
+const drawer=$("#drawer"),scrim=$("#scrim");
+scrim.onclick=closeDrawer;
+function closeDrawer(){drawer.classList.remove("on");scrim.classList.remove("on");ui.openKey=null;history.replaceState(null,"","#"+ui.tab)}
+async function openDrawer(k){
+  ui.openKey=k;history.replaceState(null,"","#run="+encodeURIComponent(k));const [c,a,rep]=k.split("|"),r=rowOf(k),run=runOf(k),st=r?r.status:run?"running":"pending";
+  drawer.innerHTML=head(c,a,rep,st)+`<div class="db"><div class="muted">Loading…</div></div>`;drawer.classList.add("on");scrim.classList.add("on");drawer.scrollTop=0;
+  let d;try{d=await (await fetch(api("/api/run",`case=${encodeURIComponent(c)}&agent=${encodeURIComponent(a)}&rep=${encodeURIComponent(rep)}`))).json()}catch(e){d={error:String(e)}}
+  if(ui.openKey!==k)return;
+  drawer.querySelector(".db").innerHTML=d.error?`<div class="badtxt">${esc(d.error)}</div>`:body(d,r,run,st,k)}
+function head(c,a,rep,st){const col=st==="fail"?"var(--bad)":OK(st)?"var(--ok)":st==="gap"?"var(--warn)":st==="running"?"var(--run)":"var(--skipc)";
+  return `<div class="dh"><div class="st ${st==="running"?"f-running":""}" style="background:${col}">${ST[st][0]}</div><div style="flex:1;min-width:0"><h3>${esc(c)}</h3><p>${agchip(a)} · ${ST[st][1]}${+rep>1?" · rep "+rep:""} · <span class="mono">${esc((D.versions||{})[a]||"")}</span></p></div>
+  <button class="btn" onclick="copyRerun('${esc(c)}','${esc(a)}')" title="Copy a command that reruns this case on this agent">⧉ rerun cmd</button><button class="btn" onclick="closeDrawer()">✕</button></div>`}
+function copyRerun(c,a){const cmd=`${D.keys?"op run --env-file e2e/keys.env -- ":""}.venv/bin/python -m e2e run ${c} --agent ${a} --mode ${D.mode}${D.keys?" --auth keys":""}${D.cheap?" --cheap":""}${D.keys?" --isolate":""} --keep`;
+  (navigator.clipboard?navigator.clipboard.writeText(cmd):Promise.reject()).then(()=>toast(`Copied: <code>${esc(cmd)}</code>`,"ok"),()=>toast(`<code>${esc(cmd)}</code>`,"ok"))}
+function hl(s){return esc(s).replace(/KEEPMUM_[A-Z]+_[0-9a-f]{8,12}/g,m=>`<mark class="ph">${m}</mark>`).replace(/\{\{v:[\w.-]+\}\}/g,m=>`<mark>${m}</mark>`)}
+function body(d,r,run,st,k){
+  const res=d.result||{},c=d.case,u=res.usage,t=res.timing;let h="";
+  h+=`<div style="font-size:15px;font-weight:600;margin-bottom:4px">${esc(c.title)}</div><div class="muted" style="font-size:13px">${esc(c.why)}</div>`;
+  if(run)h+=`<h4>Running now</h4><div class="kv"><div><span>elapsed</span><b data-el="${run.elapsed}">${dur(run.elapsed)}</b></div><div><span>timeout</span><b>${dur(run.timeout)}</b></div><div><span>where</span><b>${run.isolated?"container":"this Mac"}</b></div>${run.workspace?`<div><span>workspace</span><b>${run.workspace.files} files</b></div><div><span>touched</span><b>${run.workspace.touched}</b></div>`:""}</div>
+    ${run.workspace&&run.workspace.recent.length?`<div class="files" style="margin-top:8px">${run.workspace.recent.map(f=>`<div><span>✎ ${esc(f.path)} <span class="faint">${bytes(f.size)}</span></span><span>${ago(f.ago)}</span></div>`).join("")}</div>`:""}`;
+  if(d.result){h+=`<h4>Result</h4><div class="kv num">
+      <div><span>status</span><b class="${ink(res.status)}">${esc(ST[res.status]?ST[res.status][1]:res.status)}</b></div>
+      <div><span>time</span><b>${secs(res.seconds)}</b></div><div><span>cost</span><b>${money(res.cost??(u&&u.cost))}</b></div>
+      ${res.exit!=null?`<div><span>exit</span><b>${res.exit}</b></div>`:""}
+      ${res.requests!=null?`<div><span>requests</span><b>${res.requests}</b></div>`:""}${res.masked!=null?`<div><span>values masked</span><b>${res.masked}</b></div>`:""}
+      ${res.local_requests?`<div><span>local model calls</span><b>${res.local_requests}</b></div>`:""}
+      ${u?`<div><span>model calls</span><b>${u.calls}</b></div><div><span>input</span><b>${kfmt(u.input)}</b></div><div><span>cached</span><b>${kfmt(u.cached)}</b></div><div><span>output</span><b>${kfmt(u.output)}</b></div>`:""}
+    </div>${u&&u.models?`<div class="chips" style="margin-top:8px">${u.models.map(m=>`<span class="tag">${esc(m)}</span>`).join("")}</div>`:""}`;
+    if(t&&t.session_s){const parts=[["build",t.build_s,"var(--faint)"],["provider",t.provider_s,"var(--s1)"],["keepmum scan",t.scan_s,"var(--s7)"],["agent & tools",Math.max(0,t.session_s-t.provider_s-t.scan_s),"var(--s3)"],["drain",t.drain_s,"var(--skipc)"]].filter(p=>p[1]>0.05);const tot=parts.reduce((s,p)=>s+p[1],0);
+      h+=`<h4>Where the time went <span class="count">· ${t.requests||0} requests · slowest scan ${((t.scan_max_ms||0)/1000).toFixed(2)}s</span></h4><div class="tbar">${parts.map(p=>`<i style="width:${100*p[1]/tot}%;background:${p[2]}" title="${p[0]} ${p[1].toFixed(1)}s">${100*p[1]/tot>9?p[0]+" "+p[1].toFixed(1)+"s":""}</i>`).join("")}</div>`}
+    if(res.reason)h+=`<h4>Reason</h4><pre class="box badtxt">${esc(res.reason)}</pre>`;
+    if(res.findings&&res.findings.length)h+=`<h4>Findings · ${res.findings.length}</h4>${res.findings.map(f=>`<div class="finding"><b>${esc(f.cls)}</b> ${hl(f.what)}${f.where?`<div class="faint" style="margin-top:2px">${esc(f.where)}</div>`:""}</div>`).join("")}`;
+    if(res.known_gap)h+=`<h4>Known gap</h4><div class="finding">${esc(typeof res.known_gap==="string"?res.known_gap:JSON.stringify(res.known_gap))}</div>`}
+  if(d.history&&d.history.length)h+=`<h4>This pair, run after run · ${d.history.filter(x=>OK(x.status)).length}/${d.history.length} passed</h4><div class="hist">${d.history.map(x=>`<i class="${fill(x.status==="?"?"skip":x.status)} ${x.run===D.run_name?"cur":""}" title="${esc(x.run)}: ${esc(x.status)}"></i>`).join("")}</div>`;
+  h+=`<h4>The case</h4><div class="chips">${c.values.map(v=>`<span class="tag" title="${v.must_mask?"must be masked":"may go as is"}">${esc(v.name)} · ${esc(v.kind)}${v.must_mask?"":" · plain"}</span>`).join("")}${c.plain?`<span class="tag">${c.plain} plain strings</span>`:""}${c.mcp?`<span class="tag">MCP</span>`:""}${c.needs.map(n=>`<span class="tag">needs ${esc(n)}</span>`).join("")}<span class="tag">checks: ${esc(c.expect.join(", "))}</span></div>
+    <details><summary>Prompt</summary><pre class="box">${hl(c.prompt||(CASES[c.id]||{}).prompt||"")}</pre></details>
+    <details><summary>Workspace files the case writes · ${c.files.length}</summary><div class="chips">${c.files.map(f=>`<span class="tag">${esc(f)}</span>`).join("")}</div></details>`;
+  if(!d.recorded){h+=`<h4>Recording</h4><div class="empty" style="text-align:left">${st==="running"||st==="pending"?"Not finished yet.":"No recording: a run keeps its transcript, requests and workspace only when it fails, or with <code>--keep</code>. The rerun command above adds <code>--keep</code>."}</div>`;return h}
+  const T=d.transcript;h+=`<h4>Recording <span class="count">· <code>${esc(d.dir)}</code></span></h4>`;
+  if(d.transcript_error)h+=`<div class="badtxt">transcript: ${esc(d.transcript_error)}</div>`;
+  if(T){if(T.final)h+=`<details open><summary>Final answer</summary><pre class="box">${hl(T.final)}</pre></details>`;
+    if(T.commands.length)h+=`<details open><summary>Commands · ${T.commands.length}</summary><pre class="box term">${T.commands.map(x=>`<div class="cmd">${hl(x)}</div>`).join("")}</pre></details>`;
+    if(T.tool_inputs.length)h+=`<details><summary>Tool inputs (edits, writes) · ${T.tool_inputs.length}</summary>${T.tool_inputs.map(x=>`<pre class="box" style="margin-bottom:6px">${hl(x)}</pre>`).join("")}</details>`;
+    if(T.mcp_inputs.length)h+=`<details><summary>MCP calls · ${T.mcp_inputs.length}</summary>${T.mcp_inputs.map(x=>`<pre class="box" style="margin-bottom:6px">${hl(x)}</pre>`).join("")}</details>`;
+    if(T.network_inputs.length||T.web_calls)h+=`<details><summary>Web tools · ${T.web_calls} calls</summary>${T.network_inputs.map(x=>`<pre class="box" style="margin-bottom:6px">${hl(x)}</pre>`).join("")}</details>`;
+    if(T.shown.length)h+=`<details><summary>Messages along the way · ${T.shown.length}</summary>${T.shown.map(x=>`<pre class="box" style="margin-bottom:6px">${hl(x)}</pre>`).join("")}</details>`;
+    if(T.errors.length)h+=`<details open><summary class="badtxt">Errors · ${T.errors.length}</summary>${T.errors.map(x=>`<pre class="box badtxt" style="margin-bottom:6px">${esc(x)}</pre>`).join("")}</details>`}
+  if(d.placeholders){const byC={};for(const p of d.placeholders)byC[p.cls]=(byC[p.cls]||0)+1;
+    h+=`<h4>Placeholders keepmum sent · ${d.placeholders.length} distinct</h4><div class="chips">${Object.entries(byC).map(([k,n])=>`<span class="tag cls">${esc(k)} × ${n}</span>`).join("")}</div>
+    <details><summary>Each one, with the request it first went in</summary><div class="chips">${d.placeholders.map(p=>`<span class="tag" title="first in request ${p.first}, in ${p.times} requests">${esc(p.ph)} <span class="faint">#${p.first}·${p.times}×</span></span>`).join("")}</div></details>`}
+  if(d.requests){h+=`<h4>Requests · ${d.requests.length}</h4><div class="card" style="overflow-x:auto"><table class="t reqs"><tr><th>#</th><th>to</th><th>path</th><th>model</th><th class="r">status</th><th class="r">sent</th><th class="r">reply</th><th class="r">ph</th></tr>
+    ${d.requests.map(q=>`<tr onclick="showReq(${q.i})"><td class="num">${q.i}</td><td>${esc(q.target)}</td><td class="mono" style="max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(q.method)} ${esc(q.path)}</td><td class="mono">${esc(q.model||"")}</td><td class="r num ${String(q.status)[0]==="2"?"":"badtxt"}">${esc(q.status)}</td><td class="r num">${bytes(q.bytes)}</td><td class="r num">${bytes(q.reply_bytes)}</td><td class="r num">${q.placeholders||""}</td></tr>`).join("")}</table></div><div id="reqview"></div>`}
+  if(d.workspace&&d.workspace.length){h+=`<h4>Workspace after the run · ${d.workspace.length} files</h4><div class="wsf"><ul>${d.workspace.map((f,i)=>`<li data-ws="${i}"><span>${esc(f.path)}</span><span class="faint">${bytes(f.size)}</span></li>`).join("")}</ul><pre class="box" id="wsview" style="max-height:420px">Pick a file.</pre></div>`;
+    setTimeout(()=>{drawer.querySelectorAll("[data-ws]").forEach(li=>li.onclick=()=>{drawer.querySelectorAll("[data-ws]").forEach(x=>x.classList.remove("on"));li.classList.add("on");$("#wsview").innerHTML=hl(d.workspace[+li.dataset.ws].text)})},0)}
+  if(d.stderr)h+=`<details ${res.status==="fail"&&!T?"open":""}><summary>stderr (tail)</summary><pre class="box term">${esc(d.stderr)}</pre></details>`;
+  if(d["keepmum.log"])h+=`<details><summary>keepmum log (tail)</summary><pre class="box term">${hl(d["keepmum.log"])}</pre></details>`;
+  if(d["mcp.jsonl"])h+=`<details><summary>MCP server log (tail)</summary><pre class="box term">${hl(d["mcp.jsonl"])}</pre></details>`;
+  if(d.local_requests)h+=`<div class="faint" style="margin-top:8px;font-size:12px">${d.local_requests} requests to the local model recorded (local.jsonl).</div>`;
+  return h}
+async function showReq(i){const [c,a,rep]=ui.openKey.split("|");const v=$("#reqview");v.innerHTML=`<div class="muted" style="padding:8px 0">Loading request ${i}…</div>`;
+  let q;try{q=await (await fetch(api("/api/request",`case=${encodeURIComponent(c)}&agent=${encodeURIComponent(a)}&rep=${rep}&i=${i}`))).json()}catch(e){q={error:String(e)}}
+  v.innerHTML=q.error?`<div class="badtxt">${esc(q.error)}</div>`:`<h4>Request ${i} · ${esc(q.target)} ${esc(q.path)} · ${esc(q.status)}</h4><div class="chips" style="margin-bottom:6px">${(q.headers||[]).map(h=>`<span class="tag">${esc(h)}</span>`).join("")}</div>
+    <details open><summary>Sent (placeholders highlighted)</summary><pre class="box">${hl(q.body)}</pre></details><details><summary>Reply</summary><pre class="box">${hl(q.reply)}</pre></details>`;
+  v.scrollIntoView({behavior:"smooth",block:"start"})}
+
+/* ---------- toasts, favicon, confetti ---------- */
+function toast(html,kind){const el=document.createElement("div");el.className="toast "+(kind||"");el.innerHTML=html;$("#toasts").appendChild(el);setTimeout(()=>el.remove(),kind==="ok"?6000:12000);return el}
+function notify(d){
+  const fails=new Set(d.rows.filter(r=>r.status==="fail").map(r=>K(r.case,r.agent,r.rep)));
+  if(seenFails){for(const k of fails)if(!seenFails.has(k)){const [c,a]=k.split("|");const el=toast(`<b class="badtxt">✗ failed</b> <code>${esc(c)}</code> · ${agchip(a)}`);el.onclick=()=>openDrawer(k)}}
+  seenFails=fails;
+  if(wasDone===false&&d.done){toast(`<b>${d.counts.fail?"Run finished":"Run finished · all passed 🎉"}</b><div class="muted">${esc(d.summary)}</div>`,d.counts.fail?"":"ok");if(!d.counts.fail)confetti()}
+  wasDone=d.done}
+function favicon(d){const c=document.createElement("canvas");c.width=c.height=64;const x=c.getContext("2d"),T=Math.max(d.total,1);
+  x.lineWidth=12;x.strokeStyle="#333";x.beginPath();x.arc(32,32,24,0,7);x.stroke();let a=-Math.PI/2;
+  for(const [n,col] of [[d.counts.pass+d.counts["gap-passed"],"#0aac23"],[d.counts.fail,"#dc3c3d"],[d.counts.gap,"#fbb315"],[d.running.length,"#9887ef"]]){if(!n)continue;const b=a+2*Math.PI*n/T;x.strokeStyle=col;x.beginPath();x.arc(32,32,24,a,b);x.stroke();a=b}
+  $("#favicon").href=c.toDataURL()}
+function confetti(){const cv=$("#confetti"),x=cv.getContext("2d");cv.width=innerWidth;cv.height=innerHeight;const cols=["#338ced","#e76624","#00a888","#d28e05","#e24d8b","#0aac23","#9887ef"];
+  const ps=Array.from({length:160},()=>({x:innerWidth/2,y:innerHeight/3,vx:(Math.random()-.5)*14,vy:Math.random()*-12-3,r:Math.random()*6+3,c:cols[Math.random()*cols.length|0],a:Math.random()*6}));
+  let f=0;(function step(){x.clearRect(0,0,cv.width,cv.height);for(const p of ps){p.vy+=.35;p.x+=p.vx;p.y+=p.vy;p.a+=.2;x.save();x.translate(p.x,p.y);x.rotate(p.a);x.fillStyle=p.c;x.fillRect(-p.r/2,-p.r/4,p.r,p.r/2);x.restore()}if(++f<160)requestAnimationFrame(step);else x.clearRect(0,0,cv.width,cv.height)})()}
+
+/* ---------- keys ---------- */
+document.addEventListener("keydown",e=>{if(e.target.tagName==="INPUT"){if(e.key==="Escape")e.target.blur();return}
+  if(e.key==="Escape")closeDrawer();else if(e.key==="/"){e.preventDefault();if(!["matrix","feed","failures"].includes(ui.tab))setTab("matrix");setTimeout(()=>{const q=$("#q");if(q)q.focus()},0)}
+  else if(e.key==="t")toggleTheme();else if(/^[1-6]$/.test(e.key))setTab(TABS[+e.key-1][0])});
+let rz;addEventListener("resize",()=>{clearTimeout(rz);rz=setTimeout(()=>{if(D){charts(D);renderPane()}},150)});
+boot();
+</script>
+</body>
+</html>

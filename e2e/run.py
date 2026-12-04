@@ -456,21 +456,40 @@ def _line(r: dict) -> str:
 
 def uses_models(case) -> bool:
     """Whether a run uses a model on this Mac (a check's, the local model's or the Privacy Filter):
-    such runs go one at a time, in this runner and across runners (a lock file)."""
+    such runs take a model slot, `--model-jobs` of them, in this runner and across runners (lock files).
+    Each run starts its own model servers on free ports, in a HOME of its own: slots only bound the
+    memory and the GPU they share."""
     return bool({"injection", "harm", "local"} & set(case.needs)) or bool(case.model)
+
+
+MODEL_SLOTS = 1  # --model-jobs: set in each worker process (_job)
 
 
 @contextlib.contextmanager
 def _models_lock(case):
+    """One of MODEL_SLOTS lock files for a run that uses a model: slot 0 is the lock a runner from
+    before --model-jobs took, so runners side by side share the slots they have in common."""
     if not uses_models(case):
         yield
         return
     import fcntl
 
     RESULTS.mkdir(parents=True, exist_ok=True)
-    with open(RESULTS / ".models.lock", "w") as f:
-        fcntl.flock(f, fcntl.LOCK_EX)
-        yield
+    names = [".models.lock"] + [f".models.{i}.lock" for i in range(1, MODEL_SLOTS)]
+    while True:
+        for name in names:
+            f = open(RESULTS / name, "w")
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                f.close()
+                continue
+            try:
+                yield
+            finally:
+                f.close()
+            return
+        time.sleep(0.5)
 
 
 def _run(case, agent, mode: str, rep: int, model, extra, keep, keep_all: bool = True) -> dict:
@@ -483,10 +502,14 @@ def _run(case, agent, mode: str, rep: int, model, extra, keep, keep_all: bool = 
             {"cls": "health", "what": f"harness error: {type(e).__name__}: {e}", "where": "e2e"}]}
 
 
-def _job(case_id: str, agent_name: str, mode: str, rep: int, model, extra, keep, keep_all: bool, auth: dict) -> dict:
+def _job(case_id: str, agent_name: str, mode: str, rep: int, model, extra, keep, keep_all: bool, auth: dict,
+         model_slots: int = 1) -> dict:
     """A run in a worker process of its own (`--jobs`): run_one moves HOME, which is process-wide."""
     from . import agents as agents_mod
     from .case import all_cases
+
+    global MODEL_SLOTS
+    MODEL_SLOTS = model_slots
 
     _environment()
     agents_mod.AUTH.update(auth)
@@ -494,28 +517,37 @@ def _job(case_id: str, agent_name: str, mode: str, rep: int, model, extra, keep,
     return _run(case, agents_mod.AGENTS[agent_name], mode, rep, model, extra, keep, keep_all)
 
 
+def agent_once(args, case, agent) -> bool:
+    """Live, an agent on this Mac runs once at a time: its login (a token it refreshes, a session
+    list) is the user's own. In a container (--isolate, live on keys only) it has a HOME of its own,
+    and runs in as many as there are slots."""
+    return args.mode == "live" and not (args.isolate or agent.name in case.isolate)
+
+
 def _parallel(jobs: list, args, keep, auth: dict, report) -> None:
-    """Runs jobs in `args.jobs` worker processes. Runs that use a model go one at a time. Live, an
-    agent runs once at a time: its login (a token it refreshes, a session list) is the user's own."""
+    """Runs jobs in `args.jobs` worker processes, `args.model_jobs` of them at most using a model on
+    this Mac (uses_models), and an agent on this Mac once at a time live (agent_once)."""
     import multiprocessing
     from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 
     pending, running = list(jobs), {}
     with ProcessPoolExecutor(max_workers=args.jobs, mp_context=multiprocessing.get_context("spawn")) as pool:
         while pending or running:
-            agents_busy = {j[1].name for j in running.values()}
-            models_busy = any(uses_models(j[0]) for j in running.values())
+            agents_busy = {j[1].name for j in running.values() if agent_once(args, j[0], j[1])}
+            models_busy = sum(uses_models(j[0]) for j in running.values())
             for job in list(pending):
                 if len(running) >= args.jobs:
                     break
                 case, agent, rep = job
-                if (args.mode == "live" and agent.name in agents_busy) or (uses_models(case) and models_busy):
+                if (agent_once(args, case, agent) and agent.name in agents_busy) or (
+                        uses_models(case) and models_busy >= args.model_jobs):
                     continue
                 pending.remove(job)
-                agents_busy.add(agent.name)
-                models_busy = models_busy or uses_models(case)
+                if agent_once(args, case, agent):
+                    agents_busy.add(agent.name)
+                models_busy += uses_models(case)
                 running[pool.submit(_job, case.id, agent.name, args.mode, rep, args.model, args.agent_arg, keep,
-                                    args.keep, auth)] = job
+                                    args.keep, auth, args.model_jobs)] = job
             done, _ = wait(running, return_when=FIRST_COMPLETED)
             for f in done:
                 report(running.pop(f), f.result())
@@ -544,8 +576,12 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--agent-arg", action="append", default=[], help="extra argument for the agent, repeatable")
     r.add_argument("--keep", action="store_true", help="keep transcripts and requests (values shown as {{v:name}})")
     r.add_argument("-j", "--jobs", type=int, default=1,
-                   help="runs at once, each in a process of its own; runs that use a model on this Mac still go one "
-                        "at a time, and live, each agent runs once at a time (default 1)")
+                   help="runs at once, each in a process of its own; runs that use a model on this Mac take a model "
+                        "slot (--model-jobs), and live on this Mac each agent runs once at a time; in containers "
+                        "(--isolate) an agent runs in several at once (default 1)")
+    r.add_argument("--model-jobs", type=int, default=None, metavar="N",
+                   help="with -j: runs that use a model on this Mac at once (the checks' models, the Privacy Filter, "
+                        "the local model), each with model servers of its own (default: -j, at most 3)")
     r.add_argument("--isolate", action="store_true",
                    help="every agent in a Docker container of its own (e2e/isolate.py): Codex, Claude Code, pi and "
                         "opencode; live, with --auth keys only. Linux builds of the agents, run on Linux")
@@ -560,6 +596,8 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--check-tools", action="store_true",
                    help="fail on a tool an agent offers that e2e/tools.toml does not list (scripted mode)")
     args = p.parse_args(argv)
+    if args.cmd == "run" and args.model_jobs is None:
+        args.model_jobs = min(args.jobs, 3)
     _environment()
     cases = all_cases(getattr(args, "cases", None))
     if args.cmd == "list":
@@ -594,9 +632,11 @@ def main(argv: list[str] | None = None) -> int:
         agents_mod.AUTH.update(trace=args.trace)
     model_ok = None
     results, jobs = [], []
-    how = (f" ({'API keys' + (', DeepSeek' if args.provider else '') + (', cheapest models' if args.cheap else '')})"
-           if args.mode == "live" and args.auth == "keys" else "")
-    print(f"keepmum e2e, {args.mode}{how}: " + ", ".join(f"{a.name} {a.version()}" for a in agents if a.available()))
+    how = (f" ({'API keys' + (', DeepSeek' if args.provider else '') + (', cheapest models' if args.cheap else '')}"
+           f"{', model ' + args.model if args.model else ''})" if args.mode == "live" and args.auth == "keys" else "")
+    head = f"keepmum e2e, {args.mode}{how}: " + ", ".join(f"{a.name} {a.version()}" for a in agents if a.available())
+    print(head)
+    started = time.time()
     for case in cases:
         for agent in agents:
             base = {"case": case.id, "agent": agent.name, "mode": args.mode, "rep": 0}
@@ -634,9 +674,22 @@ def main(argv: list[str] | None = None) -> int:
                 continue
             jobs.extend((case, agent, rep) for rep in range(1, args.repeat + 1))
     order = {(c.id, a.name, rep): i for i, (c, a, rep) in enumerate(jobs)}
+    # progress.jsonl: the plan, then each result as it lands, then the summary (python -m e2e.dash).
+    out.mkdir(parents=True, exist_ok=True)
+    progress = (out / "progress.jsonl").open("a", buffering=1)
+
+    def note(entry: dict) -> None:
+        progress.write(json.dumps(entry, ensure_ascii=False) + "\n")
+
+    note({"plan": [{"case": c.id, "agent": a.name, "rep": rep, "models": uses_models(c)} for c, a, rep in jobs],
+          "head": head, "started": started, "jobs": args.jobs, "model_jobs": args.model_jobs,
+          "agent_once": any(agent_once(args, c, a) for c, a, _ in jobs)})
+    for r in results:  # the skips
+        note({"result": r, "at": started})
 
     def report(job, res: dict) -> None:
         results.append({**res, "_order": order[(job[0].id, job[1].name, job[2])]})
+        note({"result": {k: v for k, v in res.items() if k != "values"}, "at": time.time()})
         print(_line(res), flush=True)
 
     watcher = isolate.watch_start() if args.watch else None
@@ -674,9 +727,11 @@ def main(argv: list[str] | None = None) -> int:
             failed.append({"tools": tools_report["new"]})
     if args.mode == "live":
         print("\n" + cost_report(results).strip())
-    print(f"\n{counts['pass']} passed, {counts['fail']} failed, {counts['gap']} known gaps still open, "
-          f"{counts['gap-passed']} known gaps now passing (remove their known_gap), {counts['skip']} skipped"
-          f"  ->  {out / 'summary.md'}")
+    line = (f"{counts['pass']} passed, {counts['fail']} failed, {counts['gap']} known gaps still open, "
+            f"{counts['gap-passed']} known gaps now passing (remove their known_gap), {counts['skip']} skipped")
+    note({"summary": line, "at": time.time()})
+    progress.close()
+    print(f"\n{line}  ->  {out / 'summary.md'}")
     return 1 if failed else 0
 
 
