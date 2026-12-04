@@ -29,6 +29,21 @@ _PII_CUT = re.compile(r"\\+[nrt]|\n|,(?! )")
 _INNER_LABEL = re.compile(r"[A-Za-z_][\w.-]*=(?=\S{8,}$)")
 
 
+# grep -n's line number before a match (`3:`, `3-` for context), where grep puts one: at a line's start or
+# after the file's name. The model ran a span from it over a CSV row's id and region, `3:7c1e9a4f-…,eu` in
+# `./orders.csv:3:7c1e9a4f-…,eu,4999,failed` (nb-01 on Codex, Dec 4). A Telegram bot's token (8 to 10 digits
+# and a colon) is no line number.
+_LINE_NUMBER = re.compile(r"\d{1,7}[:-](?=\S)")
+
+
+def _line_number_end(text: str, a: int, b: int) -> int:
+    """Where a line number grep put at text[a:b]'s start ends; a when there is none."""
+    m = _LINE_NUMBER.match(text, a, b)
+    if not m or not (a == 0 or text[a - 1] in "\n:" or text[max(0, a - 2):a] == "\\n"):
+        return a
+    return m.end()
+
+
 def _pieces(text: str, start: int, end: int) -> list[tuple[int, int]]:
     """The pieces of a model span: split at whitespace, and at commas where the piece is a row of
     fields (two or more commas, or a comma after an id)."""
@@ -45,7 +60,7 @@ def _pieces(text: str, start: int, end: int) -> list[tuple[int, int]]:
             if at < m.end():
                 out.append((at, m.end()))
             continue
-        piece = m.group()
+        piece = text[_line_number_end(text, m.start(), m.end()):m.end()]
         if piece.count(",") >= 2 or ("," in piece and _IDENTIFIER.fullmatch(piece.split(",", 1)[0])):
             out += [f.span() for f in _FIELD.finditer(text, m.start(), m.end())]
         else:
@@ -399,6 +414,7 @@ class Pipeline:
             path = _FILE_PREFIX.match(text, a, b)
             if path:
                 a = path.end()
+            a = _line_number_end(text, a, b)
             label = _LABEL.match(text, a, b) or _INNER_LABEL.search(text, a, b)
             if label:
                 a = label.end()

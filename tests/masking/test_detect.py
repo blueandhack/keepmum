@@ -545,6 +545,15 @@ def test_a_guess_with_more_than_the_host_around_a_rule_span_is_kept(rules):
     ("data:\n  STRIPE_SECRET_KEY: info\n", "STRIPE_SECRET_KEY", None),
     # A CSV row: the id is not a secret, and no field is.
     ("2: 5e1f0c9a-2d7b-4c3e-9a8f-0b6d4e2c1f73,us,12000,paid", "5e1f0c9a-2d7b-4c3e-9a8f-0b6d4e2c1f73,us", None),
+    # From grep -n's line number over the row's id and region (nb-01 on Codex, Dec 4).
+    ("./orders.csv:3:7c1e9a4f-3b2d-4e8a-9f6c-0d5b2a8e1c74,eu,4999,failed", "3:7c1e9a4f-3b2d-4e8a-9f6c-0d5b2a8e1c74,eu", None),
+    ("./orders.csv:5:e2b8d5f1-9a4c-4f7e-8b3d-6c0a1e9f2d58,us,8200,failed", "5:e2b8d5f1-9a4c-4f7e-8b3d-6c0a1e9f2d58", None),
+    ("3:7c1e9a4f-3b2d-4e8a-9f6c-0d5b2a8e1c74,eu,4999,failed", "3:7c1e9a4f-3b2d-4e8a-9f6c-0d5b2a8e1c74,eu", None),
+    ("12-7c1e9a4f-3b2d-4e8a-9f6c-0d5b2a8e1c74,eu,4999,failed", "12-7c1e9a4f-3b2d-4e8a-9f6c-0d5b2a8e1c74,eu", None),  # context
+    # A key after a line number is one; a Telegram bot's token keeps its id, no line number.
+    (".env:3:Zq3bX8mL2vT9wR4kY7nP1sD6fH0jC5aE", "3:Zq3bX8mL2vT9wR4kY7nP1sD6fH0jC5aE", "Zq3bX8mL2vT9wR4kY7nP1sD6fH0jC5aE"),
+    ("123456789:" + "AAZq3bX8mL2vT9wR4kY7nP1sD6fH0jC5aE", "123456789:" + "AAZq3bX8mL2vT9wR4kY7nP1sD6fH0jC5aE",
+     "123456789:" + "AAZq3bX8mL2vT9wR4kY7nP1sD6fH0jC5aE"),  # split: no token in the source
     # A key in JSON text keeps none of the escapes after it (nb-01, Nov 18).
     ('os.environ[\\"KEY\\"] = \\"Zq3bX8mL2vT9wR4kY7nP1sD6fH0jC5aE\\"\\n", "df',
      'Zq3bX8mL2vT9wR4kY7nP1sD6fH0jC5aE\\"\\n', "Zq3bX8mL2vT9wR4kY7nP1sD6fH0jC5aE"),
