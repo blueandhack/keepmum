@@ -96,19 +96,45 @@ def _unviewed(item: tuple[int, int, str]) -> tuple[int, int, str]:
     return (start + m.end(), end, line[m.end():]) if m else item
 
 
+_RUN_LINE = re.compile(r"[ \t]*[A-Za-z0-9+/=_-]+[ \t]*\r?")
+# Widths tools wrap an encoding at by default: base64, base32 and MIME 76, PEM and openssl 64, `xxd -p` 60.
+_WRAP_WIDTHS = frozenset({60, 64, 76})
+
+
+def lines_apart(text: str, start: int, end: int) -> bool:
+    """text[start:end] is lines of encoded characters, one run a line, that are no wrap of one encoding: a
+    wrap's lines are as wide as each other but the last, no wider, and two lines only at a width a tool wraps
+    at. A script's base64 of each value of a .env, a line each, decodes joined too
+    (`postgres://…/orderssk_live_…`), and masked as one the model put it all in the first value's place
+    (k8s-01 on opencode, Dec 4)."""
+    lines = [line.strip() for line in text[start:end].split("\n")]
+    if len(lines) < 2 or not all(_RUN_LINE.fullmatch(line) for line in lines):
+        return False
+    widths = [len(line) for line in lines]
+    wide, last = widths[:-1], widths[-1]
+    wrap = len(set(wide)) == 1 and last <= wide[0] and (len(widths) >= 3 or wide[0] in _WRAP_WIDTHS)
+    return not wrap
+
+
 def view_lines(text: str, start: int, end: int) -> list[tuple[int, int]]:
-    """text[start:end], a block, as the places of its lines' text when a file view numbers them (agy's `2: `):
-    masked whole, the numbers would be part of the value, and restored with it. Else the block whole."""
+    """text[start:end], a block, as the places of its lines' text when a file view numbers them (agy's `2: `),
+    or when its lines are encodings apart (lines_apart). Masked whole, the numbers would be part of the value,
+    and restored with it; and values apart one placeholder. Else the block whole."""
+    lines = text[start:end].split("\n")
+    runs = lines_apart(text, start, end)
     out, pos = [], start
-    for i, line in enumerate(text[start:end].split("\n")):
+    for i, line in enumerate(lines):
         lo, hi = pos, pos + len(line)
-        if i and not (m := _VIEW_NUMBER.match(line)):
+        if i and not runs and not (m := _VIEW_NUMBER.match(line)):
             return [(start, end)]
-        if i:
+        if i and not runs:
             lo += m.end()
-        while hi > lo and text[hi - 1] == "\r":
+        while lo < hi and text[lo] in " \t":
+            lo += 1
+        while hi > lo and text[hi - 1] in "\r \t":
             hi -= 1
-        out.append((lo, hi))
+        if hi > lo:
+            out.append((lo, hi))
         pos += len(line) + 1
     return out
 

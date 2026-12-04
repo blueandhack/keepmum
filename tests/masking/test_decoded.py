@@ -934,3 +934,44 @@ def test_a_listing_with_numbers_before_its_text_is_no_dumps_text_column(listing)
     out = Redactor(Pipeline(RulesDetector()), Vault(bytes(range(32)))).redact_text(text)
     assert TOKEN not in out and out.count("KEEPMUM_SECRET_") == 1
     assert "import pandas" in out or "deploy.sh" in out
+
+
+_DB = "postgres://orders:2eB3AhQlNNrz4pwNdu@db.internal:5432/orders"
+_STRIPE = "sk_" + "live_kB3JzuXyE00lOcfoZMrRUxML"  # split: no key in the source
+
+
+def _b64_lines(*values: str) -> str:
+    return "".join(base64.b64encode(v.encode()).decode() + "\n" for v in values)
+
+
+def _b64_wrapped(value: str, width: int) -> str:
+    enc = base64.b64encode(value.encode()).decode()
+    return "".join(enc[i:i + width] + "\n" for i in range(0, len(enc), width))
+
+
+ENCODED_LINES_APART = [  # (text, placeholders): one per value, a wrap one whole
+    (_b64_lines(_DB, _STRIPE, "info"), 2),  # 84 and 44 wide: k8s-01 on opencode, Dec 4
+    (_b64_lines(_DB[:-4], _STRIPE, "info"), 2),  # 80 and 44
+    (_b64_lines(_STRIPE, _DB, "info"), 3),  # the wider second; `info` read with the URL, as before, now apart
+    (_b64_wrapped(_DB + "?sslmode=require&application_name=orders-api", 76), 1),  # base64's own wrap
+    (_b64_wrapped(_DB + "?sslmode=require&application_name=orders-api", 64), 1),  # PEM's
+    (_b64_wrapped(_DB + "?sslmode=require", 24), 1),  # `fold -w24`: lines as wide as each other
+]
+
+
+@pytest.mark.parametrize("text, placeholders", ENCODED_LINES_APART)
+def test_values_encoded_a_line_each_are_masked_apart(text, placeholders):
+    """A script's base64 of each value, a line each, decodes joined too: masked as one, the model put both
+    values in the first one's place. A wrap of one value stays one, to go back as its place holds it."""
+    from keepmum.restore import restore_text
+
+    for known in (False, True):
+        r = Redactor(Pipeline(RulesDetector()), Vault(bytes(range(32))))
+        if known:
+            r.redact_text(f"DATABASE_URL={_DB}\nSTRIPE_SECRET_KEY={_STRIPE}\n")
+        out = r.redact_text(text)
+        assert len(set(PLACEHOLDER_RE.findall(out))) == placeholders, out
+        assert restore_text(out, r.vault) == text
+
+
+PLACEHOLDER_RE = __import__("re").compile(r"KEEPMUM_SECRET_[0-9a-f]{8}")

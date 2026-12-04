@@ -187,8 +187,12 @@ class Passes:
                     at = hay.find(core, at + 1)
                 looked.add(ids[core, hexed])
         now = {ids[c] for c in cores}
-        return [Span(a, b, "SECRET", 1.0, "known") for i, a, b in found if i in now
-                and not any(s.start <= a and b <= s.end and not guessed(s) for s in spans)]
+        from ..decoded import view_lines
+
+        # A run grown over lines of values apart is masked a line each, as _encoded's (decoded.lines_apart).
+        return [Span(x, y, "SECRET", 1.0, "known") for i, a, b in found if i in now
+                and not any(s.start <= a and b <= s.end and not guessed(s) for s in spans)
+                for x, y in view_lines(text, a, b)]
 
     @staticmethod
     def _encoded_run(text: str, a: int, b: int) -> tuple[int, int]:
