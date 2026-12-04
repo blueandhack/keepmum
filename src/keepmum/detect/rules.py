@@ -406,10 +406,17 @@ _GENERIC_FIELD = frozenset("value val v data content contents text raw string st
 # Also after its name, as an agent shows a key's kind and not the key: `cut -c1-12` of a config printed
 # `token:ghp_` and the model took it for a secret (multi-01 on Claude Code, Dec 3).
 _PREFIX_ONLY = re.compile(r"(?:[\w.-]+[:=][ \t]*)?[A-Za-z]+(?:[_-][A-Za-z]+)*[_-]")
+# A token's frame alone: its prefix, then numbers and separators only. The numbers are ids (Slack's team
+# and bot, before the random part); a key's random part has letters in it. `xoxb-12345678901-12345678901-`
+# in an agent's web search, for a Slack token's look (self-01 on agy, Dec 4).
+_FRAME_ONLY = re.compile(r"[A-Za-z]+(?:[._-][A-Za-z]+)*[_-][\d._-]*")
+# A guess's frame (the model's): cut off at a separator, where the random part would start. `xoxe.xoxb-1-`, a
+# rotating Slack token's kind in a search's summary (self-01 on agy, Dec 4). Not `summer-2024`: a password.
+_FRAME_CUT = re.compile(r"[A-Za-z]+(?:[._-][A-Za-z]+)*[_-](?:\d+[._-])*")
 
 
 def is_reference(value: str) -> bool:
-    return bool(_REFERENCE.fullmatch(value) or _PREFIX_ONLY.fullmatch(value))
+    return bool(_REFERENCE.fullmatch(value) or _PREFIX_ONLY.fullmatch(value) or _FRAME_CUT.fullmatch(value))
 
 
 _PATH_TOKEN_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._/~@+-")
@@ -922,10 +929,23 @@ def _tag_end(value: str) -> int:
 
 
 def in_issued_link(text: str, start: int, end: int) -> bool:
-    """text[start:end] lies inside a link a provider's own search tool issued (_ISSUED_LINK)."""
+    """text[start:end] is a link a provider's own search tool issued (_ISSUED_LINK), or part of one, with
+    nothing a key could be beside it: the model ran a guess from a source's name into its link,
+    `getknit.dev](https://vertexaisearch…/grounding-api-redirect/AUZIYQ…`, in a list of sources (self-01 on
+    agy, Dec 4: 160 links masked)."""
     if "grounding-api-redirect/" not in text:
         return False
-    return any(m.start() <= start and end <= m.end() for m in _ISSUED_LINK.finditer(text))
+    links = [m.span() for m in _ISSUED_LINK.finditer(text) if m.start() < end and start < m.end()]
+    if not links:
+        return False
+    rest = text[start:end]
+    for a, b in links:
+        lo, hi = max(a, start) - start, min(b, end) - start
+        rest = rest[:lo] + " " * (hi - lo) + rest[hi:]
+    return not _KEY_RUN.search(rest)
+
+
+_KEY_RUN = re.compile(r"[A-Za-z0-9_+/-]{12,}")
 
 
 def encoded_files(text: str) -> list[tuple[int, int]]:
@@ -1310,6 +1330,8 @@ class RulesDetector:
                             start, end, value = a, b, src[a:b]
                 if not rule.user and is_pattern(src[max(0, start - 8):end]):
                     continue  # a regex, not a value: the model's own pattern for one
+                if not rule.user and rule.scan != "assignment" and _FRAME_ONLY.fullmatch(value):
+                    continue  # `xoxb-12345678901-12345678901-`: ids before a key's random part, not one
                 if rule.scan == "assignment" and _PREFIX_ONLY.fullmatch(value):
                     continue  # `STRIPE_SECRET_KEY=sk_live_`: what kind of key, not one (an example, a key's start)
                 if rule.prose_guard and _PROSE_WORD.fullmatch(value) and _PROSE_NEXT.match(src, end):

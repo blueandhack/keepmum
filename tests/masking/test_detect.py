@@ -1824,3 +1824,57 @@ def test_a_guess_inside_a_pattern_is_no_secret(text, guess, pattern):
     assert in_pattern(text, a, a + len(guess)) is pattern
     if pattern:
         assert public_shape(text, a, a + len(guess))
+
+
+TOKEN_FRAMES = [  # (text, masked): a token's prefix and ids without its random part is no key
+    ('site:github.com "xox' + 'b-12345678901-12345678901-"', None),  # self-01 on agy, Dec 4: a web search
+    ("xox" + "b-12345678901-12345678901", None),
+    ("xox" + "p-1234567890-", None),
+    ("xox" + "b-12345678901-12345678901-Zq8vX2mN4pL7kR9tY3wB6cF1", "xox" + "b-12345678901-12345678901-Zq8vX2mN4pL7kR9tY3wB6cF1"),
+    ("xox" + "b-12345678901-12345678901-Zq8v", "xox" + "b-12345678901-12345678901-Zq8v"),  # cut off: still a piece
+    ("ntn" + "_12345678901Zq8vX2mN4pL7kR9tY3wB6cF1hJ5dG0sAe7Qw", "ntn" + "_12345678901Zq8vX2mN4pL7kR9tY3wB6cF1hJ5dG0sAe7Qw"),
+]
+
+
+@pytest.mark.parametrize("text,masked", TOKEN_FRAMES)
+def test_a_token_s_frame_without_its_random_part_is_no_key(rules, text, masked):
+    assert values(text, rules.detect(text)) == ([masked] if masked else [])
+
+
+_LINK = "https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQEEY9z9nHP31FRTOjGH6_qxx2fyrMdPBgxni-mVyw0-gVHt=="
+_SOURCES = f"Sources:\n[1] [slack.dev]({_LINK})\n[2] [getknit.dev]({_LINK[:-6]}Qw7e==)\n"
+_STRIPE_BY_LINK = "sk_" + "live_Zq8vX2mN4pL7kR9tY3wB6cF1"  # split: no key in the source
+_KEY_BY_LINK = f"[1] [docs]({_STRIPE_BY_LINK}]({_LINK})"
+ISSUED_LINK_GUESSES = [  # (text, the model's guess, masked): self-01 on agy, Dec 4
+    (_SOURCES, f".dev]({_LINK[:-2]}", False),  # from the source's name into its link
+    (_SOURCES, f"slack.dev]({_LINK}", False),
+    (_SOURCES, f"{_LINK})\n[2] [getknit.dev]({_LINK[:-6]}Qw7e", False),  # over two sources
+    (_SOURCES, _LINK[:-2], False),  # inside, as before
+    (_KEY_BY_LINK, f"{_STRIPE_BY_LINK}]({_LINK[:40]}", True),  # a key beside a link is one
+]
+
+
+@pytest.mark.parametrize("text,guess,masked", ISSUED_LINK_GUESSES)
+def test_a_guess_run_into_a_search_tool_s_link_is_no_secret(text, guess, masked):
+    from keepmum.detect.pipeline import Pipeline
+
+    class Model:
+        def detect(self, t):
+            a = t.index(guess)
+            return [Span(a, a + len(guess), "SECRET", 0.9, "pf-serve")]
+
+    found = Pipeline(RulesDetector(), Model(), pii=False).detect(text)
+    if masked:
+        assert any(_STRIPE_BY_LINK in text[s.start:s.end] for s in found)
+    else:
+        assert found == []
+
+
+@pytest.mark.parametrize("guess,public", [("xoxe.xoxb-1-", True), ("xox" + "b-12345678901-", True), ("xoxe-1-", True),
+                                          ("summer-2024", False), ("hunter-2-x", False), ("Zq8v-1-", False)])
+def test_a_guessed_token_kind_cut_at_its_separator_is_no_secret(guess, public):
+    from keepmum.detect.rules import public_shape
+
+    text = f"rotating tokens (prefixed with `{guess}`) were missed"
+    a = text.index(guess)
+    assert public_shape(text, a, a + len(guess)) is public
