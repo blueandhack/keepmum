@@ -25,7 +25,9 @@ op run --env-file e2e/keys.env -- .venv/bin/python -m e2e run --mode live --auth
 this Mac (`needs`, the Privacy Filter) each start model servers of their own, and take one of
 `--model-jobs` slots (default `-j`, at most 3), lock files other runners share. Live on this Mac an
 agent runs once at a time, as its login is the user's own; in containers (`--isolate`) it runs in
-several at once. Three model slots ran the scripted model cases 2.3x faster than one (Dec 4), the
+several at once. Whatever is asked, a runner holds at most 16 containers and 8 runs with a model at
+once, and says so when it lowers `-j` or `--model-jobs`: `-j 32 --model-jobs 24` ran the GPU out of
+memory (Dec 4), and Ollama's local model answered nothing until it was unloaded. Three model slots ran the scripted model cases 2.3x faster than one (Dec 4), the
 checks' scans about twice as slow, far inside their timeouts. A scripted run
 stops after 120 s (a case's `timeout` wins), live after 300 s.
 

@@ -494,6 +494,29 @@ def uses_models(case) -> bool:
 
 MODEL_SLOTS = 1  # --model-jobs: set in each worker process (_job)
 
+# What one Mac holds at once, whatever -j and --model-jobs ask. 24 runs with models at once ran the GPU out of
+# memory (Dec 4, -j 32 --model-jobs 24: "Insufficient Memory" in Ollama's Metal backend at 14:44), and the
+# local model then answered nothing until it was unloaded: every later case that used it failed. A run with
+# models starts its own check servers, about 1-2 GB of GPU each, beside Ollama's model and Docker's VM.
+MAX_CONTAINERS = 16  # --isolate: Docker's VM holds every container (9.7 GB here)
+MAX_MODEL_JOBS = 8
+
+
+def capped(jobs: int, model_jobs: int | None, isolate: bool) -> tuple[int, int, list[str]]:
+    """-j and --model-jobs held to what this Mac holds (MAX_CONTAINERS, MAX_MODEL_JOBS), and a note for each
+    one lowered. --model-jobs defaults to -j, at most 3; the container cap holds only with --isolate."""
+    notes = []
+    if model_jobs is None:
+        model_jobs = min(jobs, 3)
+    if isolate and jobs > MAX_CONTAINERS:
+        notes.append(f"-j {jobs} lowered to {MAX_CONTAINERS}: at most {MAX_CONTAINERS} containers at once")
+        jobs = MAX_CONTAINERS
+    if model_jobs > MAX_MODEL_JOBS:
+        notes.append(f"--model-jobs {model_jobs} lowered to {MAX_MODEL_JOBS}: at most {MAX_MODEL_JOBS} runs with a "
+                     f"model on this Mac at once (the GPU's memory)")
+        model_jobs = MAX_MODEL_JOBS
+    return jobs, model_jobs, notes
+
 
 @contextlib.contextmanager
 def _models_lock(case):
@@ -608,10 +631,10 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("-j", "--jobs", type=int, default=1,
                    help="runs at once, each in a process of its own; runs that use a model on this Mac take a model "
                         "slot (--model-jobs), and live on this Mac each agent runs once at a time; in containers "
-                        "(--isolate) an agent runs in several at once (default 1)")
+                        "(--isolate) an agent runs in several at once, at most 16 containers (default 1)")
     r.add_argument("--model-jobs", type=int, default=None, metavar="N",
                    help="with -j: runs that use a model on this Mac at once (the checks' models, the Privacy Filter, "
-                        "the local model), each with model servers of its own (default: -j, at most 3)")
+                        "the local model), each with model servers of its own (default: -j, at most 3; never more than 8)")
     r.add_argument("--isolate", action="store_true",
                    help="every agent in a Docker container of its own (e2e/isolate.py): Codex, Claude Code, pi and "
                         "opencode; live, with --auth keys only. Linux builds of the agents, run on Linux")
@@ -626,8 +649,10 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--check-tools", action="store_true",
                    help="fail on a tool an agent offers that e2e/tools.toml does not list (scripted mode)")
     args = p.parse_args(argv)
-    if args.cmd == "run" and args.model_jobs is None:
-        args.model_jobs = min(args.jobs, 3)
+    if args.cmd == "run":
+        args.jobs, args.model_jobs, notes = capped(args.jobs, args.model_jobs, args.isolate)
+        for note in notes:
+            print(f"note: {note}", file=sys.stderr)
     _environment()
     cases = all_cases(getattr(args, "cases", None))
     if args.cmd == "list":
