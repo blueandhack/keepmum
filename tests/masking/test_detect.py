@@ -737,6 +737,58 @@ def test_personal_data_guesses_that_are(rules, text, piece, kind):
     assert values(text, Pipeline(rules, pf, pii=True).detect(text)) == [piece]
 
 
+# A usage synopsis, as commands print it for a flag they do not know (macOS's, as printed), and what the
+# privacy model took in it, of which type: i18n-01 on pi over DeepSeek (Dec 3) had `cat`'s letters masked as an address.
+CAT = "cat: illegal option -- A\nusage: cat [-belnstuv] [file ...]\n"
+SYNOPSIS_GUESSES = {
+    "cat's letters, an address": (CAT, "belnstuv", "ADDRESS"),
+    "with their dash": (CAT, "-belnstuv", "ADDRESS"),
+    "in JSON text": (CAT.replace("\n", "\\n"), "belnstuv", "ADDRESS"),
+    "sort's, a person": ("Usage: sort [-bcCdfigMmnrsuz] [-kPOS1[,POS2] ... ] [-S memsize]", "bcCdfigMmnrsuz", "PERSON"),
+    "sed's": ("usage: sed script [-EHalnru] [-i extension] [file ...]", "EHalnru", "PERSON"),
+    "an option and its argument": ("usage: xargs [-0opt] [-E eofstr] [-I replstr [-R replacements]]", "E eofstr", "PERSON"),
+    "in a nested group": ("usage: xargs [-0opt] [-E eofstr] [-I replstr [-R replacements]]", "R replacements", "PERSON"),
+    "a continuation line": ("           [-S ctl_path] [-W host:port] [-w local_tun[:remote_tun]]", "S ctl_path", "ADDRESS"),
+    "from the group's bracket": ("           [-S ctl_path] [-W host:port] [-w local_tun[:remote_tun]]",
+                                 "[-w local_tun[:remote_tun", "ADDRESS"),
+    "ps's, a secret": ("usage: ps [-AaCcEefhjlMmrSTvwXx] [-O fmt | -o fmt]", "AaCcEefhjlMmrSTvwXx", "SECRET"),
+    "a long option": ("usage: du [--libxo] [-Aclnx] [-H | -L | -P]", "libxo", "PERSON"),
+}
+
+
+@pytest.mark.parametrize("name", SYNOPSIS_GUESSES)
+def test_a_usage_synopsis_s_options_are_no_value(rules, name):
+    text, piece, kind = SYNOPSIS_GUESSES[name]
+    pf = _FakePF([Span(text.index(piece), text.index(piece) + len(piece), kind, 0.9, "pf-serve")])
+    assert values(text, Pipeline(rules, pf, pii=True).detect(text)) == []
+
+
+@pytest.mark.parametrize("text", [
+    "usage: ls [-@ABCFGHILOPRSTUWXabcdefghiklmnopqrstuvwxy1%,] [--color=when] [-D format] [file ...]",
+    "usage: ssh [-46AaCfGgKkMNnqsTtVvXxYyZ] [-B bind_interface] [-b bind_address]",
+])
+def test_a_usage_synopsis_s_letters_are_no_secret_by_entropy(rules, text):
+    assert values(text, Pipeline(rules, None, pii=True).detect(text)) == []
+
+
+# Values near or in brackets that are no synopsis's options: masked as before.
+NOT_SYNOPSIS = {
+    "a password glued to its flag": ("mysql -u root -p" + "S3cretPassw0rd9 shop", "S3cretPassw0rd9", "SECRET"),
+    "a log's tag before a token": ("[ERROR] token=" + "Kq7vX2mLp9RtW4zB8nQ1 rejected", "Kq7vX2mLp9RtW4zB8nQ1", "SECRET"),
+    "a value after a closed group": ("usage: notify [-t token] " + "Kq7vX2mLp9RtW4zB8nQ1", "Kq7vX2mLp9RtW4zB8nQ1", "SECRET"),
+    "a name after an empty checkbox": ("[-] Margaret Thornbury, call back", "Margaret Thornbury", "PERSON"),
+    "an address in brackets": ("ship to [12 Rue de Rivoli, Paris]", "12 Rue de Rivoli, Paris", "ADDRESS"),
+    "a name after a dash, no bracket": ("Thanks for the review -Margaret Thornbury", "Margaret Thornbury", "PERSON"),
+}
+
+
+@pytest.mark.parametrize("name", NOT_SYNOPSIS)
+def test_a_value_near_brackets_or_flags_is_still_masked(rules, name):
+    text, piece, kind = NOT_SYNOPSIS[name]
+    pf = _FakePF([Span(text.index(piece), text.index(piece) + len(piece), kind, 0.9, "pf-serve")])
+    assert piece in values(text, Pipeline(rules, pf, pii=True).detect(text))
+
+
 @pytest.mark.parametrize("text", [
     # A session cookie is a login (debug-01 on Codex, Nov 18).
     "> Cookie: session=Kq7vX2mLp9RtW4zB8n; theme=dark",

@@ -586,6 +586,41 @@ def public_shape(text: str, start: int, end: int) -> bool:
             or after_nonce(text, start, end))
 
 
+_LINE_END = re.compile(r"\n|\\n")
+
+
+def synopsis_option(text: str, start: int, end: int) -> bool:
+    """A guess (entropy, the model) at text[start:end] lies in a usage synopsis's option group: a `[`, one
+    or two dashes, an option, up to the group's own `]` on that line. Commands print one for a flag they do
+    not know, and the model reads their letters and argument names as personal data or secrets: `cat
+    [-belnstuv]` an address (i18n-01 on pi over DeepSeek, Dec 3), `sort [-bcCdfigMmnrsuz]`, `sed [-EHalnru]`
+    and the `E` of `xargs [-E eofstr]` a person, `ssh [-S ctl_path]` an address, `ps [-AaCcEefhjlMmrSTvwXx]`
+    a secret, and the entropy rule `ls [-@ABCF…y1%,]`'s. A synopsis names its arguments, it holds no value;
+    a value glued to a flag in a command (`-pS3cret`) has no bracket before it and stays masked."""
+    lo = max((m.end() for m in _LINE_END.finditer(text, 0, start)), default=0)
+    hi = (m.start() if (m := _LINE_END.search(text, end)) else len(text))
+    if _LINE_END.search(text, start, end):
+        return False
+    # The group the guess starts in: its own `[` when it begins with one, else the nearest open one before it.
+    opened, depth = None, 0
+    for k in range(start if text[start:start + 1] == "[" else start - 1, lo - 1, -1):
+        if text[k] == "]":
+            depth += 1
+        elif text[k] == "[":
+            if not depth:
+                opened = k
+                break
+            depth -= 1
+    if opened is None or not re.match(r"\[--?[\w@%,]", text[opened:hi]):
+        return False
+    depth = 0
+    for k in range(opened, hi):
+        depth += (text[k] == "[") - (text[k] == "]")
+        if not depth:
+            return end <= k + 1
+    return False
+
+
 # What `strings` prints of a picture, a compressed file: runs of printable bytes from random data, one a
 # line, mostly as short as it lets through (`-n 4`), the odd one longer by chance. The model took one of
 # 8, `DIrkQv}@`, for a secret, among 27 shorter it also took (wf-01 on deepseek-v4-pro, Dec 2). A secret has

@@ -228,11 +228,13 @@ class Pipeline:
         # What only a guess (entropy, the model) took for a secret is not one when it has a public
         # shape (rules.public_shape): a file name or path, a search tool's link, a path on this Mac,
         # a pin by hash, a page's nonce. A token rule that knows the format still masks a key, wherever it is.
-        from .rules import GUESSES, public_shape
+        from .rules import GUESSES, public_shape, synopsis_option
 
-        # The model also calls some dated file names an EMAIL: without an @, nothing is one.
+        # The model also calls some dated file names an EMAIL: without an @, nothing is one. A usage
+        # synopsis's options are no value of any type.
         spans = [s for s in spans if not (s.source in GUESSES and (
-            s.type == "SECRET" and public_shape(text, s.start, s.end)
+            synopsis_option(text, s.start, s.end)
+            or s.type == "SECRET" and public_shape(text, s.start, s.end)
             or s.type == "EMAIL" and "@" not in text[s.start:s.end]))]
         spans = narrow(spans, text)
         refined = len(spans)
