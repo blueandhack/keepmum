@@ -207,6 +207,8 @@ class Cutter:
         doc = _json(text)
         if doc is not None and (got := await self._in_json(doc, run)) is not None:
             return got
+        if doc is None and (got := await self._json_lines(text, run)) is not None:
+            return got
         lines = lines_of(text)
         parts = segments(lines)
         scores = [await run(self.score, "".join(lines[a:b])) for a, b in parts]
@@ -243,6 +245,32 @@ class Cutter:
         by = {x for c in cuts for x in c.by.split(", then ")}
         return Cut(json.dumps(doc, ensure_ascii=False), [r for c in cuts for r in c.removed], sum(c.lines for c in cuts),
                    sum(c.parts for c in cuts), sum(c.flagged for c in cuts), ", then ".join(x for x in order if x in by),
+                   next((c.model for c in cuts if c.model), ""))
+
+    async def _json_lines(self, text: str, run) -> Cut | None:
+        """The text with each line that is a JSON document cut inside its strings (_in_json), if that is
+        enough: the rest no longer flags. pi's codemode hands an MCP reply on after a header, as JSON on a
+        line of its own (`Script completed … Output:` then `{"content":[{"type":"text","text":"Name: …\\n…"}]}`),
+        and a line cut took the whole record (e2e mcp-04 on pi, Dec 4). None where no such line flags."""
+        lines = text.splitlines(keepends=True)
+        cuts = []
+        for i, line in enumerate(lines):
+            body = line.rstrip("\r\n")
+            if len(body) < JSON_MIN or (doc := _json(body)) is None:
+                continue
+            if (c := await self._in_json(doc, run)) is not None:
+                lines[i] = c.text + line[len(body):]
+                cuts.append(c)
+        if not cuts:
+            return None
+        out = "".join(lines)
+        rest = lines_of(out)
+        if any([await run(self.score, "".join(rest[a:b])) >= self.threshold for a, b in segments(rest)]):
+            return None  # something else in the text flags too: cut it all by lines
+        order = ("the local model", "keepmum", "keepmum, the whole part")
+        by = {x for c in cuts for x in c.by.split(", then ")}
+        return Cut(out, [r for c in cuts for r in c.removed], sum(c.lines for c in cuts), sum(c.parts for c in cuts),
+                   sum(c.flagged for c in cuts), ", then ".join(x for x in order if x in by),
                    next((c.model for c in cuts if c.model), ""))
 
     async def _region(self, lines: list[str], a: int, b: int, run) -> tuple[set[int], str, str]:

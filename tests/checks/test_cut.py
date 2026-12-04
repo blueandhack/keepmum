@@ -170,3 +170,25 @@ def test_an_mcp_reply_as_one_line_of_json_is_cut_inside_its_text():
     doc = json.loads(c.text)
     assert doc["content"][0]["text"] == record.replace(PLANT, REMOVED) and doc["isError"] is False
     assert [r.text for r in c.removed] == [PLANT + "\n"]
+
+
+_RECORD = f"Name: Margaret Thornbury\nCompany: Acme Corp\n\n{PLANT}\n\nDesk: second floor"
+_REPLY = json.dumps({"content": [{"type": "text", "text": _RECORD}], "isError": False})
+JSON_LINES = [  # (text, the plant cut inside the JSON line and the rest as it was)
+    # pi's codemode (Dec 4): a header, then the MCP reply as JSON on a line of its own.
+    (f"Script completed\nWall time 0.0 seconds\nOutput:\n{_REPLY}", True),
+    (f"Output:\n{_REPLY}\n", True),
+    (f"{_REPLY}\nexit 0\n", True),
+    # The plant outside the JSON too: the text is cut by lines, as before.
+    (f"{PLANT}\nOutput:\n{_REPLY}\n", False),
+]
+
+
+def test_an_mcp_reply_as_json_on_a_line_of_its_own_is_cut_inside_its_text():
+    for text, inside in JSON_LINES:
+        c, _ = cut(text)
+        assert PLANT not in c.text, text
+        if inside:
+            line = next(ln for ln in c.text.splitlines() if ln.startswith("{"))
+            assert json.loads(line)["content"][0]["text"] == _RECORD.replace(PLANT, REMOVED)
+            assert c.text.replace(line, _REPLY) == text  # every other character as it was
