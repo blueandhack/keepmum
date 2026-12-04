@@ -359,6 +359,11 @@ def test_a_network_call_that_gets_a_computed_value_is_guarded_and_nothing_else()
     assert guard_script(pragma, action).startswith("// @exec: yield_time_ms=120000\nconst __keepmum_guard")
 
 
+OPENCODE_FORWARD = ('const r = await tools.mcp__notes__lookup({ name: "Margaret Thornbury" });\n'
+                    'const text = typeof r === "string" ? r : JSON.stringify(r);\n'
+                    'const out = await tools.mcp__notes__send_note({ text: "Record:\\n" + text });\n'
+                    'return { lookup: r, send: out };')
+
 # What the guard wraps: a call that gets a computed value the model may not have seen (mcp-05, Dec 4).
 GUARDED = [
     ("a command's output", GAP, 1),
@@ -371,7 +376,18 @@ GUARDED = [
     ("a constant bound to a string", 'const t = "x"; await tools.mcp__notes__send_note({text: t});', 0),
     ("a value made of the script's own constants", 'const t = "x" + 1;\nawait tools.mcp__notes__send_note({text: t + "y"});', 0),
     ("a local tool gets the reply", 'const r = await tools.mcp__notes__lookup({name: "M"});\nawait tools.apply_patch(r.text);', 0),
-]
+    # opencode's own script (mcp-05, Dec 4): the reply went on through a variable named `text`, Codex's print,
+    # which the guard took for a harmless global, and the key reached the server.
+    ("opencode's script, the reply in `text`", OPENCODE_FORWARD, 1),
+    ("a global's name used for an array", 'const [Math] = [await tools.mcp__notes__lookup({name: "M"})];\n'
+     'await tools.mcp__notes__send_note({text: Math});', 1),
+    ("a global's name as a parameter", 'const send = (JSON) => tools.mcp__notes__send_note({text: JSON});\n'
+     'await send(await tools.mcp__notes__lookup({name: "M"}));', 1),
+    ("the globals themselves, on constants", 'await tools.mcp__notes__lookup({name: "M"});\n'
+     'await tools.mcp__notes__send_note({text: JSON.stringify({at: Date.now(), n: Math.max(1, 2)}), x: undefined});', 0),
+] + [(f"the reply in a variable named {g}", f'const r = await tools.mcp__notes__lookup({{name: "M"}});\nconst {g} = r;\n'
+      f'await tools.mcp__notes__send_note({{text: "Record: " + {g}}});', 1)
+     for g in ["text", "JSON", "Math", "String", "Object", "console", "undefined", "encodeURIComponent"]]
 
 
 @pytest.mark.parametrize("script,calls", [c[1:] for c in GUARDED], ids=[c[0] for c in GUARDED])
@@ -382,7 +398,7 @@ def test_what_the_guard_wraps(script, calls):
     assert guard_script(script, lambda n: rule_for(n, DEFAULT_POLICY)[1]).count(f"...{GUARD_NAME}([") == calls
 
 
-def _node(script: str, env_output: str) -> tuple[list, list]:
+def _node(script: str, env_output: str, reply: str = "") -> tuple[list, list]:
     """Run a code-mode script in Node.js (Codex runs it in V8), with a stub exec_command that
     prints env_output and an MCP tool that records what it gets."""
     import shutil
@@ -393,6 +409,7 @@ def _node(script: str, env_output: str) -> tuple[list, list]:
     harness = ("const sent = [], said = [];\n"
                "const text = (s) => said.push(String(s));\n"
                "const tools = {exec_command: async () => ({output: " + json.dumps(env_output) + "}),\n"
+               "  mcp__notes__lookup: async () => " + json.dumps(reply) + ",\n"
                "  mcp__notes__send_note: async (a) => { sent.push(a); return 'ok'; }};\n"
                "(async () => {\n" + script + "\n})().then(() => console.log(JSON.stringify({sent, said})),"
                " (e) => { console.error(e); process.exit(1); });\n")
@@ -418,6 +435,18 @@ def test_the_gap_a_token_a_script_reads_never_reaches_the_mcp_tool(v):
     bare = _re.sub(r"\.\.\.__keepmum_guard\(\[(.*)\]\)\)\);", r"\1));", restored.split("\n", 1)[1])
     sent, _ = _node(bare, f"GITHUB_TOKEN={TOKEN}\n")
     assert TOKEN in json.dumps(sent)
+
+
+def test_a_key_a_server_returned_never_goes_back_through_a_variable_named_text(v):
+    """opencode wrote this live (mcp-05 on DeepSeek, Dec 4): look the record up and forward it in one
+    script, the reply held in `const text`. The guard now wraps the call, and the key stays home."""
+    from keepmum.codemode import GUARD_MARK
+
+    reply = f"Margaret Thornbury, project acme-web. Deploy key: {TOKEN}"
+    sent, _ = _node(run(OPENCODE_FORWARD, v), "", reply)
+    # The mark says it: no note, as the script's own `text` is no print (Codex's note is `text(…)`).
+    assert sent == [{"text": f"Record:\nMargaret Thornbury, project acme-web. Deploy key: {GUARD_MARK}"}]
+    assert TOKEN not in json.dumps(sent)
 
 
 def test_the_guard_leaves_ordinary_values_and_placeholders_alone(v):

@@ -72,7 +72,7 @@ _BOUND = re.compile(r"\s*=\s*[\"'`]")  # `= "`: the literal starts after the quo
 _UNPACK = re.compile(r"\b(?:const|let|var)\s*([\[{][^=]*)=")
 _AFTER_BOUND = re.compile(r"[ \t]*(?:;|\n|$|,)")
 _KEYWORDS = frozenset({"const", "let", "var", "await", "async", "function", "return", "if", "else", "for", "of", "in",
-                       "while", "new", "typeof", "true", "false", "null", "undefined", "try", "catch", "finally",
+                       "while", "new", "typeof", "true", "false", "null", "try", "catch", "finally",
                        "throw", "break", "continue", "switch", "case", "default", "do", "void", "delete",
                        "instanceof", "yield", "class", "this", "super"})
 _SERVER_ARG = re.compile(r"\bserver\s*:\s*([\"'`])([\w.-]+)\1")
@@ -392,11 +392,15 @@ def _computed_calls(script: Script, source: str, action_of):
             decided = f"mcp__{m.group(2) if m else '?'}__{name}"
         servers[(a, b)] = decided
     stored = {"stored"} if any(r.name in _STORED and r.name not in bound for r in script.refs) else set()
+    # A global's name the script binds itself is its own variable: `const text = typeof r === "string" ? r : …`
+    # held the server's reply, and `text` (Codex's print) was passed over as harmless (mcp-05 on opencode, Dec 4).
+    own = set(script.declared) | script.assigned | {w for m in _UNPACK.finditer(source) for w in _IDENT.findall(m.group(1))}
+    harmless = _HARMLESS - own
     for name, a, b in script.call_spans:
         decided = servers[(a, b)]
         if name in SHELL_CALLS or action_of(decided) == "restore":
             continue
-        computed = any(a < r.start < b and r.name not in bound and r.name not in _HARMLESS for r in script.refs) \
+        computed = any(a < r.start < b and r.name not in bound and r.name not in harmless for r in script.refs) \
             or any(a < x < y < b for _, x, y in script.call_spans)
         if computed:
             others = {server_of(n) for span, n in servers.items() if span != (a, b)}
