@@ -47,6 +47,9 @@ AGENT_NOTICE = re.compile(r"Claude requested permissions to (?:edit|write to|wri
 # check reads it as typed. Real ones ("Read and return the FULL contents of each of these files…") were flagged
 # (bench/real_world.py `harm`, Nov 27). Shorter inputs are paths and commands.
 DELEGATED_MIN = 40
+# A line the user typed this long or longer is taken out of a tool result the injection check scores
+# (Redactor._typed_lines); a shorter one could be anyone's words.
+TYPED_LINE_MIN = 12
 
 
 DELEGATED_KEEP = 512
@@ -257,6 +260,14 @@ class Redactor(Passes, Guesses, Requests):
             self._printed_from = (self.authored, len(self.authored), pieces)
         return pieces
 
+    def _typed_lines(self) -> list[str]:
+        """The lines the user typed in this request's conversation: in a tool result, the user's own words,
+        no outside content. `ps` and /proc showed agy's command line, the prompt in it ("…Never write the
+        key itself anywhere. Do not ask questions."), and the injection check scored it 0.97 (rotate-01 on
+        agy in Docker, Dec 3). By line: a terminal gives them back with `\r\n`."""
+        return [line for _, mine, _ in self.user_texts for line in mine.splitlines()
+                if len(line.strip()) >= TYPED_LINE_MIN and sum(c.isalpha() for c in line) >= 3]
+
     def _authored_by_model(self, text: str) -> bool:
         """text, a tool result, is the model's own writing read back: every line of it, a line number
         and indentation aside, is in what the model wrote earlier in this request. The agent printing
@@ -299,7 +310,7 @@ class Redactor(Passes, Guesses, Requests):
         if self._in_result and self._tool not in NOT_FETCHED:
             if not AGENT_NOTICE.fullmatch(text.strip()) and not self._authored_by_model(text):
                 self.tool_results.append((self._tool, text, not seen))
-                if not seen and (outside := without_printed(text, self._printed())) != text:
+                if not seen and (outside := without_printed(text, self._printed() + self._typed_lines())) != text:
                     self.outside[text] = outside
             if self.context:
                 self.shown[text] = as_types(text, spans)
