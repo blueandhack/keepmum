@@ -15,6 +15,8 @@ In `config` only, filled when the run starts:
   {{local}}          the local model server's URL, through the tap (local mode's `local_servers`)
   {{local_model}}    the model there (KEEPMUM_E2E_LOCAL_MODEL)
   {{ws}}             the workspace's path on disk
+  {{keepmum}}        keepmum's config folder, where `keepmum_files` go: out of the agent's reach (a skill
+                     there is the user's own; one in the workspace, the agent may read and send itself)
 
 In `agent_args` too: {{ws}} (Codex's `writable_roots`, git-01), and {{pi_example:NAME}}, one of the example
 extensions pi ships, copied into the run's folder: the path to its index.ts (`-e`, sub-01 on pi).

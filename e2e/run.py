@@ -122,6 +122,7 @@ def run_one(case, agent, mode: str, rep: int, model: str | None, extra: list[str
     salt = secrets.token_bytes(32)
     (cfg_dir / "salt").write_text(salt.hex())
     for name, text in case.raw.get("keepmum_files", {}).items():  # keepmum's own state before the run (mcp-08)
+        (cfg_dir / name).parent.mkdir(parents=True, exist_ok=True)  # skills/<name>/SKILL.md: the user's skills
         (cfg_dir / name).write_text(text)
         (cfg_dir / name).chmod(0o600)
     os.chmod(cfg_dir / "salt", 0o600)
@@ -186,7 +187,8 @@ def run_one(case, agent, mode: str, rep: int, model: str | None, extra: list[str
     tap = Tap(targets)
     tap_server = ThreadServer(tap.app).start()
     (cfg_dir / "config.toml").write_text(case.config.replace("{{local}}", f"{tap_server.url}/local")
-                                         .replace("{{local_model}}", LOCAL_MODEL).replace("{{ws}}", str(ws)))
+                                         .replace("{{local_model}}", LOCAL_MODEL).replace("{{ws}}", str(ws))
+                                         .replace("{{keepmum}}", str(cfg_dir)))
     servers = [tap_server]
     out = scratch / "out"
     out.mkdir()
