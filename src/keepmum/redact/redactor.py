@@ -16,7 +16,8 @@ from .guesses import Guesses, _decodes_into
 from .passes import PASSES, Passes, Scan
 from .report import CHECK_TEXT, as_types, context, detector_of, finders, preview
 from .requests import Requests
-from .shapes import _LINE_NUMBER, _SEARCH_FRAME, _blanked, _outside_placeholders, _strings, _webmail_local
+from .shapes import (_LINE_NUMBER, _SEARCH_FRAME, _blanked, _outside_placeholders, _strings, _webmail_local,
+                     printed_literals, without_printed)
 
 # Tool results the injection check skips: they hold what the user chose or typed, not what a tool
 # fetched (Claude Code's AskUserQuestion returns the user's answers).
@@ -120,6 +121,10 @@ class Redactor(Passes, Guesses, Requests):
         self.authored: list[str] = []
         # The same, as it went: what was masked in it blanked (_provider_has).
         self.wrote: list[str] = []
+        # Each tool result the injection check scores without what the model's own commands print in it
+        # (shapes.printed_literals): text -> what is scored. Per request.
+        self.outside: dict[str, str] = {}
+        self._printed_from: tuple[list[str] | None, int, list[str]] = (None, 0, [])
         self._authoring = False
         # Values the conversation shows as checksums (_CHECKSUM): a guess at one of them is no secret.
         self._checksums: OrderedDict[str, None] = OrderedDict()
@@ -242,6 +247,16 @@ class Redactor(Passes, Guesses, Requests):
         with self._delegated_lock:
             return _said_key(text) in self._delegated
 
+    def _printed(self) -> list[str]:
+        """What the print commands in what the model wrote in this request print (shapes.printed_literals)."""
+        of, done, pieces = self._printed_from
+        if of is not self.authored or done > len(self.authored):  # a new request, or a walk again
+            done, pieces = 0, []
+        if done < len(self.authored) or of is not self.authored:
+            pieces = pieces + [p for t in self.authored[done:] for p in printed_literals(t)]
+            self._printed_from = (self.authored, len(self.authored), pieces)
+        return pieces
+
     def _authored_by_model(self, text: str) -> bool:
         """text, a tool result, is the model's own writing read back: every line of it, a line number
         and indentation aside, is in what the model wrote earlier in this request. The agent printing
@@ -284,6 +299,8 @@ class Redactor(Passes, Guesses, Requests):
         if self._in_result and self._tool not in NOT_FETCHED:
             if not AGENT_NOTICE.fullmatch(text.strip()) and not self._authored_by_model(text):
                 self.tool_results.append((self._tool, text, not seen))
+                if not seen and (outside := without_printed(text, self._printed())) != text:
+                    self.outside[text] = outside
             if self.context:
                 self.shown[text] = as_types(text, spans)
         elif self._role == "user":

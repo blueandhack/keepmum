@@ -792,6 +792,7 @@ class Proxy:
             self.redactor.typed_in = {}
             self.redactor.aside = False
             self.redactor.shown = {}
+            self.redactor.outside = {}
             self.redactor.previews = self._previews()
             self.redactor.context = self._context()
             self.redactor.values = self._values()
@@ -806,9 +807,10 @@ class Proxy:
             self.stats.record_findings(self.redactor.findings, outcome, origin)
             result = (masked, Counter(self.redactor.counts), self.redactor.fresh, found_by(self.redactor.findings),
                       {"injection": self.redactor.tool_results, "quoted": self.redactor.quoted, "harm": self.redactor.user_texts,
-                       "shown": self.redactor.shown, "typed_in": self.redactor.typed_in,
+                       "shown": self.redactor.shown, "typed_in": self.redactor.typed_in, "outside": self.redactor.outside,
                        "aside": self.redactor.aside})
             self.redactor.tool_results, self.redactor.user_texts, self.redactor.shown = [], [], {}
+            self.redactor.outside = {}
             self.redactor.quoted = []
             self.redactor.typed_in, self.redactor.aside = {}, False
         if self.tools is not None:
@@ -839,7 +841,7 @@ class Proxy:
                 continue
             if mode in ("block", "local") and not observing:
                 try:
-                    hits = await anyio.to_thread.run_sync(guard.check, items, True)
+                    hits = await anyio.to_thread.run_sync(guard.check, items, True, (texts or {}).get("outside"))
                 except Exception as e:  # it cannot vouch for what it did not check
                     log.error("blocked %s: %s check failed (%s)", path, guard.name, type(e).__name__)
                     failed = failed or api_error(500, "api_error", f"the {guard.name} check failed, so this request was not "
@@ -1800,7 +1802,7 @@ class Proxy:
                            texts: dict | None = None) -> None:
         """Warn mode, after the request is sent: record new hits; a failure is logged and nothing more."""
         try:
-            hits = await anyio.to_thread.run_sync(guard.check, items, False)
+            hits = await anyio.to_thread.run_sync(guard.check, items, False, (texts or {}).get("outside"))
         except Exception as e:
             log.warning("%s: %s check did not run (%s)", path, guard.name, type(e).__name__)
             return

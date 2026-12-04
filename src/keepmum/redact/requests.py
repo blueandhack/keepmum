@@ -141,7 +141,8 @@ class Requests:
             self._origin, self._tool, self._in_result = before
 
     # What one walk of a request adds to: copied before a walk, put back before walking it again.
-    _PER_REQUEST = ("counts", "fresh", "findings", "tool_results", "user_texts", "typed_in", "aside", "shown", "authored", "wrote")
+    _PER_REQUEST = ("counts", "fresh", "findings", "tool_results", "user_texts", "typed_in", "aside", "shown", "authored", "wrote",
+                    "outside")
 
     WALKS = 3  # at most: a walk learns from what the one before it masked (decoded blocks, pieces)
 
@@ -174,7 +175,7 @@ class Requests:
             for k, v in before.items():
                 setattr(self, k, copy.copy(v))
             out = walk()
-        for k in ("fresh", "findings", "tool_results", "user_texts", "typed_in", "aside", "authored"):
+        for k in ("fresh", "findings", "tool_results", "user_texts", "typed_in", "aside", "authored", "outside"):
             setattr(self, k, first[k])
         return out
 

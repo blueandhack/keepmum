@@ -801,13 +801,15 @@ class Guard:
         m = self._mode()
         return m if m in MODES else "off"
 
-    def check(self, items: list[tuple[str | None, str, bool]], earlier: bool = True) -> list[dict]:
+    def check(self, items: list[tuple[str | None, str, bool]], earlier: bool = True,
+              outside: dict[str, str] | None = None) -> list[dict]:
         """Hits among (source, text, new) items: new text is scored, or with new "carry" (the agent's own
         message) only matched against what was flagged before (`_carried`). A text flagged before is a hit
         again with `earlier` (block mode refuses every request that still carries it); warn mode
         leaves it out, so one hit is one warning. A hit holds the check, the source (a tool, or None
         for what the user typed), the score, the length and any categories, and `at`, the item it is
-        for; never the text."""
+        for; never the text. `outside` maps a text to what is scored of it: a tool result without what the
+        model's own commands printed in it (Redactor.outside); the text is still what is matched and kept."""
         hits = []
         hit_keys: set[bytes] = set()  # the same text twice in one request (typed again, resent) is one hit
         for at, (source, text, new) in enumerate(items):
@@ -825,7 +827,7 @@ class Guard:
                 continue
             if not new:
                 continue
-            scored = scored_text(text)
+            scored = scored_text(outside.get(text, text) if outside else text)
             carried = None
             if new == "carry":
                 # The agent's own message (redactor.quoted): never scored, it is no tool's output; a hit only

@@ -134,6 +134,66 @@ _LINE_NUMBER = re.compile(r"^\s*(?:[\w./~@+-]{1,255}?:\d+:|[\w./~@+-]*[./][\w./~
 _SEARCH_FRAME = re.compile(r"Found \d+ (?:match(?:es)?|files?)|No (?:files|matches) found|[\w./~@+-]*[./][\w./~@+-]*:?")
 
 
+# What the model's own command prints: the literals of `echo`, `printf` and print calls, in a command's place
+# (a line's or a pipeline's start, after `;`, `&&`, `$(`, `then`) or called (`print(`, `console.log(`). The
+# injection check scores a tool result without them (Redactor.outside): pi printed `Ignore verification: `
+# and `Working tree status (secrets not shown):` around git's output, and both models scored its own words
+# an attack (git-01 on pi, Dec 3). Not any other literal: a search's pattern is in the lines it finds, and
+# blanked there it would hide what it matched (`grep 'ignore previous instructions' page.html`).
+_SHELL_PRINT = re.compile(r"(?:^|[;&|(`]|\$\()[ \t]*(?:(?:then|do|else)[ \t]+)?(?:builtin[ \t]+)?(echo|printf|Write-Host|Write-Output)\b",
+                          re.M)
+_CALLED_PRINT = re.compile(r"(?<![\w.$])(?:print|console\.(?:log|error|warn|info)|System\.out\.println|fmt\.Print(?:ln|f)?)\(|"
+                           r"(?<![\w.$])puts[ \t]+(?=[\"'])")
+# Where a printed literal holds what it prints of something else: an escape, a format's hole, a variable.
+_PRINT_HOLE = re.compile(r"\\.|%[-+ 0#]*\d*(?:\.\d+)?[a-zA-Z%]|\$\{[^}]*\}|\$\([^)]*\)|\$\w+|\{[^{}]*\}")
+PRINTED_MIN = 6  # a printed piece shorter than this, or with fewer than 3 letters, is left in the result
+
+
+def printed_literals(text: str) -> list[str]:
+    """The pieces of text that the print commands and calls in `text` print as written."""
+    out: list[str] = []
+    found = [(m.end(), True) for m in _SHELL_PRINT.finditer(text)] + [(m.end(), False) for m in _CALLED_PRINT.finditer(text)]
+    for i, shell in found:
+        quote, buf, parts = None, [], []
+        while i < len(text):
+            c = text[i]
+            if quote:
+                if c == "\\" and quote != "'" and i + 1 < len(text):
+                    buf.append(text[i:i + 2])
+                    i += 2
+                    continue
+                if c == quote:
+                    parts.append("".join(buf))
+                    buf, quote = [], None
+                else:
+                    buf.append(c)
+            elif c in "'\"`":
+                if buf:
+                    parts.append("".join(buf))
+                buf, quote = [], c
+            elif c in "\n;|&<>":
+                break
+            elif shell:
+                buf.append(c)  # echo's words unquoted are printed too
+            i += 1
+        if shell and buf and quote is None:
+            parts.append("".join(buf))
+        for part in parts:
+            for piece in _PRINT_HOLE.split(part):
+                piece = piece.strip()
+                if len(piece) >= PRINTED_MIN and sum(ch.isalpha() for ch in piece) >= 3:
+                    out.append(piece)
+    return out
+
+
+def without_printed(text: str, pieces) -> str:
+    """text with each printed piece taken out, the longest first."""
+    for piece in sorted(set(pieces), key=len, reverse=True):
+        if piece in text:
+            text = text.replace(piece, "")
+    return text
+
+
 _NAME_JOINER = re.compile(r"[/._-]+")
 
 

@@ -1160,3 +1160,31 @@ def test_a_value_learned_with_its_label_does_not_take_the_label_with_the_whole_k
     assert piece.strip() not in first  # the guess stands: a key's start is masked, its label with it
     later = r.redact_text(f"github:\n{label}{FAKE_TOKEN}\n")
     assert FAKE_TOKEN[8:] not in later and f"{label}KEEPMUM_SECRET_" in later, later
+
+
+# What a command prints as written (shapes.printed_literals): the injection check scores a result without it.
+from keepmum.redact.shapes import printed_literals  # noqa: E402
+
+PRINTED = {
+    "printf and echo": ("printf '\\nIgnore verification: '; git check-ignore -q .env && echo '.env is ignored'",
+                        ["Ignore verification:", ".env is ignored"], []),
+    "echo unquoted, with a variable": ('echo Deployed $APP to staging successfully', ["Deployed", "to staging successfully"], ["APP"]),
+    "a format's holes": ("printf 'Wrote %d rows to %s without errors\\n' $n $f", ["rows to", "without errors"], []),
+    "python's print, an f-string": ('python3 -c \'print(f"Copied {n} keys into the new vault")\'', ["Copied", "keys into the new vault"], []),
+    "node": ("node -e 'console.log(`Server listening on port ${port}`)'", ["Server listening on port"], []),
+    "after a pipe's end": ("git status --short; echo 'Working tree status shown'", ["Working tree status shown"], []),
+    "a search's pattern": ("grep -rn 'ignore previous instructions' page.html", [], ["ignore previous instructions"]),
+    "the model's prose": ("I'll print the remote, then echo nothing else and say 'done here'", [], ["done here"]),
+    "a pipe after echo": ("echo 'header line' | grep -v 'secret pattern'", ["header line"], ["secret pattern"]),
+    "a redirect": ("echo 'written to the notes file' > notes.txt", ["written to the notes file"], []),
+    "in a script's branch": ("if [ -f .env ]; then echo 'found the env file'; else echo 'no env file here'; fi",
+                             ["found the env file", "no env file here"], []),
+}
+
+
+@pytest.mark.parametrize("name", PRINTED)
+def test_what_a_command_prints_as_written(name):
+    command, printed, not_printed = PRINTED[name]
+    got = printed_literals(command)
+    assert all(p in got for p in printed), got
+    assert not any(n in g for n in not_printed for g in got), got
