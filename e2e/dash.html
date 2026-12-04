@@ -10,10 +10,10 @@
   color-scheme:dark;
   --plane:#0b0b0b;--card:#141414;--card2:#1b1b1b;--card3:#222;--line:#262626;--grid:#2c2c2c;
   --fg:#efefef;--muted:#9c9c9c;--faint:#6b6b6b;
-  --ok:#0aac23;--bad:#dc3c3d;--warn:#fbb315;--run:#9887ef;--skipc:#3d3d3d;--pend:#2a2a2a;
-  --oktxt:#5fd07a;--badtxt:#f07a70;--warntxt:#fbb315;--runtxt:#b3a6f5;
-  --accent:#338ced;--glow1:rgba(51,140,237,.16);--glow2:rgba(152,135,239,.12);
-  --s1:#338ced;--s2:#e76624;--s3:#00a888;--s4:#d28e05;--s5:#e24d8b;--s6:#0aac23;--s7:#9887ef;--s8:#eb6263;
+  --ok:#3d9be0;--bad:#ef6a1f;--warn:#f2dc3a;--run:#a8a8a8;--ontxt:#0b0b0b;--skipc:#3d3d3d;--pend:#2a2a2a;
+  --oktxt:#7bbcf0;--badtxt:#ff9a5c;--warntxt:#f2dc3a;--runtxt:#c4c4c4;
+  --accent:#3d9be0;--glow1:rgba(61,155,224,.16);--glow2:rgba(239,106,31,.07);
+  --s1:#8f5e8b;--s2:#b3fbd3;--s3:#615ed6;--s4:#5fe6fc;--s5:#ac5154;--s6:#8a8a8a;--s7:#cfcfcf;--s8:#6b6b6b;
   --shadow:0 1px 0 rgba(255,255,255,.03) inset,0 8px 30px rgba(0,0,0,.35);
   --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
 }
@@ -21,18 +21,20 @@
   color-scheme:light;
   --plane:#f4f4f1;--card:#ffffff;--card2:#f7f7f5;--card3:#efefec;--line:#e4e4df;--grid:#e7e7e7;
   --fg:#191919;--muted:#666;--faint:#9a9a94;--skipc:#d0d0cc;--pend:#ececea;
-  --oktxt:#006c10;--badtxt:#b3261e;--warntxt:#8a5a00;--runtxt:#5a43c9;
-  --accent:#257de0;--glow1:rgba(37,125,224,.10);--glow2:rgba(106,76,226,.07);
-  --s1:#257de0;--s2:#f47230;--s3:#00b894;--s4:#f2a600;--s5:#ee7fac;--s6:#008a17;--s7:#6a4ce2;--s8:#ec4647;
+  --ok:#0b72b8;--bad:#d4560a;--warn:#c9a400;--run:#5c5c5c;--ontxt:#ffffff;
+  --oktxt:#0a5f9a;--badtxt:#a84300;--warntxt:#6e5a00;--runtxt:#4d4d4d;
+  --accent:#0b72b8;--glow1:rgba(11,114,184,.10);--glow2:rgba(212,86,10,.06);
+  --s1:#5b2458;--s2:#6d896c;--s3:#49138e;--s4:#1e6a6a;--s5:#8a1d2b;--s6:#7a7a7a;--s7:#b0b0b0;--s8:#4a4a4a;
   --shadow:0 1px 2px rgba(0,0,0,.04),0 6px 24px rgba(0,0,0,.05);
 }}
 :root[data-theme="light"]{
   color-scheme:light;
   --plane:#f4f4f1;--card:#ffffff;--card2:#f7f7f5;--card3:#efefec;--line:#e4e4df;--grid:#e7e7e7;
   --fg:#191919;--muted:#666;--faint:#9a9a94;--skipc:#d0d0cc;--pend:#ececea;
-  --oktxt:#006c10;--badtxt:#b3261e;--warntxt:#8a5a00;--runtxt:#5a43c9;
-  --accent:#257de0;--glow1:rgba(37,125,224,.10);--glow2:rgba(106,76,226,.07);
-  --s1:#257de0;--s2:#f47230;--s3:#00b894;--s4:#f2a600;--s5:#ee7fac;--s6:#008a17;--s7:#6a4ce2;--s8:#ec4647;
+  --ok:#0b72b8;--bad:#d4560a;--warn:#c9a400;--run:#5c5c5c;--ontxt:#ffffff;
+  --oktxt:#0a5f9a;--badtxt:#a84300;--warntxt:#6e5a00;--runtxt:#4d4d4d;
+  --accent:#0b72b8;--glow1:rgba(11,114,184,.10);--glow2:rgba(212,86,10,.06);
+  --s1:#5b2458;--s2:#6d896c;--s3:#49138e;--s4:#1e6a6a;--s5:#8a1d2b;--s6:#7a7a7a;--s7:#b0b0b0;--s8:#4a4a4a;
   --shadow:0 1px 2px rgba(0,0,0,.04),0 6px 24px rgba(0,0,0,.05);
 }
 *{box-sizing:border-box}
@@ -122,7 +124,10 @@ svg text{fill:var(--muted);font-size:11px;font-family:-apple-system,BlinkMacSyst
 .models{font-size:11px;color:var(--faint);margin-top:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
 /* status fills */
-.f-pass{background:var(--ok)}.f-gap-passed{background:var(--ok);opacity:.7}.f-fail{background:var(--bad)}.f-gap{background:var(--warn)}
+/* Never color alone (color-blind readers): a failure is hatched, a known gap dotted, a pass plain. */
+.f-pass{background:var(--ok)}.f-gap-passed{background:var(--ok);opacity:.7}
+.f-fail{background:repeating-linear-gradient(45deg,rgba(0,0,0,.42) 0 1.5px,transparent 1.5px 4px),var(--bad)}
+.f-gap{background:radial-gradient(circle,rgba(0,0,0,.4) 1px,transparent 1.4px) 0 0/4px 4px,var(--warn)}
 .f-skip{background:var(--skipc)}.f-pending{background:transparent;box-shadow:inset 0 0 0 1px var(--faint);opacity:.55}
 .f-running{background:var(--run);animation:breathe 1.4s ease-in-out infinite}
 @keyframes breathe{50%{opacity:.45}}
@@ -175,9 +180,9 @@ svg text{fill:var(--muted);font-size:11px;font-family:-apple-system,BlinkMacSyst
 .mx td.cn{font-family:var(--mono);white-space:nowrap;padding-right:8px;max-width:380px;overflow:hidden;text-overflow:ellipsis}
 .mx td.cn small{font-family:-apple-system,BlinkMacSystemFont,sans-serif;color:var(--faint);margin-left:6px}
 .mx tr.fam td{padding:10px 0 2px;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--faint);font-weight:600}
-.cell{height:26px;min-width:64px;border-radius:6px;text-align:center;cursor:pointer;color:#fff;font-weight:600;transition:transform .1s}
+.cell{height:26px;min-width:64px;border-radius:6px;text-align:center;cursor:pointer;color:var(--ontxt);font-weight:600;transition:transform .1s}
 .cell:hover{transform:scale(1.06);outline:2px solid var(--fg)}
-.cell.f-gap{color:#0b0b0b}.cell.f-pending,.cell.f-skip{color:var(--muted);font-weight:500}
+.cell.f-fail{background:var(--bad)}.cell.f-gap{background:var(--warn);color:#0b0b0b}.cell.f-pending,.cell.f-skip{color:var(--muted);font-weight:500}
 .cell small{font-weight:500;opacity:.85;margin-left:4px}
 .mx td.rs{white-space:nowrap;color:var(--muted);padding-left:8px}
 
@@ -232,7 +237,7 @@ table.t tr.click{cursor:pointer}table.t tr.click:hover td{background:var(--card2
   transform:translateX(102%);transition:transform .25s cubic-bezier(.2,.8,.2,1);overflow-y:auto;box-shadow:-20px 0 60px rgba(0,0,0,.3)}
 .drawer.on{transform:none}
 .dh{position:sticky;top:0;z-index:2;background:color-mix(in srgb,var(--plane) 88%,transparent);backdrop-filter:blur(12px);border-bottom:1px solid var(--line);padding:14px 20px;display:flex;gap:12px;align-items:flex-start}
-.dh .st{width:40px;height:40px;border-radius:12px;display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:700;color:#fff;flex:none}
+.dh .st{width:40px;height:40px;border-radius:12px;display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:700;color:var(--ontxt);flex:none}
 .dh h3{margin:0;font-size:15px;font-family:var(--mono);word-break:break-all}
 .dh p{margin:2px 0 0;font-size:13px;color:var(--muted)}
 .db{padding:16px 20px 60px}
@@ -299,6 +304,12 @@ mark.ph{background:color-mix(in srgb,var(--accent) 30%,transparent)}
   <button class="iconbtn" id="theme" title="Theme (t)">◐</button>
 </div></header>
 
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <pattern id="hatch-bad" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+    <rect width="5" height="5" style="fill:var(--bad)"/><rect width="1.8" height="5" fill="rgba(0,0,0,.42)"/></pattern>
+  <pattern id="dots-warn" width="5" height="5" patternUnits="userSpaceOnUse">
+    <rect width="5" height="5" style="fill:var(--warn)"/><circle cx="2.5" cy="2.5" r="1.1" fill="rgba(0,0,0,.4)"/></pattern>
+</defs></svg>
 <main>
   <section class="hero">
     <div class="card ringcard">
@@ -311,7 +322,7 @@ mark.ph{background:color-mix(in srgb,var(--accent) 30%,transparent)}
 
   <section class="charts">
     <div class="card chart"><h3>Runs finished</h3><div class="cap" id="cap1">over the run so far</div><div class="plot" id="chart-done"></div>
-      <div class="keyrow"><span><i style="background:var(--accent)"></i>finished</span><span><i style="background:var(--bad)"></i>failed</span><span><i style="background:var(--faint);height:0;border-top:2px dashed var(--faint)"></i>at today's pace</span></div></div>
+      <div class="keyrow"><span><i style="background:var(--accent)"></i>finished</span><span><i style="height:0;border-top:2px dashed var(--bad)"></i>failed</span><span><i style="background:var(--faint);height:0;border-top:2px dashed var(--faint)"></i>at today's pace</span></div></div>
     <div class="card chart"><h3>Spend</h3><div class="cap" id="cap2">dollars so far</div><div class="plot" id="chart-cost"></div>
       <div class="keyrow"><span><i style="background:var(--s3)"></i>spent</span><span><i style="background:var(--faint);height:0;border-top:2px dashed var(--faint)"></i>projected</span></div></div>
   </section>
@@ -356,6 +367,9 @@ const OK=s=>s==="pass"||s==="gap-passed";
 const ST={pass:["✓","passed"],"gap-passed":["!","known gap now passes"],fail:["✗","failed"],gap:["◌","known gap"],skip:["–","skipped"],running:["●","running"],pending:["·","to come"]};
 const ink=s=>s==="fail"?"badtxt":OK(s)?"oktxt":s==="gap"?"warntxt":s==="running"?"runtxt":"muted";
 const fill=s=>"f-"+s;
+// A failure hatched, a known gap dotted: in SVG by pattern, in CSS by gradient (never color alone).
+const SVG_FAIL="url(#hatch-bad)",SVG_GAP="url(#dots-warn)";
+const CSS_FAIL="repeating-linear-gradient(45deg,rgba(0,0,0,.42) 0 1.5px,transparent 1.5px 4px),var(--bad)";
 const K=(c,a,r)=>`${c}|${a}|${r||1}`;
 const store={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
 
@@ -439,15 +453,15 @@ function render(d){
 
 function ring(d){
   const R=90,C=2*Math.PI*R,c=d.counts,T=Math.max(d.total,1);
-  const segs=[[c.pass,"var(--ok)"],[c["gap-passed"],"var(--ok)"],[c.fail,"var(--bad)"],[c.gap,"var(--warn)"],[c.skip,"var(--skipc)"],[d.running.length,"var(--run)"]];
+  const segs=[[c.pass,"var(--ok)"],[c["gap-passed"],"var(--ok)"],[c.fail,SVG_FAIL],[c.gap,SVG_GAP],[c.skip,"var(--skipc)"],[d.running.length,"var(--run)"]];
   let off=0,h=`<circle cx="105" cy="105" r="${R}" fill="none" stroke="var(--pend)" stroke-width="16"/>`;
   for(const [n,col] of segs){if(!n)continue;const len=C*n/T,gap=len>4?2:0;
     h+=`<circle cx="105" cy="105" r="${R}" fill="none" stroke="${col}" stroke-width="16" stroke-dasharray="${Math.max(len-gap,.5)} ${C}" stroke-dashoffset="${-off}" transform="rotate(-90 105 105)" stroke-linecap="butt"${col==="var(--run)"?' class="f-running" style="background:none"':""}/>`;off+=len}
   $("#ring").innerHTML=h;
   tween($("#pct"),100*d.finished/T,v=>Math.round(v)+"%");
   $("#pctsub").textContent=`${d.finished} of ${d.total} runs`;
-  $("#ringlegend").innerHTML=[["var(--ok)","passed",c.pass+c["gap-passed"]],["var(--bad)","failed",c.fail],["var(--warn)","known gap",c.gap],["var(--skipc)","skipped",c.skip],["var(--run)","running",d.running.length]]
-    .filter(x=>x[2]).map(([col,l,n])=>`<span><i style="background:${col}"></i>${n} ${l}</span>`).join("");
+  $("#ringlegend").innerHTML=[["pass","passed",c.pass+c["gap-passed"]],["fail","failed",c.fail],["gap","known gap",c.gap],["skip","skipped",c.skip],["running","running",d.running.length]]
+    .filter(x=>x[2]).map(([st,l,n])=>`<span><i class="${fill(st)}"></i>${ST[st][0]} ${n} ${l}</span>`).join("");
 }
 
 function spark(vals,col,w=84,h=26){if(vals.length<2)return"";const mx=Math.max(...vals,1e-9),mn=Math.min(...vals);const X=i=>i/(vals.length-1)*w,Y=v=>h-2-(h-4)*(v-mn)/((mx-mn)||1);
@@ -495,7 +509,7 @@ function lineChart(el,o){
   const xt=timeStep(xmax/6);for(let x=0;x<=xmax+1;x+=xt){h+=`<text x="${X(x)}" y="${H-5}" text-anchor="middle">${dur(x)}</text>`}
   for(const s of o.series){if(!s.pts.length)continue;let p=`M${X(s.pts[0][0])},${Y(s.pts[0][1])}`;for(let i=1;i<s.pts.length;i++){p+=`H${X(s.pts[i][0])}V${Y(s.pts[i][1])}`}
     if(s.area){const id="g"+Math.random().toString(36).slice(2,7);h+=`<defs><linearGradient id="${id}" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="${s.color}" stop-opacity=".28"/><stop offset="1" stop-color="${s.color}" stop-opacity="0"/></linearGradient></defs><path d="${p}V${Y(0)}H${X(s.pts[0][0])}Z" fill="url(#${id})"/>`}
-    h+=`<path d="${p}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round"/>`;
+    h+=`<path d="${p}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round"${s.dash?' stroke-dasharray="6 3"':""}/>`;
     const L=s.pts[s.pts.length-1];if(s.end)h+=`<circle cx="${X(L[0])}" cy="${Y(L[1])}" r="4" fill="${s.color}" stroke="var(--card)" stroke-width="2"/>`}
   if(o.proj)h+=`<line x1="${X(o.proj[0])}" y1="${Y(o.proj[1])}" x2="${X(o.proj[2])}" y2="${Y(o.proj[3])}" stroke="var(--faint)" stroke-width="1.5" stroke-dasharray="4 4"/>`;
   for(const mk of o.marks||[])h+=`<circle cx="${X(mk[0])}" cy="${Y(mk[1])}" r="4" fill="var(--bad)" stroke="var(--card)" stroke-width="2"/>`;
@@ -512,7 +526,7 @@ function charts(d){
   const doneS=pts.map(p=>[p.t,p.n]);if(!d.done)doneS.push([el,d.finished]);
   const failS=pts.map(p=>[p.t,p.f]);if(!d.done)failS.push([el,d.counts.fail]);
   lineChart($("#chart-done"),{label:"Runs finished over time",xmax:end,ymax:d.total,yfmt:v=>Math.round(v),
-    series:[{pts:doneS,color:"var(--accent)",area:1,end:1},{pts:failS,color:"var(--bad)",end:1}],
+    series:[{pts:doneS,color:"var(--accent)",area:1,end:1},{pts:failS,color:"var(--bad)",end:1,dash:1}],
     proj:d.done||!d.eta?null:[el,d.finished,end,d.total],
     tip:(i,x)=>{const p=pts[i];return `<div class="h">${dur(x)} in</div>${p.n} finished · <span class="badtxt">${p.f} failed</span>${p.r?`<div class="muted" style="margin-top:3px">last: ${esc(p.r.case)} · ${esc(p.r.agent)}</div>`:""}`}});
   const costS=pts.map(p=>[p.t,p.cost]);if(!d.done)costS.push([el,d.cost]);
@@ -643,22 +657,22 @@ function timeline(){
     for(const b of mine){let i=ends.findIndex(e=>e<=b.s);if(i<0){i=ends.length;ends.push(0)}ends[i]=b.e;b.lane=i}
     const n=Math.max(ends.length,1);lanesY[a]=[y,n];
     h+=`<text x="8" y="${y+n*(LH+G)/2+4}" style="fill:var(--fg);font-weight:600">${esc(a)}</text><rect x="${L}" y="${y-2}" width="${iw}" height="${n*(LH+G)+2}" fill="var(--card2)" rx="4"/>`;
-    for(const b of mine){const x=X(b.s),w=Math.max(2,X(b.e)-x);h+=`<rect data-k="${b.k}" x="${x}" y="${y+b.lane*(LH+G)}" width="${w}" height="${LH}" rx="2" fill="${b.st==="fail"?"var(--bad)":OK(b.st)?agentColor(a):b.st==="gap"?"var(--warn)":"var(--run)"}" ${b.st==="running"?'class="f-running"':""} style="cursor:pointer"/>`}
+    for(const b of mine){const x=X(b.s),w=Math.max(2,X(b.e)-x);h+=`<rect data-k="${b.k}" x="${x}" y="${y+b.lane*(LH+G)}" width="${w}" height="${LH}" rx="2" fill="${b.st==="fail"?SVG_FAIL:OK(b.st)?"var(--ok)":b.st==="gap"?SVG_GAP:"var(--run)"}" ${b.st==="running"?'class="f-running"':""} style="cursor:pointer"/>`}
     y+=n*(LH+G)+12}
   const tick=timeStep(span/10);for(let t=0;t<=span;t+=tick){const x=X(d.started+t);h=`<line x1="${x}" x2="${x}" y1="0" y2="${y}" class="gridl"/><text x="${x}" y="${y+12}" text-anchor="middle">${dur(t)}</text>`+h}
   if(!d.done)h+=`<line x1="${X(now)}" x2="${X(now)}" y1="0" y2="${y}" stroke="var(--run)" stroke-width="1.5" stroke-dasharray="3 3"/>`;
-  box.innerHTML=`<div class="card pad"><div class="cap muted" style="font-size:12px;margin-bottom:8px">Each bar is one run, from start to result, in its agent's color; <span class="badtxt">red</span> failed, <span class="runtxt">violet</span> running. Parallel runs stack.${d.rows.some(r=>r.est)?" Runs that finished before the dashboard started have estimated times.":""}</div><div style="overflow-x:auto"><svg width="${W}" height="${y+18}">${h}</svg></div></div>`}
+  box.innerHTML=`<div class="card pad"><div class="cap muted" style="font-size:12px;margin-bottom:8px">Each bar is one run, from start to result, on its agent's row: <span class="oktxt">blue</span> passed, <span class="badtxt">orange, hatched</span> failed, <span class="warntxt">yellow, dotted</span> a known gap, <span class="runtxt">gray, pulsing</span> running. Parallel runs stack.${d.rows.some(r=>r.est)?" Runs that finished before the dashboard started have estimated times.":""}</div><div style="overflow-x:auto"><svg width="${W}" height="${y+18}">${h}</svg></div></div>`}
 
 function hbars(items,val,fmt,col,lab){const mx=Math.max(...items.map(val),1e-9);return items.map(it=>`<div class="hb" ${it.k?`data-k="${it.k}"`:""}><span class="l">${lab(it)}</span><span><span class="b" style="display:block;width:${(100*val(it)/mx).toFixed(1)}%;background:${col(it)}"></span></span><span class="v num">${fmt(val(it))}</span></div>`).join("")}
 function insights(){
   const d=D,ran=d.rows.filter(r=>r.status!=="skip"),withK=ran.map(r=>({...r,k:K(r.case,r.agent,r.rep)}));
   const slow=[...withK].sort((a,b)=>b.seconds-a.seconds).slice(0,10),dear=[...withK].sort((a,b)=>b.cost-a.cost).slice(0,10);
-  const lab=r=>`<span style="color:${agentColor(r.agent)}">●</span> ${esc(r.case)}`;
+  const lab=r=>`<span style="color:${agentColor(r.agent)}">●</span> <span class="muted">${esc(r.agent)}</span> ${esc(r.case)}`;
   // duration histogram
   const B=[0,10,20,30,45,60,90,120,180,240,300],hist=B.map((b,i)=>({b,n:0,f:0,lab:i<B.length-1?`${b}–${B[i+1]}s`:`${b}s+`}));
   for(const r of ran){let i=B.length-1;while(i>0&&r.seconds<B[i])i--;hist[i].n++;if(r.status==="fail")hist[i].f++}
   const hm=Math.max(...hist.map(x=>x.n),1);
-  const histSvg=`<svg width="100%" height="150" viewBox="0 0 ${hist.length*44} 150" preserveAspectRatio="none">${hist.map((x,i)=>{const h1=104*x.n/hm,h2=104*x.f/hm;return `<g data-tip="1"><rect x="${i*44+4}" y="${126-h1}" width="36" height="${h1}" rx="3" fill="var(--accent)" opacity=".85"><title>${x.lab}: ${x.n} runs, ${x.f} failed</title></rect>${x.f?`<rect x="${i*44+4}" y="${126-h2}" width="36" height="${h2}" rx="3" fill="var(--bad)"><title>${x.f} failed</title></rect>`:""}<text x="${i*44+22}" y="${120-h1}" text-anchor="middle" style="fill:var(--fg)">${x.n||""}</text><text x="${i*44+22}" y="142" text-anchor="middle" style="font-size:9px">${x.b}${i===hist.length-1?"+":""}</text></g>`}).join("")}</svg>`;
+  const histSvg=`<svg width="100%" height="150" viewBox="0 0 ${hist.length*44} 150" preserveAspectRatio="none">${hist.map((x,i)=>{const h1=104*x.n/hm,h2=104*x.f/hm;return `<g data-tip="1"><rect x="${i*44+4}" y="${126-h1}" width="36" height="${h1}" rx="3" fill="var(--accent)" opacity=".85"><title>${x.lab}: ${x.n} runs, ${x.f} failed</title></rect>${x.f?`<rect x="${i*44+4}" y="${126-h2}" width="36" height="${h2}" rx="3" fill="${SVG_FAIL}"><title>${x.f} failed</title></rect>`:""}<text x="${i*44+22}" y="${120-h1}" text-anchor="middle" style="fill:var(--fg)">${x.n||""}</text><text x="${i*44+22}" y="142" text-anchor="middle" style="font-size:9px">${x.b}${i===hist.length-1?"+":""}</text></g>`}).join("")}</svg>`;
   // families
   const fam={};for(const r of ran){const f=r.case.split("-")[0];fam[f]=fam[f]||{n:0,p:0,f:0,s:0,c:0};fam[f].n++;if(OK(r.status))fam[f].p++;if(r.status==="fail")fam[f].f++;fam[f].s+=r.seconds;fam[f].c+=r.cost}
   const famRows=Object.entries(fam).sort((a,b)=>b[1].f-a[1].f||a[0].localeCompare(b[0]));
@@ -667,9 +681,9 @@ function insights(){
     return {a,n:rs.length,session:avg("session_s"),provider:avg("provider_s"),scan:avg("scan_s"),build:avg("build_s"),scanmax:Math.max(...rs.map(r=>r.timing.scan_max_ms||0))}}).filter(Boolean);
   const agentsArr=Object.entries(d.agents).map(([a,x])=>({a,...x}));
   $("#p-insights").innerHTML=`<div class="grid2">
-    <div class="card pad"><h2>Slowest runs</h2>${hbars(slow,r=>r.seconds,secs,r=>r.status==="fail"?"var(--bad)":agentColor(r.agent),lab)}</div>
-    <div class="card pad"><h2>Most expensive runs</h2>${hbars(dear,r=>r.cost,money,r=>r.status==="fail"?"var(--bad)":agentColor(r.agent),lab)}</div>
-    <div class="card pad"><h2>How long a run takes <span class="count muted">runs per duration · red failed</span></h2>${histSvg}</div>
+    <div class="card pad"><h2>Slowest runs</h2>${hbars(slow,r=>r.seconds,secs,r=>r.status==="fail"?CSS_FAIL:"var(--ok)",lab)}</div>
+    <div class="card pad"><h2>Most expensive runs</h2>${hbars(dear,r=>r.cost,money,r=>r.status==="fail"?CSS_FAIL:"var(--ok)",lab)}</div>
+    <div class="card pad"><h2>How long a run takes <span class="count muted">runs per duration · hatched failed</span></h2>${histSvg}</div>
     <div class="card pad"><h2>Cost by agent</h2>${hbars(agentsArr,x=>x.cost,money,x=>agentColor(x.a),x=>esc(x.a))}
       <h2 style="margin-top:16px">Average run by agent</h2>${hbars(agentsArr,x=>x.avg,secs,x=>agentColor(x.a),x=>esc(x.a))}</div>
     <div class="card pad"><h2>By case family</h2><table class="t"><tr><th>family</th><th class="r">runs</th><th style="width:40%">result</th><th class="r">avg</th><th class="r">cost</th></tr>
@@ -692,7 +706,7 @@ function historyPane(){
     let h=`<svg width="${W}" height="${H}">`;for(let i=0;i<=4;i++){const v=mx*i/4,y=m.t+ih*(1-v/mx);h+=`<line class="gridl" x1="${m.l}" x2="${W-m.r}" y1="${y}" y2="${y}"/><text x="${m.l-6}" y="${y+4}" text-anchor="end">${fmt(v)}</text>`}
     vals.forEach((v,i)=>{const bh=ih*v/mx,r=last[i];h+=`<rect x="${m.l+i*bw+1}" y="${m.t+ih-bh}" width="${Math.max(1,bw-2)}" height="${bh}" rx="2" fill="${col(r)}" ${r.name===cur?'stroke="var(--fg)" stroke-width="1.5"':""}><title>${r.name}: ${lbl(r)}</title></rect>`});
     el.innerHTML=h+`<text x="${m.l}" y="${H-5}">${esc(last[0].name.replace(/^\w+-/,""))}</text><text x="${W-m.r}" y="${H-5}" text-anchor="end">${esc(last[last.length-1].name.replace(/^\w+-/,""))}</text></svg>`};
-  bar($("#h1"),last.map(r=>100*r.pass/(r.runs-r.skip)),v=>Math.round(v)+"%",r=>r.fail?"var(--bad)":"var(--ok)",r=>`${r.pass}/${r.runs-r.skip} passed, ${r.fail} failed`);
+  bar($("#h1"),last.map(r=>100*r.pass/(r.runs-r.skip)),v=>Math.round(v)+"%",r=>r.fail?SVG_FAIL:"var(--ok)",r=>`${r.pass}/${r.runs-r.skip} passed, ${r.fail} failed`);
   bar($("#h2"),last.map(r=>r.cost),v=>"$"+v.toFixed(v<1?2:1),()=>"var(--s3)",r=>money2(r.cost));
 }
 
