@@ -500,7 +500,12 @@ def _text_column(line: str) -> str | None:
     if not m:
         return None
     col = m.group(1)
-    return col[:-1] if col[-1:] in "|<" else col
+    col = col[:-1] if col[-1:] in "|<" else col
+    # A column shows each byte its fields hold as one character, or two (`\n`): no more. Fields that
+    # could hold 3 bytes before a line of code are a listing's (`a2 1 0 'import os\n…'`: a notebook's
+    # cells printed by id, count and outputs, nb-01 on Claude Code, Dec 4), not a dump's.
+    held = sum(max(1, len(f.strip("|:")) // 2) for f in line[:m.start(1)].split())
+    return col if len(col) <= 2 * held + 2 else None
 
 
 # What a tool puts before each line it shows: grep's line number (`3:`, `3-` for context) or its file

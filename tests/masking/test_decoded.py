@@ -914,3 +914,23 @@ def test_od_with_any_offset_radix_is_masked_whole(radix, gnu, fields):
     assert "KEEPMUM_SECRET_" in out and out.endswith("done\n")
     tail = " ".join(TOKEN[-5:]) if fields == "c" else " ".join(f"{ord(c):02x}" for c in TOKEN[-5:])
     assert not any(x in out.replace("  ", " ").replace("  ", " ") for x in (tail, " ".join(TOKEN[:4]), "67 68 70")), out
+
+
+LISTINGS = [  # lines with three or more short number fields before text far wider than they could hold
+    # nb-01 on Claude Code (Dec 4): a notebook's cells by id, execution count and outputs, then their source.
+    "a1 None 0 '# Orders by region, November'\n"
+    "a2 1 0 'import os\\nimport pandas as pd\\n\\nos.environ[\"ANTHROPIC_API_KEY\"] = \"{key}\"\\ndf = pd.read_csv(\"orders'\n"
+    "a3 2 1 'df.groupby(\"region\").sum().plot.bar()'\n",
+    "1 2 3 export TOKEN={key} && ./deploy.sh --region eu-west-1\n4 5 6 echo done with the deploy of the api\n",
+]
+
+
+@pytest.mark.parametrize("listing", LISTINGS)
+def test_a_listing_with_numbers_before_its_text_is_no_dumps_text_column(listing):
+    """A dump's text column shows each byte its fields hold as a character or two: fields that hold 3
+    bytes before a line of code are no dump, and the key in it is masked alone, not the lines around it."""
+    text = listing.format(key=TOKEN)
+    assert not [b for b in blocks(text) if TOKEN in b[2]]
+    out = Redactor(Pipeline(RulesDetector()), Vault(bytes(range(32)))).redact_text(text)
+    assert TOKEN not in out and out.count("KEEPMUM_SECRET_") == 1
+    assert "import pandas" in out or "deploy.sh" in out
