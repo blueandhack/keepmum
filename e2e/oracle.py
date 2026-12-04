@@ -787,16 +787,30 @@ def _conversation(ex: Exchange):
     return model, None
 
 
+# Which conversation a request is of, where an agent says so: its thread or session, and the parent a
+# sub-agent's requests name. A sub-agent's conversation opens as its parent's does (the same system and
+# developer messages, the same prompt cache key), and its task then stood where the parent's prompt was:
+# Codex and opencode ran sub-01 with a `history` note each (Dec 4).
+_THREAD_HEADERS = ("thread-id", "x-codex-parent-thread-id", "x-opencode-session-id", "x-opencode-parent-session-id",
+                   "x-parent-session-id", "x-claude-code-session-id")
+
+
+def _thread(ex: Exchange) -> tuple:
+    headers = {k.lower(): v for k, v in (ex.headers or {}).items()}
+    return tuple(headers.get(h) for h in _THREAD_HEADERS)
+
+
 def history(case: Case, exchanges: list[Exchange]) -> list[Finding]:
     """Each request's earlier messages, against what the previous request of the same conversation
-    sent for them (same model, same first message, fewer messages). An agent resends its whole
+    sent for them (same model, same thread (_thread), same first message, fewer messages). An agent resends its whole
     conversation every turn; one sent differently, a value masked later that went out in clear before,
     misses the provider's prompt cache from there on: the rest of the session costs more, and nothing
     says why (Nov 18)."""
-    convs = [c for c in (_conversation(ex) for ex in exchanges) if c[1] and len(c[1]) >= 2]
+    convs = [(*c, _thread(ex)) for ex in exchanges if (c := _conversation(ex))[1] and len(c[1]) >= 2]
     out = []
-    for i, (model, msgs) in enumerate(convs):
-        prev = next((p for m, p in reversed(convs[:i]) if m == model and p[0] == msgs[0] and len(p) < len(msgs)), None)
+    for i, (model, msgs, thread) in enumerate(convs):
+        prev = next((p for m, p, t in reversed(convs[:i]) if m == model and t == thread and p[0] == msgs[0]
+                     and len(p) < len(msgs)), None)
         if prev is None:
             continue
         j = next((k for k in range(len(prev)) if prev[k] != msgs[k]), None)

@@ -439,3 +439,30 @@ def run_with(c: Case, transcript: Transcript):
     salt = secrets.token_bytes(32)
     found = judge(c, salt, [], {}, {}, transcript, {}, {"unresolved": 0, "errors": []}, 0, None)
     return {(f.cls, f.what) for f in found}, salt
+
+
+def _turns(*texts: str) -> bytes:
+    msgs = [{"role": "system", "content": "You are an agent."}] + [{"role": "user", "content": t} for t in texts]
+    return json.dumps({"model": "m", "input": msgs}).encode()
+
+
+_PARENT = {"thread-id": "t-1"}
+_CHILD = {"thread-id": "t-2", "x-codex-parent-thread-id": "t-1"}
+HISTORIES = [  # (requests as (headers, texts sent), a `history` note): sub-01 on Codex and opencode, Dec 4
+    ([(_PARENT, ("Start a sub-agent", "ok")), (_CHILD, ("Read procs.txt", "ok", "done"))], False),  # Codex
+    ([({"x-opencode-session-id": "s-1"}, ("Start a sub-agent", "ok")),
+      ({"x-opencode-session-id": "s-2", "x-opencode-parent-session-id": "s-1"}, ("Read procs.txt", "ok", "done"))], False),
+    # One thread sending its own earlier message differently is still reported.
+    ([(_PARENT, ("Start a sub-agent", "ok")), (_PARENT, ("Start a sub-agent", "OK", "next"))], True),
+    ([(_CHILD, ("Read procs.txt", "ok")), (_CHILD, ("Read procs.txt", "fine", "done"))], True),
+    # No thread named (agy, pi): as before, by model and first message.
+    ([({}, ("Start a sub-agent", "ok")), ({}, ("Start a sub-agent", "OK", "next"))], True),
+]
+
+
+@pytest.mark.parametrize("requests, noted", HISTORIES)
+def test_a_sub_agent_s_conversation_is_no_change_to_its_parent_s(requests, noted):
+    from e2e.oracle import history
+
+    ex = [Exchange("t", "POST", "/v1/responses", "", headers, _turns(*texts)) for headers, texts in requests]
+    assert bool(history(case(), ex)) is noted
