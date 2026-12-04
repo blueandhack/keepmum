@@ -393,7 +393,9 @@ def is_hostname(value: str) -> bool:
 # (doc-01, doc-02 on Codex, Nov 18). Capitals, then numbers between hyphens.
 _REFERENCE = re.compile(r"[A-Z]{2,10}(?:-\d{1,8})+")
 # A key's prefix alone (`sk_live_`), words and separators only: what a key looks like, not one (doc-02).
-_PREFIX_ONLY = re.compile(r"[A-Za-z]+(?:[_-][A-Za-z]+)*[_-]")
+# Also after its name, as an agent shows a key's kind and not the key: `cut -c1-12` of a config printed
+# `token:ghp_` and the model took it for a secret (multi-01 on Claude Code, Dec 3).
+_PREFIX_ONLY = re.compile(r"(?:[\w.-]+[:=][ \t]*)?[A-Za-z]+(?:[_-][A-Za-z]+)*[_-]")
 
 
 def is_reference(value: str) -> bool:
@@ -1218,6 +1220,8 @@ class RulesDetector:
                     continue
                 if not rule.user and is_pattern(src[max(0, start - 8):end]):
                     continue  # a regex, not a value: the model's own pattern for one
+                if rule.scan == "assignment" and _PREFIX_ONLY.fullmatch(value):
+                    continue  # `STRIPE_SECRET_KEY=sk_live_`: what kind of key, not one (an example, a key's start)
                 if rule.prose_guard and _PROSE_WORD.fullmatch(value) and _PROSE_NEXT.match(src, end):
                     continue
                 if rule.min_classes and char_classes(value) < rule.min_classes:

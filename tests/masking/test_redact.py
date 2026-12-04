@@ -1132,3 +1132,31 @@ def test_a_guess_beside_an_exact_find_gives_way_to_it(case):
     for value in masked:
         expected = expected.replace(value, "\0")
     assert re.sub(r"KEEPMUM_[A-Z]+_[0-9a-f]{8,12}", "\0", out) == expected, out
+
+
+# --- A value learned with its label, met again inside the whole key (multi-01 on Claude Code, Dec 3) ---------
+# The agent printed the start of a config's line (`cut -c1-16`), the model guessed it a secret with its label,
+# and the whole line, read later, went out as one placeholder for label and key: the agent wrote it back as
+# `token: token:ghp_…`. Each label shape, the piece as a guess, then the whole key in a later text.
+class _GuessPieces:
+    """The model: each given piece guessed a secret wherever a text shows it."""
+
+    def __init__(self, *pieces):
+        self.pieces = pieces
+
+    def detect(self, text):
+        return [Span(i, i + len(p), "SECRET", 0.9, "pf-serve") for p in self.pieces if (i := text.find(p)) >= 0]
+
+
+LABELED = {"yaml": "  token:", "spaced": "token: ", "a header's": "Authorization: Bearer ", "a word": "TOKEN ", "dashed": "x-token:"}
+
+
+@pytest.mark.parametrize("shape", LABELED)
+def test_a_value_learned_with_its_label_does_not_take_the_label_with_the_whole_key(shape):
+    label = LABELED[shape]
+    piece = label.strip() + FAKE_TOKEN[:8]  # the label and the key's start, as `cut` printed them
+    r = Redactor(Pipeline(RulesDetector(), _GuessPieces(piece)), Vault(SALT))
+    first = r.redact_text(f"github:\n{piece}\n")
+    assert piece.strip() not in first  # the guess stands: a key's start is masked, its label with it
+    later = r.redact_text(f"github:\n{label}{FAKE_TOKEN}\n")
+    assert FAKE_TOKEN[8:] not in later and f"{label}KEEPMUM_SECRET_" in later, later

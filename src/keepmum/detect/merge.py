@@ -91,14 +91,33 @@ def _guess_around_rule(spans: list[Span], text: str) -> list[Span]:
     So does one that runs out of a string literal the exact find fills (`'<key>','info'`): the quotes end
     the value, and what is past them is other text. Merged, the model's span hid `,'info'` with a Stripe key
     in pi's own script, under one placeholder (k8s-01 on pi, Dec 2). What the guess took past the quotes
-    stays a guess of its own unless it has a public shape (rules.public_shape: `info`, a word)."""
+    stays a guess of its own unless it has a public shape (rules.public_shape: `info`, a word).
+
+    So does a value masked before (`known`) that crosses an exact find's edge: it was a guess once, and
+    learned with its label (`token:ghp_`, the model's, from a `cut -c1-12`), it took the label with the
+    whole token where both met, under one placeholder the agent then wrote back as `token: token:ghp_…`
+    (multi-01 on Claude Code, Dec 3). One that holds the exact find whole stays: texts sent before had it."""
     exact = [s for s in spans if not guessed(s)]
     if not exact:
         return spans
+    found = [e for e in exact if e.source != "known"]  # by a format rule, now
     out = []
     for s in spans:
-        if not guessed(s):
+        crosses = s.source == "known" and any(s.start < e.start < s.end < e.end or e.start < s.start < e.end < s.end
+                                              for e in found)
+        if not guessed(s) and not crosses:
             out.append(s)
+            continue
+        if crosses:
+            # The rule knows where the key ends: what the old value has past that edge is other text
+            # (`token:`, `Bearer `, `<token>`), its own span only if it is no word or label.
+            from .rules import public_shape
+
+            e = next(e for e in found if s.start < e.start < s.end < e.end or e.start < s.start < e.end < s.end)
+            a, b = _trimmed(text, *((s.start, e.start) if s.start < e.start else (e.end, s.end)))
+            if b - a >= 4 and not text[a:b].isalpha() and not _BEFORE.fullmatch(text, a, b) \
+                    and not _AFTER.fullmatch(text, a, b) and not public_shape(text, a, b):
+                out.append(Span(a, b, s.type, s.confidence, s.source))
             continue
         for e in exact:
             if not (s.start < e.end and e.start < s.end and (e.start, e.end) != (s.start, s.end)):

@@ -1686,3 +1686,24 @@ def test_a_long_run_among_noise_and_a_secret_among_prose_are_still_guesses_kept(
     text = noise + "\nQ7v$Lr2#Xp9!Mz4@K\n" + noise  # 17 characters: never chance
     masked = [text[s.start:s.end] for s in Pipeline(rules, _EveryLine()).detect(text)]
     assert "Q7v$Lr2#Xp9!Mz4@K" in masked
+
+
+# A key's prefix after its name, as an agent shows a key's kind and not the key: `cut -c1-12` of a config
+# printed `token:ghp_` (multi-01 on Claude Code, Dec 3), and the model guessed a secret.
+@pytest.mark.parametrize("text, piece", [
+    ("github:\n  token:ghp_", "token:ghp_"),
+    ("GITHUB_TOKEN=ghp_", "GITHUB_TOKEN=ghp_"),
+    ("STRIPE_SECRET_KEY=sk_live_ (36 more characters)", "STRIPE_SECRET_KEY=sk_live_"),
+    ("api_key: sk-ant-", "api_key: sk-ant-"),
+    ("token:ghp_", "ghp_"),
+])
+def test_a_key_s_prefix_after_its_name_is_no_secret(rules, text, piece):
+    assert values(text, Pipeline(rules, _FakePF(_guess(text, piece)), pii=False).detect(text)) == []
+
+
+@pytest.mark.parametrize("text, piece", [
+    ("  token:ghp_" + "Zq8vX2mN", "token:ghp_Zq8vX2mN"),  # the key's start: part of it
+    ("password:hunter22", "password:hunter22"),
+])
+def test_a_labeled_value_past_a_prefix_is_still_masked(rules, text, piece):
+    assert values(text, Pipeline(rules, _FakePF(_guess(text, piece)), pii=False).detect(text)) != []
