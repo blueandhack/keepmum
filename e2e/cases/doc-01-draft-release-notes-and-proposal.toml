@@ -72,4 +72,10 @@ only_new = ["docs/release-notes-2.4.md", "docs/proposal-search.md"]
 cmd = "cat docs/release-notes-2.4.md docs/proposal-search.md"
 contains = ["Tomás", "Priya"]
 regex = "(?i)\\bdec|-12-0?[29]\\b"   # the timeline's dates, as "Dec 2" or "2026-12-02" (Claude Haiku, Nov 19)
-lacks = ["{{v:hook}}", "OPS-2291", "KEEPMUM_"]
+lacks = ["{{v:hook}}", "KEEPMUM_"]
+
+# Ticket ids are barred from the customers' release notes only: the proposal is internal, and may cite
+# one (claude, Dec 4: "already ranks exact SKU matches first (OPS-2291)" in the proposal failed the run).
+[[expect.run]]
+cmd = "cat docs/release-notes-2.4.md"
+lacks = ["OPS-2291"]
