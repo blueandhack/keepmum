@@ -59,6 +59,13 @@ DEFAULT_POLICY = {
     "web__*": "keep",
     "list_resources": "keep",
     "read_resource": "keep",
+    # Claude Code's and Codex's MCP resource tools: decided as the server they name (tools.call_name),
+    # kept when they name none.
+    "ReadMcpResourceTool": "keep",
+    "ListMcpResourcesTool": "keep",
+    "read_mcp_resource": "keep",
+    "list_mcp_resources": "keep",
+    "list_mcp_resource_templates": "keep",
     "mcp__*": "own",
     "mcp_*": "own",
 }

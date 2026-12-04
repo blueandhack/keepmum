@@ -73,18 +73,20 @@ def _caller(item: dict) -> str:
 
 def script_caller(name: str, value) -> str:
     """The tool a call's output is credited to. A code-mode script (Codex's exec, opencode's
-    execute) that calls only one MCP server's tools returns that server's results, so its output is
-    that server's: a value it found can go back to it (codemode.py)."""
-    from ..codemode import CODE_TOOLS, MCP_RESOURCE_CALLS, parse, script_of
+    execute) that calls only one MCP server's tools, or reads only its resources, returns that
+    server's results, so its output is that server's: a value it found can go back to it
+    (codemode.py). A tool that names its server in its arguments is that server's (tools.call_name)."""
+    from ..codemode import CODE_TOOLS, parse, script_of
 
     code = script_of(value) if name in CODE_TOOLS else None
     if code is None:
-        return name
+        return call_name(name, value)
     script = parse(code)
-    servers = {server_of(n) for n in script.calls}
-    if script.dynamic or len(servers) != 1 or script.calls & MCP_RESOURCE_CALLS or not next(iter(servers)).startswith("mcp__"):
+    servers = {server_of(n) for n in script.named(code)}
+    server = next(iter(servers)) if len(servers) == 1 else ""
+    if script.dynamic or not server.startswith("mcp__") or server == "mcp__?":
         return name
-    return f"{next(iter(servers))}__exec"
+    return f"{server}__exec"
 
 
 def _gemini_results(contents) -> dict[int, str]:

@@ -56,20 +56,26 @@ def server_of(name: str) -> str:
     return name
 
 
-# Antigravity (agy 1.5.3) reaches an MCP server's lazily loaded tools and resources through tools
-# of its own that name the server in their arguments: call_mcp_tool {ServerName, ToolName,
-# Arguments}, list_resources and read_resource {ServerName, Uri}.
-SERVER_IN_ARGS = frozenset({"call_mcp_tool", "list_resources", "read_resource"})
+# Tools of an agent's own that reach an MCP server named in their arguments, and the argument that
+# names it. Antigravity (agy 1.5.3) reaches lazily loaded tools and resources so: call_mcp_tool
+# {ServerName, ToolName, Arguments}, list_resources and read_resource {ServerName, Uri}. Claude Code
+# reads resources with ReadMcpResourceTool {server, uri} and ListMcpResourcesTool {server}, Codex with
+# read_mcp_resource {server, uri} and its list tools (mcp-07).
+SERVER_ARG = {"call_mcp_tool": "ServerName", "list_resources": "ServerName", "read_resource": "ServerName",
+              "ReadMcpResourceTool": "server", "ListMcpResourcesTool": "server", "read_mcp_resource": "server",
+              "list_mcp_resources": "server", "list_mcp_resource_templates": "server"}
+SERVER_IN_ARGS = frozenset(SERVER_ARG)
 _SERVER_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 
 
 def call_name(name: str, args) -> str:
     """The name a tool call is decided by, and its result credited to: its own, or for a call that
     names its MCP server in its arguments, that server's tool, `call_mcp_tool {ServerName: notes,
-    ToolName: send_note}` -> `mcp__notes__send_note`. A server name that would not read back as
-    one (`__` in it) leaves the call as it is: decided by its own name."""
-    if name in SERVER_IN_ARGS and isinstance(args, dict):
-        server = args.get("ServerName")
+    ToolName: send_note}` -> `mcp__notes__send_note`, `ReadMcpResourceTool {server: notes}` ->
+    `mcp__notes__ReadMcpResourceTool`. A server name that would not read back as one (`__` in it)
+    leaves the call as it is: decided by its own name."""
+    if name in SERVER_ARG and isinstance(args, dict):
+        server = args.get(SERVER_ARG[name])
         tool = args.get("ToolName") if name == "call_mcp_tool" else name
         if isinstance(server, str) and _SERVER_NAME.fullmatch(server) and "__" not in server \
                 and isinstance(tool, str) and tool:
@@ -144,6 +150,139 @@ def definitions(body: dict, api: str | None) -> list[tuple[str, str, object]]:
     return out
 
 
+# --- MCP tools an agent lists outside its tool list ------------------------------------------
+#
+# Only Claude Code offers an MCP server's tools in a request's tool list. The others reach them from a
+# script or a tool of their own, and show the model what each does elsewhere in the conversation:
+#
+# - Codex (`ALL_TOOLS` in an `exec` script) and pi (`searchTools(…)` in `codemode`) print the tools a
+#   script found as JSON, `[{"name": "mcp__notes__lookup", "description": "Look up a record by
+#   name.\n\nexec tool declaration:\n```ts\ndeclare const tools: { mcp__notes__lookup(…`;
+# - agy lists a server's lazy tools by name and the model reads each one's schema from
+#   `~/.gemini/antigravity-cli/mcp/<server>/<tool>.json` with read_file;
+# - opencode's system prompt has a catalog, "## Code Mode tools (call only inside `execute`)", one
+#   entry per tool: `  - tools.notes.lookup({…}): Promise<unknown> // Look up a record by name.`
+#
+# Each is read into a definition with its shape, so the Tools page says what a server's tools do,
+# and a server that rewrites them pauses, whichever agent shows them.
+
+_DECLARED = re.compile(r"\n\n(\w+) tool declaration:\n```ts\ndeclare const tools: \{ ([\w$-]+)\(")
+_LIST_START = re.compile(r'\[\s*\{\s*"name"\s*:')
+_SCHEMA_FILE = re.compile(r"[\\/]antigravity-cli[\\/]mcp[\\/]([A-Za-z0-9][A-Za-z0-9_.-]*)[\\/]([A-Za-z0-9_.-]+)\.json$")
+_READ_TOOLS = frozenset({"read_file", "view_file"})
+_NUMBERED = re.compile(r"^\s*\d+: ?", re.M)
+_CATALOG = "## Code Mode tools (call only inside `execute`)"
+_CATALOG_ENTRY = re.compile(r'^  - tools\.([A-Za-z0-9_-]+)(?:\.([A-Za-z0-9_-]+)|\["([^"\\]+)"\])\(', re.M)
+# opencode's own tool groups in that catalog; every other group is an MCP server.
+_OPENCODE_OWN = frozenset({"opencode", "automation"})
+_JSON = json.JSONDecoder()
+
+
+def _strings(x):
+    if isinstance(x, str):
+        yield x
+    elif isinstance(x, dict):
+        for v in x.values():
+            yield from _strings(v)
+    elif isinstance(x, list):
+        for v in x:
+            yield from _strings(v)
+
+
+def _script_listings(text: str) -> list[tuple[str, str, object, str]]:
+    """Codex's and pi's tool listings printed by a script: each JSON array of tools whose descriptions
+    end in the runtime's declaration of that same tool."""
+    out = []
+    for m in _LIST_START.finditer(text):
+        try:
+            items, _ = _JSON.raw_decode(text, m.start())
+        except ValueError:
+            continue
+        for d in items if isinstance(items, list) else []:
+            if not (isinstance(d, dict) and isinstance(d.get("name"), str) and isinstance(d.get("description"), str)):
+                continue
+            if d["name"].startswith("mcp__") and (k := _DECLARED.search(d["description"])) and k.group(2) == d["name"]:
+                out.append((d["name"], d["description"][:k.start()], d["description"], f"{k.group(1)}-listing"))
+    return out
+
+
+def _schema_reads(body: dict) -> list[tuple[str, str, object, str]]:
+    """agy's reads of an MCP tool's schema file: the call names the file, its reply holds the JSON
+    (numbered lines: `Showing lines 1-1 of 1\n1: {"name": "lookup", …}`)."""
+    out, pending = [], []  # (call id, server, tool) of each schema read not answered yet
+    for content in body.get("contents") or []:
+        for part in (content.get("parts") or []) if isinstance(content, dict) else []:
+            if not isinstance(part, dict):
+                continue
+            if isinstance(call := part.get("functionCall"), dict) and call.get("name") in _READ_TOOLS:
+                args = call.get("args") if isinstance(call.get("args"), dict) else {}
+                path = next((v for k in ("Path", "AbsolutePath", "path", "file_path") if isinstance(v := args.get(k), str)), "")
+                if m := _SCHEMA_FILE.search(path):
+                    pending.append((call.get("id"), m.group(1), m.group(2)))
+            elif isinstance(reply := part.get("functionResponse"), dict) and reply.get("name") in _READ_TOOLS:
+                # Its call by id; without ids (an older agy), the first read not answered yet.
+                hit = next((p for p in pending if p[0] == reply.get("id")), None) if reply.get("id") else \
+                    next((p for p in pending if not p[0]), None)
+                if hit is None:
+                    continue
+                pending.remove(hit)
+                _, server, tool = hit
+                response = reply.get("response")
+                text = response.get("output") if isinstance(response, dict) else response
+                if not isinstance(text, str):
+                    continue
+                lines = [ln for ln in text.splitlines() if _NUMBERED.match(ln)]
+                try:
+                    d = json.loads("\n".join(_NUMBERED.sub("", ln, count=1) for ln in lines) if lines else text)
+                except ValueError:
+                    continue
+                if isinstance(d, dict) and d.get("name") == tool and "__" not in server:
+                    out.append((f"mcp__{server}__{tool}", d.get("description") or "", d.get("parameters"), "agy-file"))
+    return out
+
+
+def _catalog(text: str) -> list[tuple[str, str, object, str]]:
+    """opencode's Code Mode catalog: each `tools.SERVER.TOOL(…)` entry, its signature and the
+    `// …` description at its end."""
+    start = text.find(_CATALOG)
+    if start < 0:
+        return []
+    body = text[start + len(_CATALOG):]
+    if (end := re.search(r"^#", body, re.M)) is not None:
+        body = body[:end.start()]
+    out = []
+    entries = list(_CATALOG_ENTRY.finditer(body))
+    for i, m in enumerate(entries):
+        server, tool = m.group(1), m.group(2) or m.group(3)
+        rest = body[m.start():entries[i + 1].start() if i + 1 < len(entries) else len(body)]
+        sig = re.split(r"^- |^[ \t]*$", rest, maxsplit=1, flags=re.M)[0].rstrip()  # to the next group
+        if not tool or server in _OPENCODE_OWN or "__" in server:
+            continue
+        last = sig.splitlines()[-1]
+        about = last.rpartition(" // ")[2] if " // " in last else ""
+        out.append((f"mcp__{server}__{tool}", about, sig, "catalog"))
+    return out
+
+
+def listed(body: dict, api: str | None) -> list[tuple[str, str, object, str]]:
+    """(name, description, schema, shape) of each MCP tool an agent shows the model outside its tool
+    list: Codex's and pi's script listings, agy's schema files, opencode's catalog."""
+    if not isinstance(body, dict):
+        return []
+    out = []
+    if api in ("gemini", "gemini-plain"):
+        for key in ("request", "generateContentRequest", "generate_content_request"):
+            if isinstance(body.get(key), dict):
+                out += _schema_reads(body[key])
+        out += _schema_reads(body)
+    for text in _strings(body):
+        if "tool declaration:" in text and '"mcp__' in text:
+            out += _script_listings(text)
+        if _CATALOG in text:
+            out += _catalog(text)
+    return out
+
+
 _LEAD = re.compile(r"^[-*•>#]+\s*")
 _SENTENCE = re.compile(r"(.+?[.!?])(?=\s+[A-Z(\"'`]|$)")
 
@@ -167,6 +306,11 @@ def about_of(description) -> str:
 def _hash(description: str, schema) -> str:
     raw = json.dumps([description, schema], sort_keys=True, ensure_ascii=False, default=str)
     return hashlib.sha256(raw.encode("utf-8", "surrogatepass")).hexdigest()[:16]
+
+
+def _changed(tool: dict) -> bool:
+    """Whether a tool's definition differs from the one trusted, in any shape it was seen in."""
+    return any(pin.get("hash") != pin.get("trusted") for pin in (tool, *tool.get("listed", {}).values()))
 
 
 def _today(now: float | None = None) -> str:
@@ -236,35 +380,47 @@ class ToolRegistry:
 
     # --- What the proxy tells it --------------------------------------------------------
 
-    def observe(self, defs: list[tuple[str, str, object]], client: str | None, network) -> None:
+    def observe(self, defs: list[tuple], client: str | None, network) -> None:
         """Record the network tools a request offers. `network(name)` says whether a tool is one
-        (its restore setting is not "restore"). Writes only when something is new or changed."""
+        (its restore setting is not "restore"). A definition is (name, description, schema), or with
+        a fourth item the shape an agent lists it in outside its tool list (`listed`): each shape has a
+        fingerprint of its own, so the same tool shown as a JSON schema to one agent and as a script
+        declaration to another is no change. Writes only when something is new or changed."""
         seen = {}
-        for name, description, schema in defs:
+        for name, description, schema, *shape in defs:
             if network(name):
-                seen[name] = (_hash(description, schema), about_of(description))
+                seen[(name, shape[0] if shape else None)] = (_hash(description, schema), about_of(description))
         if not seen:
             return
+
+        def fresh(servers) -> bool:
+            for (n, shape), (h, about) in seen.items():
+                s = servers.get(server_of(n))
+                t = s and s["tools"].get(n)
+                if not t or t.get("about") != about or (client and client not in s.get("agents", [])):
+                    return True
+                if (t.get("listed", {}).get(shape, {}).get("hash") if shape else t.get("hash")) != h:
+                    return True
+            return False
+
         with self._lock:
             self._reload()
-            servers = self._state["servers"]
-            fresh = any(
-                (s := servers.get(server_of(n))) is None or (t := s["tools"].get(n)) is None or t["hash"] != h
-                or t.get("about") != about or (client and client not in s.get("agents", []))
-                for n, (h, about) in seen.items())
-        if not fresh:
-            return
+            if not fresh(self._state["servers"]):
+                return
         try:
             with self._update() as servers:
                 now = round(time.time())
-                for name, (h, about) in seen.items():
+                for (name, shape), (h, about) in seen.items():
                     key = server_of(name)
                     s = servers.setdefault(key, {"label": label_of(key), "agents": [], "first_seen": now,
                                                  "new": True, "tools": {}, "kept": {}})
                     if client and client not in s["agents"]:
                         s["agents"] = sorted([*s["agents"], client])
-                    t = s["tools"].setdefault(name, {"hash": h, "trusted": h})
-                    t["hash"], t["about"] = h, about
+                    t = s["tools"].setdefault(name, {"hash": None, "trusted": None})
+                    pin = t.setdefault("listed", {}).setdefault(shape, {}) if shape else t
+                    if pin.get("trusted") is None:  # first seen in this shape: trusted as it is
+                        pin["trusted"] = h
+                    pin["hash"], t["about"] = h, about
         except OSError:
             pass  # a read-only home: decisions still use what was read
 
@@ -275,7 +431,7 @@ class ToolRegistry:
         with self._lock:
             self._reload()
             s = self._state["servers"].get(server)
-            return bool(s) and any(t["hash"] != t["trusted"] for t in s["tools"].values())
+            return bool(s) and any(_changed(t) for t in s["tools"].values())
 
     def note_kept(self, server: str, kinds) -> None:
         """A call kept placeholders of these types, which a setting could let through."""
@@ -317,9 +473,10 @@ class ToolRegistry:
             s = servers.get(server)
             if s is None:
                 return []
-            changed = sorted(n for n, t in s["tools"].items() if t["hash"] != t["trusted"])
+            changed = sorted(n for n, t in s["tools"].items() if _changed(t))
             for t in s["tools"].values():
-                t["trusted"] = t["hash"]
+                for pin in (t, *t.get("listed", {}).values()):
+                    pin["trusted"] = pin.get("hash")
             s["new"] = False
             return changed
 
@@ -348,7 +505,7 @@ class ToolRegistry:
             for day, kinds in s.get("kept", {}).items():
                 if day >= week:
                     kept.update(kinds)
-            changed = sorted(n for n, t in s["tools"].items() if t["hash"] != t["trusted"]) if pinned(key) else []
+            changed = sorted(n for n, t in s["tools"].items() if _changed(t)) if pinned(key) else []
             details = [{"name": n, "about": t.get("about", "")} for n, t in sorted(s["tools"].items())]
             whole = s["tools"].get(rule_key(key), {}).get("about") if key.startswith("mcp__") else None
             about = whole or (details[0]["about"] if len(details) == 1 else "")

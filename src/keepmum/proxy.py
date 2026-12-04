@@ -95,7 +95,7 @@ from .redact.redactor import QUOTED
 from .responses import ResponsesStreamRestorer, restore_responses
 from .restore import DEFAULT_POLICY, StreamRestorer, ToolPolicy, restore_response, rule_for, take_tools, take_urls
 from .stats import Stats, client_of, flows, guard_summary, provider_of
-from .tools import BULK, CONTACTS, definitions
+from .tools import BULK, CONTACTS, definitions, listed
 
 # httpcore asks for sniffio on every call that takes a lock, to tell asyncio from trio, and goes on
 # with asyncio when it is not there. Python does not remember a module it could not find, so each
@@ -820,7 +820,7 @@ class Proxy:
             self.redactor.typed_in, self.redactor.aside = {}, False
         if self.tools is not None:
             try:
-                self.tools.observe(definitions(body, api), origin[0] if origin else None,
+                self.tools.observe(definitions(body, api) + listed(body, api), origin[0] if origin else None,
                                    lambda name: rule_for(name, self.policy)[1] != "restore")
             except Exception as e:  # the registry never stops a request
                 log.warning("tool list not recorded (%s)", type(e).__name__)

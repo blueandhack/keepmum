@@ -116,7 +116,7 @@ The most important ones; [Limitations](https://keepmum.app/docs/about/limitation
 - **Local transcripts keep real values.** keepmum protects what leaves your Mac, not what is stored on it.
 - **False positives on unusual identifiers** (Azure resource IDs, Kubernetes pod hashes, memory addresses). Over-masking costs the model some context but never leaks.
 - **Images and PDFs pass through unscanned**, and a secret a command transforms beyond plain encoding (`rev`, compressed, split across commands) can get past.
-- **A Codex script can pass a command's output to a network tool itself.** keepmum withholds secrets in a provider's format there, and warns about the rest.
+- **A Codex or pi script can pass a command's output to a network tool itself.** keepmum withholds secrets in a provider's format there, and warns about the rest.
 - **Each agent has its own edges:** Gemini CLI and the Antigravity CLI only through `keepmum gemini` and `keepmum agy`; opencode's `anthropic` and `openai` providers only; Claude Code's Remote Control is off while it goes through keepmum.
 - **English-first, and macOS on Apple silicon only.**
 

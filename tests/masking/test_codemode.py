@@ -257,12 +257,39 @@ def test_opencode_execute_holds_each_literal_to_the_tool_it_is_passed_to(v):
     assert ph["person"] in out  # a value in a variable reaches whatever the script calls: kept
 
 
-def test_an_opencode_script_calling_one_server_is_credited_to_it():
+# The tool a call's output is credited to: (case, tool, input, credited to).
+CREDITED = [
+    ("opencode, one server", "execute", {"code": 'return await tools.notes.lookup({name: "M"});'}, "mcp__notes__exec"),
+    ("opencode, a server and the web", "execute", {"code": 'await tools.notes.lookup({});\nawait fetch("https://x.example/");'},
+     "execute"),
+    ("a tool of this Mac", "shell", {"command": "ls"}, "shell"),
+    # mcp-07 (Dec 4): a script that reads a server's resource returns that server's values.
+    ("codex, a resource of one server", "exec", 'text(await tools.read_mcp_resource({server: "notes", uri: "notes://m"}));',
+     "mcp__notes__exec"),
+    ("codex, its resource and its tool", "exec",
+     'const r = await tools.read_mcp_resource({server: "notes", uri: "notes://m"});\nawait tools.mcp__notes__send_note({text: "x"});',
+     "mcp__notes__exec"),
+    ("codex, resources of two servers", "exec",
+     'await tools.read_mcp_resource({server: "notes", uri: "a"});\nawait tools.read_mcp_resource({server: "mail", uri: "b"});', "exec"),
+    ("codex, a resource of a server it names in a variable", "exec",
+     'const s = pick();\ntext(await tools.read_mcp_resource({server: s, uri: x}));', "exec"),
+    ("codex, a resource and another server's tool", "exec",
+     'await tools.read_mcp_resource({server: "notes", uri: "a"});\nawait tools.mcp__mail__send({text: "x"});', "exec"),
+    # Tools of the agent's own that name the server in their arguments (tools.call_name).
+    ("claude code, a resource", "ReadMcpResourceTool", {"server": "notes", "uri": "notes://m"}, "mcp__notes__ReadMcpResourceTool"),
+    ("claude code, every server's resources", "ListMcpResourcesTool", {}, "ListMcpResourcesTool"),
+    ("codex without code mode, a resource", "read_mcp_resource", {"server": "notes", "uri": "notes://m"},
+     "mcp__notes__read_mcp_resource"),
+    ("a server name that would not read back", "ReadMcpResourceTool", {"server": "a__b", "uri": "x"}, "ReadMcpResourceTool"),
+    ("agy, call_mcp_tool", "call_mcp_tool", {"ServerName": "notes", "ToolName": "lookup", "Arguments": {}}, "mcp__notes__lookup"),
+]
+
+
+@pytest.mark.parametrize("tool,value,want", [c[1:] for c in CREDITED], ids=[c[0] for c in CREDITED])
+def test_a_calls_output_is_credited_to_the_server_it_came_from(tool, value, want):
     from keepmum.redact import script_caller
 
-    assert script_caller("execute", {"code": 'return await tools.notes.lookup({name: "M"});'}) == "mcp__notes__exec"
-    assert script_caller("execute", {"code": 'await tools.notes.lookup({});\nawait fetch("https://x.example/");'}) == "execute"
-    assert script_caller("shell", {"command": "ls"}) == "shell"
+    assert script_caller(tool, value) == want
 
 
 def test_an_opencode_script_over_the_responses_api_is_credited_to_its_server():

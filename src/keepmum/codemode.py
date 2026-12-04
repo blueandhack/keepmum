@@ -156,17 +156,21 @@ class Script:
             return f"mcp__{m.group(2) if m else '?'}__{lit.call}"
         return lit.call
 
-    def network(self, source: str, action_of) -> set[str]:
-        """The tools the script names whose policy is not "restore" (`action_of(name)`)."""
+    def named(self, source: str) -> set[str]:
+        """The tools the script calls, as each is decided: an MCP resource call as the server its
+        `server` literal names (`mcp__notes__read_mcp_resource`), `mcp__?__…` when none does."""
         names = set()
         for name in self.calls:
             if name in MCP_RESOURCE_CALLS:
-                servers = {self.tool_name(lit, source) for lit in self.literals if lit.call == name} or \
+                names |= {self.tool_name(lit, source) for lit in self.literals if lit.call == name} or \
                     {f"mcp__?__{name}"}
-                names |= servers
             else:
                 names.add(name)
-        return {n for n in names if action_of(n) != "restore"}
+        return names
+
+    def network(self, source: str, action_of) -> set[str]:
+        """The tools the script names whose policy is not "restore" (`action_of(name)`)."""
+        return {n for n in self.named(source) if action_of(n) != "restore"}
 
 
 def parse(source: str) -> Script:
