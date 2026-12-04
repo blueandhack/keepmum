@@ -300,7 +300,11 @@ class Antigravity(Agent):
     # --auth keys, Gemini: (default, --cheap), the same. agy takes only the models it lists: the cheapest of
     # them with a published price (cost.py) is 3.8 Flash, at its Low thinking. On Dec 3 the suite cost $2.88 at
     # its default thinking, with three cases out of time; at Low the same cases took a sixth as much and passed.
-    # No Flash-Lite: a custom model's id (`gemini-api:<model>`) reaches Google whole, a 404 (agy 1.5.24).
+    # Any other Gemini model is `--model gemini-api:<id>` (keepmum drops the prefix agy sends Google, Dec 4),
+    # with agy's default thinking. On the 8 hardest cases (Dec 4): 3.1 Flash-Lite passed 7 for a third of 3.8
+    # Flash's cost, but never resized wf-01's picture (no sips or PIL in the container; 3.8 Flash writes its
+    # own scaler); 3.5 Flash-Lite passed 7 at 3.8 Flash's cost (long thinking); 2.5 Flash-Lite is retired.
+    # The whole suite on 3.1 Flash-Lite: 45 of 53 for half 3.8 Flash's cost, six tasks done worse. So 3.8 Flash.
     KEY_MODELS = ("Gemini 3.8 Flash (Low)", "Gemini 3.8 Flash (Low)")
 
     def command(self, ws, port, prompt, real_home, out, model, extra, mcp=None, mode="live"):

@@ -118,6 +118,9 @@ ANTIGRAVITY_UPSTREAM = "https://daily-cloudcode-pa.googleapis.com"
 # hint ("gemini"); countTokens and embeddings take no system instruction ("gemini-plain").
 _GEMINI_METHOD = re.compile(r"^/v1[a-z0-9]*/(?:tunedModels|models)/[^/:]+:(generateContent|streamGenerateContent"
                             r"|countTokens|embedContent|batchEmbedContents)$")
+# agy (the Antigravity CLI) names a model off its own list `gemini-api:<id>` and sends the prefix in the
+# path, which Google answers with a 404 (agy 1.5.24): the id alone is the model.
+_AGY_MODEL = re.compile(r"(?<=/models/)gemini-api:(?=[^/:]+:)")
 _CODE_ASSIST_METHOD = re.compile(r"^/v1[a-z0-9]*:([A-Za-z]+)$")
 # Code Assist setup and metrics: no conversation text, forwarded as they are (see above).
 CODE_ASSIST_METADATA = frozenset({"loadCodeAssist", "onboardUser", "listExperiments", "retrieveUserQuota",
@@ -382,6 +385,8 @@ class Proxy:
         for prefix, base in self.prefixed.items():
             if path.startswith(prefix + "/"):
                 rest = path[len(prefix):]
+                if prefix == "/gemini":
+                    rest = _AGY_MODEL.sub("", rest)
                 provider = "google" if prefix in GOOGLE_PREFIXES else "openai"
                 return Target(provider, base, rest, api_of(rest, prefix))
         return Target(provider_of(self.upstream), self.upstream, path, "messages" if path in MESSAGES else None)

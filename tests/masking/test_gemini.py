@@ -333,7 +333,11 @@ def test_keepmum_agy_scans_a_gateway(tmp_path, monkeypatch):
     assert canary in out.read_text()
 
 
-def test_keepmum_agy_scans_a_gemini_api_key(tmp_path, monkeypatch):
+@pytest.mark.parametrize("model", [
+    "gemini-3.8-flash",  # one of agy's own models
+    "gemini-api:gemini-3.1-flash-lite",  # any other: agy sends its `gemini-api:` prefix, Google wants the id
+])
+def test_keepmum_agy_scans_a_gemini_api_key(tmp_path, monkeypatch, model):
     """With `"modelProvider": "gemini"` in its settings, agy uses GEMINI_API_KEY: the Gemini API at
     GOOGLE_GEMINI_BASE_URL, the key in x-goog-api-key. Left unset, its calls went to Google around
     keepmum. keepmum takes the variable's place (an address set before is where it forwards), and
@@ -347,7 +351,7 @@ def test_keepmum_agy_scans_a_gemini_api_key(tmp_path, monkeypatch):
         base = os.environ["GOOGLE_GEMINI_BASE_URL"]
         assert base.endswith("/gemini") and os.environ["GOOGLE_VERTEX_BASE_URL"].endswith("/vertex"), base
         body = json.dumps({{"contents": [{{"role": "user", "parts": [{{"text": "token {canary}"}}]}}]}}).encode()
-        req = urllib.request.Request(base + "/v1beta/models/m:streamGenerateContent?alt=sse", data=body,
+        req = urllib.request.Request(base + "/v1beta/models/{model}:streamGenerateContent?alt=sse", data=body,
                                      headers={{"content-type": "application/json", "x-goog-api-key": "AIza-test"}})
         open({str(out)!r}, "w").write(urllib.request.urlopen(req).read().decode())
         """)
@@ -361,7 +365,8 @@ def test_keepmum_agy_scans_a_gemini_api_key(tmp_path, monkeypatch):
         upstream.stop()
     assert result.exit_code == 0, result.output
     sent = b"".join(mock.received).decode()
-    assert "streamGenerateContent" in sent and canary not in sent and PLACEHOLDER.search(sent)
+    assert sent.startswith(f"/v1beta/models/{model.removeprefix('gemini-api:')}:streamGenerateContent?alt=sse")
+    assert canary not in sent and PLACEHOLDER.search(sent)
     assert canary in out.read_text()
 
 
