@@ -842,32 +842,61 @@ def _blocks(text: str, columns: bool = True) -> list[tuple[int, int, str]]:
     return sorted(out)
 
 
+_JSON_STRING = re.compile(r'"((?:[^"\\]|\\.)*)"', re.S)
+_JSON_ESCAPE = re.compile(r"\\(?:u([0-9a-fA-F]{4})|(.))", re.S)
+_JSON_SIMPLE = {"n": "\n", "r": "\r", "t": "\t", "b": "\b", "f": "\f", "/": "/", "\\": "\\", '"': '"'}
+
+
+def json_strings(text: str, least: int = 20):
+    """(decoded, places) of each string of a JSON document's text with `least` characters or more:
+    places[i] is where decoded[i] is written in text, however the encoder escaped it. Go's writes < > &
+    as \\u003c \\u003e \\u0026 (agy's tool output), Python's by default all past ASCII, PHP's / as \\/:
+    a decoded block written back out by another encoder is not found in text (enc-01 on agy, Dec 4: an
+    `od -An -tx1z` dump's `\\u003e…\\u003c` column, decoded, lost its place, and its key went out)."""
+    for m in _JSON_STRING.finditer(text):
+        raw, base = m.group(1), m.start(1)
+        if len(raw) < least:
+            continue
+        chars, places, at = [], [], 0
+        for e in _JSON_ESCAPE.finditer(raw):
+            for i in range(at, e.start()):
+                chars.append(raw[i])
+                places.append((base + i, base + i + 1))
+            if e.group(1):
+                cp = int(e.group(1), 16)
+                if 0xDC00 <= cp < 0xE000 and chars and 0xD800 <= ord(chars[-1]) < 0xDC00:
+                    chars[-1] = chr(0x10000 + ((ord(chars[-1]) - 0xD800) << 10) + cp - 0xDC00)
+                    places[-1] = (places[-1][0], base + e.end())
+                    at = e.end()
+                    continue
+                chars.append(chr(cp))
+            else:
+                chars.append(_JSON_SIMPLE.get(e.group(2), e.group(2)))
+            places.append((base + e.start(), base + e.end()))
+            at = e.end()
+        for i in range(at, len(raw)):
+            chars.append(raw[i])
+            places.append((base + i, base + i + 1))
+        if len(chars) >= least:
+            yield "".join(chars), places
+
+
 def encoded(text: str, depth: int = 2) -> list[tuple[int, int, str]]:
     """blocks(text), and in text that is a JSON document (Codex's command output is JSON in a text
-    field), the blocks in each of its strings, at the place their JSON-escaped form sits in text."""
+    field, agy's is Go's JSON), the blocks in each of its strings, at the place they are written in text."""
     out: list[tuple[int, int, str]] = []
     if depth and text.lstrip()[:1] in "{[" and len(text) >= 40:
         import json
 
         try:
-            doc = json.loads(text)
+            json.loads(text)
         except ValueError:
             return blocks(text)
-        todo, strings = [doc], []
-        while todo:
-            x = todo.pop()
-            if isinstance(x, dict):
-                todo += x.values()
-            elif isinstance(x, list):
-                todo += x
-            elif isinstance(x, str) and len(x) >= 20:
-                strings.append(x)
-        for s in strings:
+        for s, places in json_strings(text):
             for a, b, d in encoded(s, depth - 1):
-                form = json.dumps(s[a:b], ensure_ascii=False)[1:-1]
-                at = text.find(form)
-                if at >= 0 and not any(x <= at < y for x, y, _ in out):
-                    out.append((at, at + len(form), d))
+                at, end = places[a][0], places[b - 1][1]
+                if not any(x < end and at < y for x, y, _ in out):
+                    out.append((at, end, d))
     # Read as it is too: a JSON document's own text, a dump that is not in one.
     out += [b for b in blocks(text) if not any(x < b[1] and b[0] < y for x, y, _ in out)]
     return out

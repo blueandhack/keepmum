@@ -197,13 +197,41 @@ def test_names_in_a_value_masked_whole_are_no_pieces_of_it(run):
     assert TOKEN[4:20] not in r.redact_text(f"cut: {TOKEN[4:20]}\n")
 
 
+def _go_json(obj) -> str:
+    """As Go's encoding/json writes it: < > & escaped (agy's tool output)."""
+    return json.dumps(obj, ensure_ascii=False).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+
+
+# A command's output as an agent hands it on, in a JSON document: each encoder escapes its own way, and a
+# block decoded from a string is masked where the string writes it (enc-01 on agy over DeepSeek, Dec 4:
+# `od -An -tx1z`'s `>…<` column in Go's JSON, written back by Python's, was not found, and the key went out).
+ENCODERS = {
+    "Codex's (Python's json, ASCII only)": json.dumps,
+    "past ASCII as it is": lambda o: json.dumps(o, ensure_ascii=False),
+    "agy's (Go's json)": _go_json,
+    "Go's, upper-case hex": lambda o: _go_json(o).replace("u003c", "u003C").replace("u003e", "u003E"),
+    "PHP's (/ escaped)": lambda o: json.dumps(o).replace("/", "\\/"),
+    "terminal lines (\\r\\n)": lambda o: json.dumps({k: v.replace("\n", "\r\n") if isinstance(v, str) else v
+                                                  for k, v in o.items()}),
+}
+
+
+@pytest.mark.parametrize("encoder", ENCODERS)
 @pytest.mark.parametrize("name", FORMATS)
-def test_codex_output_a_json_document_in_a_text_field_is_read_too(name):
-    """Codex's command output is JSON in a text field: its new lines are `\\n`, and od's `\\n` is `\\\\n`."""
-    doc = json.dumps({"chunk_id": "3bf602", "exit_code": 0, "output": FORMATS[name]})
+def test_output_in_a_json_document_is_read_however_it_was_escaped(name, encoder):
+    doc = ENCODERS[encoder]({"chunk_id": "3bf602", "exit_code": 0, "output": FORMATS[name]})
     out = Redactor(Pipeline(RulesDetector()), Vault(bytes(range(32)))).redact_text(doc)
     assert "KEEPMUM_SECRET_" in out and not any(x in out for x in ("ghp", "Zq8v", "4749", "R0lU"))
     assert json.loads(out)["chunk_id"] == "3bf602"  # still a JSON document
+
+
+def test_a_json_string_is_read_with_the_place_of_each_character():
+    from keepmum.decoded import json_strings
+
+    text = '{"a": "x\\u003e\\ud83d\\ude00\\n\\/\\"\\\\é' + "y" * 20 + '"}'
+    [(s, places)] = list(json_strings(text))
+    assert s == 'x>\U0001F600\n/"\\é' + "y" * 20
+    assert [text[a:b] for a, b in places[:8]] == ["x", "\\u003e", "\\ud83d\\ude00", "\\n", "\\/", '\\"', "\\\\", "é"]
 
 
 def test_a_value_masked_before_is_found_encoded():
