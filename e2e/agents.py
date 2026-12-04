@@ -316,10 +316,15 @@ class Antigravity(Agent):
         # refuse every write to the workspace. Reading a file outside the workspace asks too, and headless it
         # is denied: a chart the model saved to /tmp and read back ended nb-01 with no answer (Nov 25). So is
         # an edit of a file agy holds sensitive (`.env`, `.npmrc`), even in accept-edits: 7 cases on a key, Dec 3.
+        # Where its sandbox is off, so is a script's: run_workflow runs the model's Python outside agy's sandbox,
+        # which asks for `unsandboxed`, and headless the ask is a denial that ends the run with no answer
+        # (k8s-01 on agy with 3.1 Flash-Lite, Dec 4). Live on this Mac the sandbox stays, and so does the denial.
+        sandbox = mode == "live" and not keys()
         settings = json.dumps({"permissions": {"allow": ["command(*)", "read_file(*)", "write_file(*)",
-                                                         *(["mcp(*)"] if mcp else [])]}})
+                                                         *(["mcp(*)"] if mcp else []),
+                                                         *([] if sandbox else ["unsandboxed(*)"])]}})
         argv = [shutil.which(self.binary), "-p", prompt, "--output-format", "stream-json", "--mode", "accept-edits",
-                *(["--sandbox"] if mode == "live" and not keys() else []), "--settings", settings,
+                *(["--sandbox"] if sandbox else []), "--settings", settings,
                 *(["--model", model] if model else []), *extra]
         from keepmum.launch import antigravity_env  # as `keepmum agy` sets it
 
