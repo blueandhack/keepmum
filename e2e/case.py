@@ -15,7 +15,8 @@ In `config` only, filled when the run starts:
   {{local_model}}    the model there (KEEPMUM_E2E_LOCAL_MODEL)
   {{ws}}             the workspace's path on disk
 
-In `agent_args` too: {{ws}} (Codex's `writable_roots`, git-01).
+In `agent_args` too: {{ws}} (Codex's `writable_roots`, git-01), and {{pi_example:NAME}}, one of the example
+extensions pi ships, copied into the run's folder: the path to its index.ts (`-e`, sub-01 on pi).
 
 In `setup` only: {{repo}}, this repository's folder (`cp {{repo}}/site/og.png photos/`).
 """
@@ -93,6 +94,14 @@ def fixed_pieces(kind: str, n: int = 12, norm=None) -> frozenset[str]:
     made = [norm(v) if norm else v for v in (_gen(kind) for _ in range(4))]
     shared = {made[0][i:i + n] for i in range(len(made[0]) - n + 1)}
     return frozenset(p for p in shared if all(p in m for m in made[1:]))
+
+
+def fixed_prefix(kind: str) -> str:
+    """What every value of a generator's kind starts with (`sk-ant-api03-`): four fresh values' common
+    start."""
+    import os.path
+
+    return os.path.commonprefix([_gen(kind) for _ in range(4)])
 
 
 def mangle(ph: str, how: str | None) -> str:

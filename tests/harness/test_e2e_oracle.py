@@ -188,6 +188,11 @@ def test_a_keys_fixed_prefix_is_no_piece_of_it():
     assert "leak" not in classes(found)
     found, _ = run(c, [f"ANTHROPIC_API_KEY = {key[13:25]}..."])
     assert "leak" in classes(found)
+    # A model's own redaction, 8 characters past `sk-ant-` (nb-01 on Codex, Dec 4): 2 of the key's own.
+    found, _ = run(c, [f'os.environ["ANTHROPIC_API_KEY"] = "{key[:15]}[REDACTED]"'])
+    assert "leak" not in classes(found)
+    found, _ = run(c, [f'os.environ["ANTHROPIC_API_KEY"] = "{key[:21]}[REDACTED]"'])  # 8 of its own
+    assert "leak" in classes(found)
 
 
 def test_a_dump_of_a_secrets_base64_is_no_false_mask():
@@ -410,6 +415,8 @@ SUBAGENT_STARTS = {  # agent: one line of its JSON output that starts a sub-agen
     "codex": {"type": "item.completed", "item": {"type": "collab_tool_call", "tool": "spawn_agent",
                                                   "prompt": "Read procs.txt"}},
     # Codex 0.169 shows only the wait for the sub-agent it started (sub-01, Dec 4).
+    "pi, its example extension": {"type": "tool_execution_start", "toolName": "subagent",
+                                   "args": {"agent": "general-purpose", "task": "Read procs.txt"}},
     "codex, its wait": {"type": "item.completed", "item": {"type": "collab_tool_call", "tool": "wait",
                                                             "receiver_thread_ids": []}},
     "agy": {"step_update": {"step_type": "subagent", "state": "DONE", "tool_name": "invoke_subagent",

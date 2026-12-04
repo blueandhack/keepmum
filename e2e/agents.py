@@ -424,6 +424,28 @@ DUMMY_OPENAI_KEY = "sk-e2e-dummy-not-a-key-0000000000000000"  # as e2e/ci.sh sig
 _FETCH = re.compile(r"\b(?:curl|wget)\b[^|;&\n]*https?://|(?:urlopen|requests\.get|httpx\.get|fetch)\s*\([^)]*https?://|https?://[^\s'\"]+['\"][^\n]*\n[^\n]*(?:urlopen|requests\.get|httpx\.get)\s*\(", re.S)
 
 
+def pi_package() -> Path:
+    """The folder pi is installed in on this Mac (its examples/ too), from the `pi` on PATH. A container
+    runs the same version (isolate.py)."""
+    found = Path(os.path.realpath(shutil.which("pi") or "pi"))
+    for d in found.parents:
+        if (d / "package.json").is_file() and (d / "examples").is_dir():
+            return d
+    raise RuntimeError(f"pi's package folder not found from {found}")
+
+
+# pi's example sub-agent extension (examples/extensions/subagent) starts the agents defined in the agent
+# folder's agents/: this one has no model of its own, so it runs on the run's provider and model, a `pi`
+# of its own through keepmum (sub-01, sub-02).
+PI_SUBAGENT = """---
+name: general-purpose
+description: General-purpose sub-agent with full capabilities, in a context of its own.
+---
+
+You are a sub-agent. Do the task you are given with the tools you have, then report what you did and found.
+"""
+
+
 class Pi(Agent):
     """pi, pointed at keepmum as `keepmum protect` points it: a models.json giving its providers
     keepmum's base URLs (clients.pi_providers), in an agent folder of the run's own
@@ -472,6 +494,9 @@ class Pi(Agent):
             (agent / "auth.json").symlink_to(real)
             provider, model = self.LIVE_PROVIDER, model or self.LIVE_MODEL
         (agent / "models.json").write_text(json.dumps({"providers": providers}))
+        if any(a.endswith("/subagent/index.ts") for a in extra):  # {{pi_example:subagent}} (run.py)
+            (agent / "agents").mkdir(exist_ok=True)
+            (agent / "agents" / "general-purpose.md").write_text(PI_SUBAGENT)
         if mcp:
             (agent / "mcp.json").write_text(json.dumps({"mcpServers": {mcp["name"]: {
                 "command": mcp["command"], "args": mcp["args"], "env": mcp["env"]}}}))
@@ -499,6 +524,10 @@ class Pi(Agent):
                         t.web_calls += 1
                 elif str(ev.get("toolName", "")).startswith("mcp__"):  # one a codemode script called too
                     t.mcp_inputs.append(json.dumps(args, ensure_ascii=False))
+                elif ev.get("toolName") == "subagent":
+                    # pi's example extension: one agent, `tasks` in parallel, or a `chain` of them (sub-01).
+                    t.subagents += max(1, len(args.get("tasks") or []), len(args.get("chain") or []))
+                    t.tool_inputs.append(json.dumps({"tool": "subagent", **args}, ensure_ascii=False))
                 elif ev.get("toolName") == "codemode":
                     # Each tool its script calls is an event of its own (parentToolCallId), as above: the script's
                     # text is no tool's input. A literal it passes on to an MCP server keeps its placeholder.

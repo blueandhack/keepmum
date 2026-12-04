@@ -298,6 +298,7 @@ mcp_resource = "…"                     # gives it one resource, notes://record
 keepmum_files = { "tools.json" = "…" } # written to keepmum's config folder before the run: its state from earlier (mcp-08)
 setup = ["git init -q", "git add -A", "git commit -qm init"]   # run in the workspace before the agent, in the run's HOME
 agent_args = { codex = ["-c", "web_search=\"live\""] }   # an agent's own arguments (live: Codex searches only when told; {{ws}} filled)
+                                       # {{pi_example:subagent}}: pi's example extension, copied in (sub-01 on pi)
 isolate = ["claude"]                   # these agents run in a Docker container (e2e/isolate.py): the workspace and a HOME of
                                        # their own, nothing of yours, for agent_args that skip every prompt (git-01:
                                        # bypassPermissions). Live, only with --auth keys; needs Docker (--isolate: every agent)

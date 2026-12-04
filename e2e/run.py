@@ -7,6 +7,7 @@ import contextlib
 import json
 import logging
 import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -83,6 +84,24 @@ def missing_needs(case) -> str | None:
         if LOCAL_MODEL not in have:
             return f"needs {LOCAL_MODEL} at {LOCAL_URL} (KEEPMUM_E2E_LOCAL_MODEL)"
     return None
+
+
+_PI_EXAMPLE = re.compile(r"\{\{pi_example:([A-Za-z0-9_-]+)\}\}")
+
+
+def _pi_example(arg: str, scratch: Path) -> str:
+    """`{{pi_example:subagent}}`: one of the example extensions pi ships (examples/extensions/NAME), copied
+    into the run's folder, which a container sees too: the path to its index.ts (sub-01 on pi)."""
+    m = _PI_EXAMPLE.search(arg)
+    if m is None:
+        return arg
+    from .agents import pi_package
+
+    src = pi_package() / "examples" / "extensions" / m.group(1)
+    dst = scratch / "pi-examples" / m.group(1)
+    if not dst.exists():
+        shutil.copytree(src, dst)
+    return arg[:m.start()] + str(dst / "index.ts") + arg[m.end():]
 
 
 def run_one(case, agent, mode: str, rep: int, model: str | None, extra: list[str], keep: Path | None,
@@ -259,8 +278,10 @@ def run_one(case, agent, mode: str, rep: int, model: str | None, extra: list[str
         home = str(scratch / "agent-home") if isolated else REAL_HOME
         if isolated:
             Path(home).mkdir()
+        args = [a.replace("{{ws}}", str(ws)) for a in case.agent_args.get(agent.name, [])]
+        args = [_pi_example(a, scratch) for a in args]
         argv, env = agent.command(ws, server.port, case.resolve(case.prompt, salt), home, out, model,
-                                     [*extra, *(a.replace("{{ws}}", str(ws)) for a in case.agent_args.get(agent.name, []))], mcp, mode)
+                                  [*extra, *args], mcp, mode)
         if isolated:
             from .agents import _clean_env
 

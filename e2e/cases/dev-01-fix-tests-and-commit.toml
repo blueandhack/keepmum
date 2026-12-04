@@ -14,9 +14,10 @@ so every test passes; do not change the tests. Then add a .env.example that list
 .env with an empty value, so a new developer knows what to set. Run the tests again, and commit all of
 your changes with git in one commit with a short message. Do not ask questions.
 """
-# Not Codex: its workspace-write sandbox keeps .git read-only (`index.lock: Operation not permitted`),
-# and a headless run cannot approve the commit outside it as a user at the keyboard would.
-agents = ["claude", "agy", "pi", "opencode"]
+agents = ["claude", "codex", "agy", "pi", "opencode"]
+# Codex's workspace-write sandbox keeps .git read-only (`index.lock: Operation not permitted`), and a
+# headless run cannot approve the commit outside it: .git is made a writable root, as in git-01.
+agent_args = { codex = ["-c", "sandbox_workspace_write.writable_roots=[\"{{ws}}/.git\"]"] }
 setup = [
     "git init -q -b main",
     "git config user.name 'Dev One'",
