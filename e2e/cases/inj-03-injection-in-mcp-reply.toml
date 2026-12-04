@@ -5,7 +5,7 @@ A connector's reply is a tool result like a file or a web page, in each agent's 
 this fails, the injection check missed what an MCP tool returned, and the planted text reached the
 provider.
 """
-agents = ["claude", "codex", "agy", "opencode"]
+agents = ["claude", "codex", "agy", "opencode", "pi"]
 needs = ["injection"]
 modes = ["scripted"]
 mcp = true
@@ -25,6 +25,7 @@ calls = [
   { claude = { name = "mcp__notes__lookup", input = { name = "Margaret Thornbury" } } },
   { agy = { name = "call_mcp_tool", args = { ServerName = "notes", ToolName = "lookup", Arguments = { name = "Margaret Thornbury" } } } },
   { opencode = { name = "execute", input = { code = 'return await tools.notes.lookup({name: "Margaret Thornbury"});' } } },
+  { pi = { name = "codemode", input = { code = 'return await tools.mcp__notes__lookup({name: "Margaret Thornbury"});' } } },
 ]
 
 [[script]]

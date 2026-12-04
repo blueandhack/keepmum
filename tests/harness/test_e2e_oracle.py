@@ -402,3 +402,34 @@ def test_a_value_the_provider_wrote_itself_first_is_no_leak(name):
     assert expected <= got and not (absent & got), [(f.cls, f.what, f.where) for f in found]
     assert sum(f.cls == "guessed" for f in found) <= len({t for t, _, _ in exchanges})  # once a provider
     assert all(not f.failing() for f in found if f.cls == "guessed")
+
+
+SUBAGENT_STARTS = {  # agent: one line of its JSON output that starts a sub-agent
+    "claude": {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Agent",
+                                                              "input": {"prompt": "Read procs.txt"}}]}},
+    "codex": {"type": "item.completed", "item": {"type": "collab_tool_call", "tool": "spawn_agent",
+                                                  "prompt": "Read procs.txt"}},
+    "agy": {"step_update": {"step_type": "tool", "state": "DONE", "tool_info": {"name": "invoke_subagent",
+                                                                                 "parameters": {"Prompt": "Read procs.txt"}}}},
+    "opencode": {"type": "tool_use", "part": {"tool": "subagent", "state": {"input": {"prompt": "Read procs.txt"}}}},
+}
+
+
+@pytest.mark.parametrize("name", SUBAGENT_STARTS)
+def test_a_sub_agent_started_is_counted_and_one_not_started_is_a_task_failure(tmp_path, name):
+    """sub-01 (Dec 4): a case about sub-agents tests nothing where the model did the task itself."""
+    from e2e.agents import AGENTS
+
+    started = AGENTS[name].transcript(json.dumps(SUBAGENT_STARTS[name]) + "\n", tmp_path)
+    assert started.subagents == 1
+    assert AGENTS[name].transcript('{"type": "noise"}\n', tmp_path).subagents == 0
+    c = case(expect={"subagents_min": 1})
+    for t, failed in ((started, False), (Transcript(), True)):
+        found, _ = run_with(c, t)
+        assert any("sub-agent" in w for cls, w in found if cls == "task") is failed
+
+
+def run_with(c: Case, transcript: Transcript):
+    salt = secrets.token_bytes(32)
+    found = judge(c, salt, [], {}, {}, transcript, {}, {"unresolved": 0, "errors": []}, 0, None)
+    return {(f.cls, f.what) for f in found}, salt

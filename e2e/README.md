@@ -221,8 +221,9 @@ Each run gets:
   can reach the network; the cases' values are synthetic. Scripted, it has no login and a HOME of its
   own: its gateway mode (`AGY_LLM_GATEWAY_URL`, a dummy key) sends its model calls to keepmum's
   `/gemini`, and it runs without `--sandbox`, which in a fresh HOME refuses every write to the
-  workspace (the commands are the case's own). MCP cases run scripted only: agy takes MCP servers
-  only from `~/.gemini/config/mcp_config.json`, which the harness writes only in a run's own HOME;
+  workspace (the commands are the case's own). MCP cases run scripted, and live on a key: agy takes MCP
+  servers only from `~/.gemini/config/mcp_config.json`, which the harness writes only in a run's own HOME
+  (scripted, or a key's container), never the user's;
   `mcp(*)` is allowed for the session, as headless agy denies MCP calls otherwise.
 - **pi and opencode**, pointed at keepmum as `keepmum protect` points them: a `models.json` in an agent
   folder of the run's own (`PI_CODING_AGENT_DIR`) for pi, an `opencode.json` in config, cache and
@@ -234,7 +235,8 @@ Each run gets:
   user's own data folder (so each live run is kept in the user's session list), with
   `OPENAI_API_KEY` left out so the login is what is tested. opencode gets the stub MCP server in that
   `opencode.json`; its MCP tools are called from its Code Mode `execute` script
-  (`tools.notes.send_note(…)`). The suite gives pi no MCP server yet (pi 1.5 has `pi mcp`). Every
+  (`tools.notes.send_note(…)`). pi gets it in its agent folder's `mcp.json`, with its `mcp` and `codemode`
+  built-ins; its codemode script calls `tools.mcp__notes__…` and hands the reply on as JSON after a header. Every
   agent runs with `PWD` set to the workspace: opencode takes its project from it.
 - **A workspace** built from the case's `[files]`, snapshotted before and after.
 
@@ -331,6 +333,7 @@ mcp_calls_min = 1                                  # calls the MCP server must r
 mcp_contains = []                                  # text it must receive (templates)
 mcp_may_receive = []                               # values it may get real (a type its setting allows)
 web_calls_min = 1                                  # web searches or fetches the agent must make
+subagents_min = 1                                  # sub-agents the agent must start (pi has none built in)
 warned = ["script"]                               # checks that must warn (let the request through, flagged)
 blocked = ["harm"]                                 # checks that must refuse (a request: its 403 and the agent's error are then no `health` failure)
 refusal_shown = true                               # the user must see a refused request's `keepmum: the …` message

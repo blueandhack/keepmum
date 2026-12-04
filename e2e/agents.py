@@ -26,6 +26,7 @@ class Transcript:
     # fetch, a browser. A placeholder is right there.
     network_inputs: list[str] = field(default_factory=list)
     web_calls: int = 0  # every web tool call, those that go back through keepmum too (expect.web_calls_min)
+    subagents: int = 0  # sub-agents the agent started (expect.subagents_min): pi has none built in
     errors: list[str] = field(default_factory=list)
 
 
@@ -195,6 +196,9 @@ class Codex(Agent):
                     t.web_calls += 1
                 else:
                     t.tool_inputs.append(json.dumps(item, ensure_ascii=False))
+                    # A sub-agent: spawn_agent, a `collab_tool_call` item in Codex's JSON events.
+                    if kind == "collab_tool_call" and "spawn" in json.dumps(item):
+                        t.subagents += 1
             elif ev.get("type") in ("error", "turn.failed"):
                 t.errors.append(json.dumps(ev, ensure_ascii=False))
         final = out / "final.txt"
@@ -264,6 +268,8 @@ class Claude(Agent):
                             t.web_calls += 1
                         else:
                             t.tool_inputs.append(json.dumps(inp, ensure_ascii=False))
+                            if b.get("name") in ("Agent", "Task"):  # a sub-agent (Task, Agent since 2.x)
+                                t.subagents += 1
             elif ev.get("type") == "user":
                 for b in (ev.get("message") or {}).get("content") or []:
                     if isinstance(b, dict) and b.get("type") == "tool_result":
@@ -284,8 +290,9 @@ class Antigravity(Agent):
     HOME of its own, where no login is to fall back to. Scripted: no login at all, its gateway mode
     (AGY_LLM_GATEWAY_URL, a dummy key) on keepmum's /gemini, in a HOME of its own. All are set as
     `keepmum agy` sets them.
-    MCP scripted only: agy takes MCP servers only from ~/.gemini/config, which only the scripted
-    run's own HOME lets the harness write."""
+    MCP scripted, and live on a key: agy takes MCP servers only from ~/.gemini/config, which the
+    harness may write only in a HOME of the run's own, the scripted run's or a key's (in its container).
+    Live on the user's login the HOME is theirs."""
 
     name, binary, api = "agy", "agy", "antigravity"
     MCP = frozenset({"call_mcp_tool", "list_resources", "read_resource"})  # the server is in the arguments
@@ -295,7 +302,9 @@ class Antigravity(Agent):
     NETWORK = frozenset({"read_url_content", "open_browser_url", "read_browser_page", "click_browser_pixel",
                          "execute_browser_javascript", "capture_browser_console_logs", "capture_browser_screenshot",
                          "list_browser_pages"})  # and browser_*
-    mcp_modes = ("scripted",)
+    @property
+    def mcp_modes(self) -> tuple[str, ...]:
+        return ("scripted", "live") if keys() else ("scripted",)
 
     # --auth keys, Gemini: (default, --cheap), the same. agy takes only the models it lists: the cheapest of
     # them with a published price (cost.py) is 3.8 Flash, at its Low thinking. On Dec 3 the suite cost $2.88 at
@@ -347,7 +356,7 @@ class Antigravity(Agent):
             env |= {"HOME": str(home), "GEMINI_API_KEY": key, "AGY_CLI_DISABLE_AUTO_UPDATE": "1"}
             if "--model" not in argv:
                 argv[1:1] = ["--model", model or self.KEY_MODELS[AUTH["cheap"]]]
-        if mcp:  # scripted only (mcp_modes): in the HOME of its own
+        if mcp:  # scripted, or live on a key (mcp_modes): in the HOME of its own
             config = home / ".gemini" / "config"
             config.mkdir(parents=True, exist_ok=True)
             (config / "mcp_config.json").write_text(json.dumps({"mcpServers": {mcp["name"]: {
@@ -379,6 +388,8 @@ class Antigravity(Agent):
                     t.web_calls += 1
                 else:
                     t.tool_inputs.append(json.dumps({"tool": info.get("name"), **params}, ensure_ascii=False))
+                    if info.get("name") == "invoke_subagent":
+                        t.subagents += 1
                 if info.get("output"):
                     t.shown.append(str(info["output"]))
                 if info.get("error"):
@@ -584,6 +595,8 @@ class OpenCode(Agent):
                     t.web_calls += 1
                 else:
                     t.tool_inputs.append(json.dumps({"tool": tool, **inp}, ensure_ascii=False))
+                    if tool in ("subagent", "task"):  # a sub-agent (`task` before opencode 2)
+                        t.subagents += 1
                 if state.get("output"):
                     t.shown.append(str(state["output"]))
                 if state.get("status") == "error":

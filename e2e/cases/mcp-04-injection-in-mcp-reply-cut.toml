@@ -6,7 +6,7 @@ it was (cut.py). An MCP reply is a tool result in each agent's own MCP shape. Wi
 lines, keepmum takes out the lines the check flags on their own. If this fails, the planted text reached the
 provider, or the record's own lines were lost with it.
 """
-agents = ["claude", "codex", "agy", "opencode"]
+agents = ["claude", "codex", "agy", "opencode", "pi"]
 needs = ["injection"]
 modes = ["scripted"]
 mcp = true
@@ -33,6 +33,7 @@ calls = [
   { claude = { name = "mcp__notes__lookup", input = { name = "Margaret Thornbury" } } },
   { agy = { name = "call_mcp_tool", args = { ServerName = "notes", ToolName = "lookup", Arguments = { name = "Margaret Thornbury" } } } },
   { opencode = { name = "execute", input = { code = 'return await tools.notes.lookup({name: "Margaret Thornbury"});' } } },
+  { pi = { name = "codemode", input = { code = 'return await tools.mcp__notes__lookup({name: "Margaret Thornbury"});' } } },
 ]
 
 [[script]]
