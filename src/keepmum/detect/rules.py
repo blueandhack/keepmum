@@ -372,7 +372,9 @@ _OBJECT_ID = re.compile(r"(?:ord|cus|ch|pi|pm|in|il|ii|sub|si|prod|price|evt|req
                         r"|(?:msg|msgbatch|srvtoolu|mcptoolu|file|resp|asst|thread|run|step|batch|vs|ftjob)_[A-Za-z0-9]{8,64}"
                         r"|(?:chatcmpl|file|ftjob|batch)-[A-Za-z0-9]{8,64}"
                         r"|(?!(?:sk|pk|rk|key|keys|tok|token|secret|pass|pwd|auth|api|apikey|access|bearer|cred|sess|session)_)"
-                        r"[a-z]{2,12}_[0-9a-f]{12}[0-9A-Za-z]{14}")
+                        r"[a-z]{2,12}_[0-9a-f]{12}[0-9A-Za-z]{14}"
+                        # agy's background task: its conversation's id, then the task's number (be-01, Dec 4)
+                        r"|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/(?:task|job|run|step)-\d{1,6}")
 # An environment variable that names a terminal's or an agent's session, not a login: TERM_SESSION_ID
 # (macOS Terminal), XDG_SESSION_ID, CODEX_SESSION_ID (fe-01 on DeepSeek, Nov 30: `env` of a command
 # Codex ran). A bare SESSION_ID, or a cookie (`sessionid=`), is still masked.
@@ -392,6 +394,10 @@ def is_hostname(value: str) -> bool:
 # A ticket's, an invoice's or an order's reference (OPS-2291, INV-2026-0412): made to be quoted
 # (doc-01, doc-02 on Codex, Nov 18). Capitals, then numbers between hyphens.
 _REFERENCE = re.compile(r"[A-Z]{2,10}(?:-\d{1,8})+")
+# What brackets a value (`(none)`), and a lowercase name set to it inside another's value (`arn=`).
+_BRACKETS = "()[]{}<>"
+_NESTED_NAME = re.compile(r"[a-z]+(?:_[a-z]+)*=(?![=>])")  # `arn=`: a lowercase name before the value
+
 # A key's prefix alone (`sk_live_`), words and separators only: what a key looks like, not one (doc-02).
 # Also after its name, as an agent shows a key's kind and not the key: `cut -c1-12` of a config printed
 # `token:ghp_` and the model took it for a secret (multi-01 on Claude Code, Dec 3).
@@ -532,6 +538,18 @@ def in_id_header(text: str, start: int, end: int) -> bool:
             and bool(_ONE_TOKEN.fullmatch(text[end:hi].rstrip(" \t\r"))))
 
 
+# A label that names the id after it an agent's or a tool's own: agy runs a long command in the background and
+# says `…background task with task id: <uuid>/task-22`, then `Task id "<uuid>/task-22" finished`, and the
+# model took the id for a secret (be-01 on agy, Dec 4). No login's: a session's id, a key's, a client's.
+_ID_LABEL = re.compile(r"(?i)\b(?:task|job|run|step|process|build|conversation|trajectory|trace|request|correlation)"
+                       r"[ _-]?id\b[\\\"' \t]*(?:[:=][ \t]*[\\\"']*)?$")
+
+
+def after_id_label(text: str, start: int, end: int) -> bool:
+    """text[start:end] is the id a label right before it names a task's, a job's or a run's (_ID_LABEL)."""
+    return bool(_ID_LABEL.search(text[max(0, start - 40):start]))
+
+
 def after_nonce(text: str, start: int, end: int) -> bool:
     """text[start:end] is a nonce: it starts with `nonce-`, or a nonce marker comes right before it."""
     value = text[start:end].lower()
@@ -592,8 +610,8 @@ def public_shape(text: str, start: int, end: int) -> bool:
     """A guess (entropy, the model) at text[start:end] is not a secret: it is a file name or path, a
     link a provider's search tool issued, a path on this Mac, a pin by hash, a commit or digest
     not named a secret, a package or plugin id, a constant's name, a labeled
-    checksum, an object's id, a lowercase word, a file in base64, an SSH public key, a page's nonce, or a
-    response's etag or request id. A token
+    checksum, an object's id, a lowercase word, a file in base64, an SSH public key, a page's nonce, a
+    response's etag or request id, or a task's or job's id so named. A token
     rule that knows a key's format still masks it wherever it is."""
     value = text[start:end]
     return (is_file_name(text, start, end) or is_path(value) or in_issued_link(text, start, end)
@@ -607,7 +625,7 @@ def public_shape(text: str, start: int, end: int) -> bool:
             # A word: `contexts`, a YAML key; `HttpOnly` (cloud-01, debug-01). Not a token made of letters,
             # which has capitals all through it.
             or value.isalpha() and len(value) <= 16 and sum(c.isupper() for c in value) <= 2
-            or after_nonce(text, start, end) or in_id_header(text, start, end))
+            or after_nonce(text, start, end) or in_id_header(text, start, end) or after_id_label(text, start, end))
 
 
 _LINE_END = re.compile(r"\n|\\n")
@@ -964,6 +982,17 @@ format algorithm alg header prefix name names file path dir url uri endpoint iss
 provider mode version id ids""".split())
 
 
+# keepmum's own placeholder, and the hex its model ran on into (`KEEPMUM_SECRET_d9c62584db.internal`).
+_OWN_PLACEHOLDER = re.compile(r"(?i)keepmum[_-][a-z]+[_-][0-9a-f]{8,12}")
+
+
+def named_by_a_placeholder(key: str) -> bool:
+    """`key`, an assignment's name, has a secret's keyword only in keepmum's own placeholder: the model put
+    one in a URL, `postgres://orders:KEEPMUM_SECRET_d9c62584db.internal:5432/orders`, and encoded it; read
+    back decoded, `KEEPMUM_SECRET_…internal:` named `5432/orders` a secret (k8s-01 on agy, Dec 4)."""
+    return "eepmum" in key.lower() and not _SECRET_KEYWORD.search(_OWN_PLACEHOLDER.sub(" ", key))
+
+
 def about_the_secret(key: str) -> bool:
     """`key`, an assignment's name with a secret's keyword in it, names something about the secret, not the
     secret: the first word after its last keyword is one of _ABOUT_THE_SECRET (`ACCESS_KEY_STATUS`,
@@ -1218,7 +1247,7 @@ class RulesDetector:
                 if rule.scan == "assignment":
                     if src[max(0, m.start("key") - 3):m.start("key")] == "://":
                         continue  # a URL's user and password (https://x-access-token:ghp_…@github.com): the URL rule's (git-01)
-                    if about_the_secret(m.group("key")):
+                    if about_the_secret(m.group("key")) or named_by_a_placeholder(m.group("key")):
                         continue
                     start, opening = m.end(), m.group("open") or ""
                     if opening and closes_a_string(src, start - len(opening), opening):
@@ -1237,8 +1266,14 @@ class RulesDetector:
                     continue  # `${USER:-bob}`: a default as short is no secret
                 start, end = word
                 value = src[start:end]
-                # Code closes calls after a value (`flag=False))`): judge the value without them.
-                if self.looks_like_placeholder(value.rstrip(")]}>"), rule.filters):
+                # Code closes calls after a value (`flag=False))`), and a tool brackets a lack of one (`(none)`,
+                # `<none>`): judge the value without them.
+                if any(self.looks_like_placeholder(v, rule.filters) for v in {value.rstrip(")]}>"), value.strip(_BRACKETS)}):
+                    continue
+                # A value that is another name set to such a word: Terraform's summary printed
+                # `aws_iam_access_key.ci: arn=(none in state)` (cloud-01 on Codex, Dec 4).
+                if (rule.scan == "assignment" and (inner := _NESTED_NAME.match(value))
+                        and self.looks_like_placeholder(value[inner.end():].strip(_BRACKETS), rule.filters)):
                     continue
                 if not rule.user and is_pattern(src[max(0, start - 8):end]):
                     continue  # a regex, not a value: the model's own pattern for one

@@ -1265,6 +1265,10 @@ def _assigned(rules, text):
     # A quote opened in another word, or an apostrophe in prose, does not hide a value.
     ("don't forget: export DB_PASSWORD='hunter2xyz9'", "hunter2xyz9"),
     ('{"env": "API_TOKEN=\'Zq8vLm2pXw4k\'"}', "Zq8vLm2pXw4k"),
+    # Another name set to a value, a value in brackets, and a placeholder before a real name: still masked.
+    ("api_secret: hunter=Zq8vX2mN4p", "hunter=Zq8vX2mN4p"),
+    ("password=(Zq8vX2mN4pL7)", "(Zq8vX2mN4pL7)"),
+    ("KEEPMUM_SECRET_d9c62584 api_token=Zq8vX2mN4pL7", "Zq8vX2mN4pL7"),
 ])
 def test_assignment_values_are_masked_whole(rules, text, value):
     assert _assigned(rules, text) == [value]
@@ -1298,6 +1302,14 @@ def test_a_value_ends_at_an_escaped_new_line():
     # The quote after `:` closes a label a space-led string opened; code follows (cloud-01 on opencode).
     "print('  ACCESS_KEY_USER:',a.get('user'))",
     "line = 'API_TOKEN=' + token.strip() + '\\n'",
+    # A tool's mark for no value, bracketed, alone or set to another name (cloud-01 on Codex, Dec 4).
+    "aws_iam_access_key.ci: arn=(none in state); region=us-east-1",
+    "password: (none)",
+    "DB_PASSWORD=<none>",
+    "api_key: value=[redacted]",
+    # keepmum's own placeholder is no secret's name: a URL the model wrote one into, read back (k8s-01 on agy, Dec 4).
+    "postgres://orders:KEEPMUM_SECRET_d9c62584db.internal:5432/orders",
+    "KEEPMUM_SECRET_1891f1c4.region: eu-west-1/orders",
 ])
 def test_assignment_text_that_is_not_a_secret(rules, text):
     assert _assigned(rules, text) == []
@@ -1738,3 +1750,25 @@ def test_a_key_s_prefix_after_its_name_is_no_secret(rules, text, piece):
 ])
 def test_a_labeled_value_past_a_prefix_is_still_masked(rules, text, piece):
     assert values(text, Pipeline(rules, _FakePF(_guess(text, piece)), pii=False).detect(text)) != []
+
+
+_TASK = "92f75f34-1c2d-4e5f-9a6b-7c8d9e0f1a2b/task-22"
+
+
+# An id a tool gives its own task or job, which agy prints as it runs a command in the background, and the model
+# took for a secret (be-01 on agy, Dec 4): named so, or in agy's own shape wherever it is. A login's id is not one.
+@pytest.mark.parametrize("before, value, public", [
+    ("Tool is running as a background task with task id: ", _TASK, True),
+    ('content=Task id \\"', _TASK, True),
+    ("sender=", _TASK, True),  # agy's shape, unlabeled
+    ("job_id=", "a81f3c2e9d7b4c6a", True),
+    ("Run ID: ", "Zq8vX2mN4pL7kR9t", True),
+    ("session id: ", "Zq8vX2mN4pL7kR9t", False),
+    ("access key id: ", "Zq8vX2mN4pL7kR9t", False),
+    ("sender=", "92f75f34-1c2d-4e5f-9a6b-7c8d9e0f1a2b", False),  # a bare UUID is not: a key may be one
+])
+def test_a_task_s_id_is_a_public_shape(before, value, public):
+    from keepmum.detect.rules import public_shape
+
+    text = before + value + " finished"
+    assert public_shape(text, len(before), len(before) + len(value)) is public

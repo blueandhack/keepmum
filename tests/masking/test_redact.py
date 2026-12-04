@@ -752,6 +752,70 @@ def test_a_value_masked_inside_a_wider_one_was_not_sent():
     assert not _left(sent, db) and not _left(later, db)
 
 
+def _b64(value: str) -> str:
+    import base64
+
+    return base64.b64encode(value.encode()).decode()
+
+
+_K8S_PW = "I705gxxHJzPmZWUKXk"
+_K8S_URL = f"postgres://orders:{_K8S_PW}@db.internal:5432/orders"
+_K8S_KEY = "sk_" "live_xTKOBF7k9GsLU85sHiQcY1pC"  # 32 characters: base64 with one `=`
+_K8S_KEY30 = "sk_" "live_xTKOBF7k9GsLU85sHiQc"  # 30: base64 with no padding
+_K8S_ENV = f"DATABASE_URL={_K8S_URL}\nSTRIPE_SECRET_KEY={_K8S_KEY}\nSTRIPE_OLD_KEY={_K8S_KEY30}\nLOG_LEVEL=info\n"
+_WRAPPED = _b64(_K8S_ENV * 2)
+# What an agent printed after reading the .env (its values restored into its command): (output, what stays
+# as it is, what must not leave).
+ENCODED_LINES = {
+    # pi's three `printf … | base64`: the key's base64 ends padded, `info`'s is no part of it (k8s-01, Dec 4).
+    "a line each, the key padded": (f"{_b64(_K8S_URL)}\n{_b64(_K8S_KEY)}\naW5mbw==\n", ["aW5mbw=="],
+                                    [_b64(_K8S_URL), _b64(_K8S_KEY)]),
+    "a line each, the key unpadded": (f"{_b64(_K8S_KEY30)}\naW5mbw==\n", ["aW5mbw=="], [_b64(_K8S_KEY30)]),
+    "a padded line of the same width before": (f"{_b64('nothing secret in this, ok?!?!x')}\n{_b64(_K8S_KEY)}\n",
+                                               [_b64("nothing secret in this, ok?!?!x")], [_b64(_K8S_KEY)]),
+    "labelled": (f"DATABASE_URL: {_b64(_K8S_URL)}\nSTRIPE_SECRET_KEY: {_b64(_K8S_KEY)}\nLOG_LEVEL: aW5mbw==\n",
+                 ["LOG_LEVEL: aW5mbw=="], [_b64(_K8S_URL), _b64(_K8S_KEY)]),
+    # A file encoded and wrapped at 76: one encoding, its short last line too.
+    "wrapped at 76": ("\n".join(_WRAPPED[i:i + 76] for i in range(0, len(_WRAPPED), 76)) + "\n", [],
+                      [_WRAPPED[i:i + 76] for i in range(0, len(_WRAPPED), 76)]),
+}
+
+
+@pytest.mark.parametrize("case", ENCODED_LINES)
+def test_base64_padding_ends_an_encoding(case):
+    """k8s-01 on pi (Dec 4): `printf` of the URL, the key and `info`, each piped to `base64`, a line each. The
+    key's base64 was found and grown over the line break to `aW5mbw==`; the URL's block took the key's line, and
+    `aW5mbw==` went out alone as a value masked before, in that output and in the Secret read later. Padding
+    ends an encoding, and a short last line that encodes a word is no wrap's end."""
+    printed, kept, gone = ENCODED_LINES[case]
+    r = Redactor(Pipeline(RulesDetector(), None, pii=False), Vault(bytes(32)))
+    items = _ran("a", "cat .env", _K8S_ENV) + _ran("b", "sh enc.sh", printed)
+    first = r.redact_responses_request(_responses(*items))
+    items += _ran("c", "cat k8s/secret.yaml", "data:\n" + "".join(f"  {line}\n" for line in printed.splitlines()))
+    later = r.redact_responses_request(_responses(*items))
+    for body in (first, later):
+        out = body["input"][-1]["output"]
+        for value in kept:
+            assert value in out, out
+        for value in gone:
+            assert not _left(body, value), out
+    assert "aW5mbw==" not in r.vault._values.values()
+
+
+@pytest.mark.parametrize("at", ["", "@"])
+def test_base64_of_a_url_holding_a_placeholder_is_nothing_secret(at):
+    """k8s-01 on agy (Dec 4): the model wrote the password's placeholder into the URL, encoded that itself and
+    wrote the Secret with it. Read back, the decoded URL's `KEEPMUM_SECRET_…db.internal:` named `5432/orders` a
+    secret: the base64 was masked, and `5432/orders` learned as a secret too."""
+    r = Redactor(Pipeline(RulesDetector(), None, pii=False), Vault(bytes(32)))
+    env = r.redact_text(_K8S_ENV)
+    ph = PLACEHOLDER.search(env).group(0)
+    encoded = _b64(f"postgres://orders:{ph}{at}db.internal:5432/orders")
+    yaml = f"data:\n  DATABASE_URL: {encoded}\n  STRIPE_SECRET_KEY: {_b64(ph)}\n  LOG_LEVEL: aW5mbw==\n"
+    assert r.redact_text(yaml) == yaml
+    assert "5432/orders" not in r.vault._values.values()
+
+
 def test_a_guess_at_what_the_model_wrote_is_none_but_a_value_restored_into_it_still_masks():
     """k8s-01 on Claude Code (Nov 23): its script printed a label it wrote, `startswith_KEEPMUM_in_b64_text`,
     the model flagged the label in the output, and it was masked in the command too. The model's text

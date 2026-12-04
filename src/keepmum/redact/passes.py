@@ -197,7 +197,14 @@ class Passes:
         shorter one only last on its line: an encoding is cut evenly (`cG9z dGdy …`, `fold -w8`, 76 a
         line, `47 49 54`), and a name before it is made of its characters too. `DATABASE_URL <base64>`
         and `STRIPE_SECRET_KEY <base64>`, a line each, went as one value, names and all; the model put
-        it back after one name and the key bare after the other (k8s-01 on pi with gpt-6-luna, Dec 1)."""
+        it back after one name and the key bare after the other (k8s-01 on pi with gpt-6-luna, Dec 1).
+
+        Base64's padding ends an encoding: a group ending in `=` is not grown past, nor taken before a
+        match. Nor is a shorter last line that encodes nothing (a word, keepmum's placeholders): pi printed
+        the base64 of a URL, of a key and of `info`, a line each, and `aW5mbw==` went out masked with the
+        key's line, and alone, as known, in the Secret read later (k8s-01 on pi, Dec 4)."""
+        from .guesses import encodes_nothing
+
         enc = _ENCODED_CHARS
         n = len(text)
 
@@ -236,8 +243,8 @@ class Passes:
                 j -= 1
                 while j > 0 and text[j - 1] in " \t\r":
                     j -= 1
-            if j == a or j == 0 or text[j - 1] not in enc and text[j - 1] != "=":
-                break
+            if j == a or j == 0 or text[j - 1] not in enc:
+                break  # not encoded, or padded: the end of another encoding
             g = j
             while g > 0 and text[g - 1] in enc | {"="}:
                 g -= 1
@@ -246,7 +253,7 @@ class Passes:
             a = g
         # Right: whole groups of that width; a shorter one ends the run, last on its line.
         b = hi
-        while b < n:
+        while b < n and text[b - 1] != "=":
             j = b
             while j < n and text[j] in " \t\r":
                 j += 1
@@ -262,6 +269,8 @@ class Passes:
             rest = text[g:n if line_end < 0 else line_end].strip()
             if len(text[j:g]) > width or len(text[j:g]) < width and rest or crossed and not like_an_encoding(j):
                 break  # a name, a shorter group with more after it, or a word on a line of its own
+            if crossed and len(text[j:g]) < width and encodes_nothing(text[j:g]):
+                break  # a word encoded on a line of its own
             b = g
             if len(text[j:g]) < width:
                 break
