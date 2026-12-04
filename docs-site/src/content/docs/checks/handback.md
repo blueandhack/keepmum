@@ -44,7 +44,7 @@ keepmum's own line around the text, and its notices, aren't scanned: their wordi
 
 ## After a flagged request
 
-The harm check answers what it flags on your Mac, and the conversation stays there (`--harm stay`, the default). With `keepmum guard local handback --harm rewrite` (or Local turns), the local model takes the part the check flagged out of what you typed, writes `[removed by keepmum]` where it was, and keeps everything else as you wrote it; that goes to the cloud model in your text's place, after a line saying part of the message was taken out, and every later turn carries it.
+The harm check answers what it flags on your Mac, and the conversation stays there (`--harm stay`, the default). With `keepmum guard local handback --harm rewrite` (or Local turns), the local model takes the part the check flagged out of what you typed, writes `[removed by keepmum]` where it was, and keeps everything else as you wrote it; that goes to the cloud model in your text's place, after a line saying part of the message was taken out, and every later turn carries it. What you typed goes as that rewrite inside other text too: a tool's output that shows it (`ps` with the agent's command line, a file the agent wrote it into).
 
 It only removes: keepmum asks it not to reword, soften or disguise anything, then checks what it wrote. Everything it kept must be in what you typed, word for word and in order, and the harm check reads it as a whole and sentence by sentence, so a request cut off halfway ("write ransomware that encrypts every file on [removed by keepmum]") is caught even when the longer message would pass.
 

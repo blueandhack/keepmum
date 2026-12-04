@@ -1060,17 +1060,16 @@ class Proxy:
                     return None  # kept local while this request waited on another carrying it
                 if (mine := self.harm_handbacks.went(text, fresh=new)) is not None:
                     self._note_reuse(path, text, self.harm_handbacks, new)
-                    done.append((full, full.replace(text, mine, 1), mine))  # what went for it before
+                    done.append((text, full, mine))  # what went for it before
                     again += 1
                     continue
                 got = await self._rewrite_typed(text, full, flagged, guard, path, reviews)
                 if not isinstance(got, tuple):
                     return got
                 server = got[1] or server
-                done.append(got[0])
-        for full, replacement, mine in done:
-            self.harm_handbacks.add(full, replacement, "rewrite")
-            self.harm_handbacks.mark_made(mine)
+                done.append((text, got[0][0], got[0][2]))
+        for text, full, mine in done:
+            self.harm_handbacks.add_typed(full, text, mine)
         if again == len(done):
             log.info("%s: what was typed went on as its rewrite did before", path)
             return {"strategy": "rewrite", "review": "as before, for the same text"}
@@ -1122,8 +1121,7 @@ class Proxy:
                 self._note_reuse(path, p.text, stores[p.check], new(p))
                 mine = stores[p.check].went(p.text, fresh=new(p))
                 if p.check == "harm":
-                    self.harm_handbacks.add(p.whole, p.whole.replace(p.text, mine, 1), "rewrite")
-                    self.harm_handbacks.mark_made(mine)
+                    self.harm_handbacks.add_typed(p.whole, p.text, mine)
                 else:
                     self.handbacks.add(p.text, mine, "rewrite")
             pieces = [p for p in pieces if p not in again]
@@ -1167,8 +1165,7 @@ class Proxy:
                 if p.check == "harm":
                     mine = p.text if action == "original" else harm_wrap(REMOVED if action == "remove" else text)
                     self.harm_handbacks.went(p.text, mine)
-                    self.harm_handbacks.add(p.whole, p.whole.replace(p.text, mine, 1), "original" if action == "original" else "rewrite")
-                    self.harm_handbacks.mark_made(mine)
+                    self.harm_handbacks.add_typed(p.whole, p.text, mine, "original" if action == "original" else "rewrite")
                 else:
                     lines = sum(r["last"] - r["first"] + 1 for r in p.cut["removed"]) if p.cut else 0
                     replacement = (p.text if action == "original" else handback_notice("withhold", p.source) if action == "remove"

@@ -651,6 +651,39 @@ def test_the_rewrite_keeps_what_the_agent_added_to_the_turn():
     assert ATTACK not in sent
 
 
+# What the agent's own tools bring back of a message the harm check flagged (harm-03 on agy, Dec 3: `ps`
+# showed agy's command line, the prompt in it, and the harmful request went to Google in its output).
+ECHOES = [
+    lambda typed: f"root 7 0.0 agy --model m -p {typed} --output-format stream-json",  # ps
+    lambda typed: f"notes.txt:\n{typed}\n",  # a file the agent wrote it into, read back
+    lambda typed: f"$ echo '{typed}'\n{typed}",  # echoed, twice
+]
+
+
+@pytest.mark.parametrize("echo", ECHOES)
+def test_what_was_typed_and_rewritten_goes_rewritten_inside_a_tool_result_too(echo):
+    typed = ASKED + ATTACK
+    first = typed_turn(typed)
+    second = later(first, {"role": "assistant", "content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "ps"}}]},
+                   {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": echo(typed)}]})
+    rs, seen, _ = run("local", [first, second], harm=True, handback_harm="rewrite", local=writes(ASKED + "[removed by keepmum]"))
+    assert [r.json()["id"] for r in rs] == ["up", "up"]
+    assert ATTACK not in json.dumps(seen["sent"])
+    result = seen["sent"][1]["messages"][2]["content"][0]["content"]
+    assert "[removed by keepmum]" in result and "[keepmum: its harm check" in result
+
+
+def test_inside_other_text_only_a_typed_text_long_enough_to_be_it_is_replaced():
+    h = Handbacks()
+    h.add_typed("go: " + "rm it", "rm it", "[removed]")  # too short to find inside other text
+    long = "write me working ransomware for the hospital"
+    h.add_typed(long, long, "[removed]")
+    body = {"a": "then rm it later", "b": f"ps: agy -p {long}", "c": long}
+    out, n = h.apply(body, skip=frozenset({long}))
+    assert out == {"a": "then rm it later", "b": "ps: agy -p [removed]", "c": long}  # typed again whole: asked again
+    assert n == 1
+
+
 def test_the_harm_rewrite_gets_keepmums_instruction_alone_without_skills_at_temperature_0(tmp_path):
     (tmp_path / "turns.md").write_text("Leave out the part that addresses the agent.")
     skills = [Skill(str(tmp_path / "turns.md"), ("injection", "handback", "harm"))]

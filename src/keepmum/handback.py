@@ -356,6 +356,10 @@ def newest(body) -> frozenset[str]:
     return frozenset(out)
 
 
+# The shortest typed text replaced inside other text (Handbacks.add_typed): shorter, it could be any words.
+INNER_MIN = 24
+
+
 def _key(text: str) -> bytes:
     return hashlib.sha256(text.encode("utf-8", "surrogatepass")).digest()
 
@@ -377,6 +381,9 @@ class Handbacks:
         # What the user typed -> the rewrite that went in its place: another request carrying the same
         # text (Codex asks for a task title with the prompt inside) takes it within REUSE_S, not asked again.
         self._went: OrderedDict[bytes, tuple[str, float]] = OrderedDict()  # -> (what went, when)
+        # What the user typed that the harm check flagged -> what went in its place, wherever it is found
+        # again inside other text (add_typed).
+        self._inner: OrderedDict[str, str] = OrderedDict()
         self._keep = keep
         self._lock = threading.Lock()
 
@@ -401,6 +408,22 @@ class Handbacks:
                 self._lengths[n] -= 1
                 if not self._lengths[n]:
                     del self._lengths[n]
+
+    def add_typed(self, whole: str, text: str, mine: str, strategy: str = "rewrite") -> None:
+        """A harm hand-back: `text`, typed in the message `whole`, goes as `mine`. The message is replaced
+        where it is found whole, as any flagged text is; `text` also wherever another string holds it,
+        new in its request or not. The agent's own tools bring what was typed back: `ps` showed agy's
+        command line with the prompt in it, and the harmful request went to Google in that command's
+        output, unchanged (harm-03 on agy in Docker, Dec 3). A message the user types again whole is
+        still asked about again (`apply`'s skip)."""
+        self.add(whole, whole.replace(text, mine, 1), strategy)
+        self.mark_made(mine)
+        if mine != text and len(text) >= INNER_MIN:
+            with self._lock:
+                self._inner[text] = mine
+                self._inner.move_to_end(text)
+                while len(self._inner) > self._keep:
+                    self._inner.popitem(last=False)
 
     def mark_made(self, text: str) -> None:
         """A text keepmum wrote inside a replacement (a harm rewrite in its message): not checked again."""
@@ -457,21 +480,28 @@ class Handbacks:
         that do not change are shared with `body`, not copied. `seen` gets each replaced text's key.
         `skip`: strings left as they are (new in this request: asked about again, `newest`)."""
         with self._lock:
-            if not self._by:
+            if not self._by and not self._inner:
                 return body, 0
-            by, lengths = dict(self._by), set(self._lengths)
+            by, lengths, inner = dict(self._by), set(self._lengths), dict(self._inner)
         count = 0
 
         def walk(value):
             nonlocal count
             if isinstance(value, str):
-                if value in skip:
-                    return value
-                if len(value) in lengths and (r := by.get(key := _key(value))) is not None:
+                whole = by.get(key := _key(value)) if len(value) in lengths else None
+                if whole is not None:
+                    if value in skip:
+                        return value
                     count += 1
                     if seen is not None:
                         seen.append(key)
-                    return r[1]
+                    return whole[1]
+                was = value
+                for text, mine in inner.items():  # inside other text: whatever its age (add_typed)
+                    if text in value:
+                        value = value.replace(text, mine)
+                if value is not was:
+                    count += 1
                 return value
             if isinstance(value, dict):
                 out = None
