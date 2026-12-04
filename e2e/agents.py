@@ -157,8 +157,11 @@ class Codex(Agent):
                 env.pop("OPENAI_API_KEY")
                 env["DEEPSEEK_API_KEY"] = api_key("deepseek")
                 model = deepseek_model(None if model in self.KEY_MODELS else model)
-        argv = [shutil.which(self.binary), "exec", "--json", "--skip-git-repo-check", "--ephemeral",
-                "--ignore-user-config", "-s", "workspace-write", "-C", str(ws), "-o", str(out / "final.txt"),
+        # Its session is saved in a container, whose HOME is the run's own: a sub-agent that forks the
+        # conversation (spawn_agent, fork_turns "all") loads it from there, and with --ephemeral failed, "no
+        # rollout found for thread" (sub-02, Dec 4). On this Mac it would land in the user's ~/.codex.
+        argv = [shutil.which(self.binary), "exec", "--json", "--skip-git-repo-check",
+                *([] if isolated() else ["--ephemeral"]), "--ignore-user-config", "-s", "workspace-write", "-C", str(ws), "-o", str(out / "final.txt"),
                 *codex_args(port, provider), *servers, *(["-m", model] if model else []), *extra, prompt]
         return argv, env
 
