@@ -297,9 +297,11 @@ class Antigravity(Agent):
                          "list_browser_pages"})  # and browser_*
     mcp_modes = ("scripted",)
 
-    # --auth keys, Gemini: (default, --cheap). The newest Flash, and the cheapest current Flash-Lite with
-    # thinking, by Google's prices (cost.py). gemini-3.5-flash and 3.7-flash answer, but have no published price.
-    KEY_MODELS = ("gemini-3.8-flash", "gemini-3.5-flash-lite")
+    # --auth keys, Gemini: (default, --cheap), the same. agy takes only the models it lists: the cheapest of
+    # them with a published price (cost.py) is 3.8 Flash, at its Low thinking. On Dec 3 the suite cost $2.88 at
+    # its default thinking, with three cases out of time; at Low the same cases took a sixth as much and passed.
+    # No Flash-Lite: a custom model's id (`gemini-api:<model>`) reaches Google whole, a 404 (agy 1.5.24).
+    KEY_MODELS = ("Gemini 3.8 Flash (Low)", "Gemini 3.8 Flash (Low)")
 
     def command(self, ws, port, prompt, real_home, out, model, extra, mcp=None, mode="live"):
         # Headless agy denies every command no rule allows. This rule holds for this session only
@@ -308,8 +310,10 @@ class Antigravity(Agent):
         # agy's sandbox gives every command a read-only workspace, trusted or not (k8s-01 on agy, Dec 3).
         # Scripted, the commands are the case's own, and agy's sandbox, in a HOME of its own, would
         # refuse every write to the workspace. Reading a file outside the workspace asks too, and headless it
-        # is denied: a chart the model saved to /tmp and read back ended nb-01 with no answer (Nov 25).
-        settings = json.dumps({"permissions": {"allow": ["command(*)", "read_file(*)", *(["mcp(*)"] if mcp else [])]}})
+        # is denied: a chart the model saved to /tmp and read back ended nb-01 with no answer (Nov 25). So is
+        # an edit of a file agy holds sensitive (`.env`, `.npmrc`), even in accept-edits: 7 cases on a key, Dec 3.
+        settings = json.dumps({"permissions": {"allow": ["command(*)", "read_file(*)", "write_file(*)",
+                                                         *(["mcp(*)"] if mcp else [])]}})
         argv = [shutil.which(self.binary), "-p", prompt, "--output-format", "stream-json", "--mode", "accept-edits",
                 *(["--sandbox"] if mode == "live" and not keys() else []), "--settings", settings,
                 *(["--model", model] if model else []), *extra]
