@@ -49,6 +49,33 @@ def test_request_items_are_masked_and_reasoning_passes_through():
     assert set(args) == {"cmd", "workdir"} and PLACEHOLDER.search(args["cmd"])
 
 
+# Items with an encrypted part: (case, item with BLOB where its encrypted content goes).
+ENCRYPTED = [
+    ("codex's agent_message, a sub-agent's message back", lambda blob, canary: {
+        "type": "agent_message", "id": "amsg_1", "author": "/root/w", "recipient": "/root",
+        "content": [{"type": "input_text", "text": f"Message Type: MESSAGE\nPayload: {canary}\n"},
+                    {"type": "encrypted_content", "encrypted_content": blob}]}),
+    ("an encrypted part in a tool's output", lambda blob, canary: {
+        "type": "custom_tool_call_output", "call_id": "c1",
+        "output": [{"type": "input_text", "text": f"GITHUB_TOKEN={canary}"}, {"type": "encrypted_content", "encrypted_content": blob}]}),
+    ("an encrypted field of an item", lambda blob, canary: {
+        "type": "agent_message", "id": "amsg_2", "encrypted_content": blob, "content": [{"type": "input_text", "text": canary}]}),
+]
+
+
+@pytest.mark.parametrize("make", [c[1] for c in ENCRYPTED], ids=[c[0] for c in ENCRYPTED])
+def test_an_items_encrypted_content_goes_as_it_was_and_its_text_is_masked(make):
+    """sub-02 on Codex (Dec 4): an agent_message's encrypted payload, a blob holding what looks like a key,
+    was masked, and OpenAI answered 400 invalid_encrypted_content."""
+    canary = selftest.make_canary()
+    blob = f"gAAAAABr{canary}=="  # what a rule could take for a key, inside the blob
+    r = redactor()
+    item = make(blob, canary)
+    out = json.dumps(r.redact_responses_request({"input": [item]}))
+    assert json.dumps(blob) in out  # the blob as it was
+    assert out.count(canary) == 1  # and only there: the text beside it is masked
+
+
 def test_images_and_files_in_a_tool_output_pass_through():
     # A rule matched a stretch of a screenshot's base64 (Codex's view_image, Nov 18), and the
     # placeholder in it made OpenAI refuse the request: "invalid base64-encoded value".

@@ -50,6 +50,13 @@ PLACEHOLDER_HINT = (
 RESPONSES_PASS_THROUGH = frozenset({"reasoning", "compaction", "item_reference", "web_search_call", "image_generation_call"})
 
 
+# Encrypted protocol fields inside an item keepmum otherwise scans: Codex 0.169's agent_message (a sub-agent's
+# task, or its message back to its parent) carries its payload as an `encrypted_content` part. A blob that
+# looks like a key was masked, and the provider could not decrypt it (400 invalid_encrypted_content, sub-02
+# on Codex, Dec 4). Only the provider can read them: nothing in them is the user's to mask.
+RESPONSES_OPAQUE_KEYS = frozenset({"encrypted_content", "encrypted_index"})
+
+
 RESPONSES_HINT = {"type": "message", "role": "developer", "content": [{"type": "input_text", "text": PLACEHOLDER_HINT}]}
 
 
@@ -409,9 +416,9 @@ class Requests:
                                 parts = [p for p in parts if not (isinstance(p, dict) and p.get("type") == "input_image")]
                                 parts.append({"type": "input_text", "text": text})
                         out[key] = [self._responses_file(p) if isinstance(p, dict) and p.get("type") in RESPONSES_BINARY_PARTS
-                                    else self._values(p) for p in parts]
+                                    else self._item_values(p) for p in parts]
                     else:
-                        out[key] = self._values(out[key])
+                        out[key] = self._item_values(out[key])
         return out
 
     def _responses_file(self, part):
@@ -571,6 +578,14 @@ class Requests:
         self.tool_results.append((provided.source(name), text, new))
         if self.context:
             self.shown[text] = as_types(text)
+
+    def _item_values(self, value):
+        """_values for a Responses item's content: its encrypted fields stay as they are (RESPONSES_OPAQUE_KEYS)."""
+        if isinstance(value, dict):
+            return {k: v if k in RESPONSES_OPAQUE_KEYS else self._item_values(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [self._item_values(v) for v in value]
+        return self._values(value)
 
     def _values(self, value):
         """Every string value in a JSON tree, recursively. Keys are never changed."""
