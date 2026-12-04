@@ -124,8 +124,14 @@ def _webmail_local(text: str, s: Span) -> Span:
 _LOCAL_TOKEN = re.compile(r"(?<![\w.%+-])[A-Za-z0-9._%+-]+")  # a token an email's local part could be
 
 
-# A line's number in front of it, as grep -n, cat -n and agents' read tools print one: `12:`, `     3→`, `3: `.
-_LINE_NUMBER = re.compile(r"^\s*\d+(?:[:\t→|]\s?| {1,2})")
+# A line's place in front of it, as search and read tools print one: its number (`12:`, `     3→`, `3: `: grep -n,
+# cat -n, agents' read tools; opencode's grep `  Line 6: `), after the file's path when they search several
+# (`app/payments.py:6:`: grep -rn, rg -n, Claude Code's Grep; `docs/x.md-5-`, their context lines).
+_LINE_NUMBER = re.compile(r"^\s*(?:[\w./~@+-]{1,255}?:\d+:|[\w./~@+-]*[./][\w./~@+-]*?-\d+-"
+                          r"|(?:Line )?\d+(?:[:\t→|]\s?| {1,2}))")
+# A search tool's own lines around what it found: its count (`Found 5 matches`: opencode's grep; `Found 3
+# files`: Claude Code's Grep) and a file's path alone over its matches (opencode's, rg's headings).
+_SEARCH_FRAME = re.compile(r"Found \d+ (?:match(?:es)?|files?)|No (?:files|matches) found|[\w./~@+-]*[./][\w./~@+-]*:?")
 
 
 _NAME_JOINER = re.compile(r"[/._-]+")

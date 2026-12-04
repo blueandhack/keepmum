@@ -16,7 +16,7 @@ from .guesses import Guesses, _decodes_into
 from .passes import PASSES, Passes, Scan
 from .report import CHECK_TEXT, as_types, context, detector_of, finders, preview
 from .requests import Requests
-from .shapes import _LINE_NUMBER, _blanked, _outside_placeholders, _strings, _webmail_local
+from .shapes import _LINE_NUMBER, _SEARCH_FRAME, _blanked, _outside_placeholders, _strings, _webmail_local
 
 # Tool results the injection check skips: they hold what the user chose or typed, not what a tool
 # fetched (Claude Code's AskUserQuestion returns the user's answers).
@@ -252,6 +252,9 @@ class Redactor(Passes, Guesses, Requests):
             return False
         lines = [_LINE_NUMBER.sub("", line).strip() for line in text.splitlines()]
         lines = [line for line in lines if len(line) >= 8]
+        # A search's count and paths are the tool's, not the files': judged by the lines it found
+        # (rotate-01 on Claude Code over DeepSeek, Dec 3: `grep -rn` over the ROTATION.md it wrote).
+        lines = [line for line in lines if not _SEARCH_FRAME.fullmatch(line)] or lines
         if not lines:
             return False
         own = "\n".join(self.authored)
