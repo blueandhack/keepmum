@@ -789,6 +789,37 @@ def test_a_value_near_brackets_or_flags_is_still_masked(rules, name):
     assert piece in values(text, Pipeline(rules, pf, pii=True).detect(text))
 
 
+# --- A response header that only names the response or the request: an etag, a request or trace id ---------------
+# wf-01 on agy (Dec 3): `curl -I` printed `etag: "CF7n3vFbaRFrdGvMamHi7Q"`, and the entropy check masked it.
+ID_HEADERS = {
+    "curl -I's etag": ('HTTP/2 200\r\ncontent-type: image/png\r\netag: "CF7n3vFbaRFrdGvMamHi7Q"\r\r\n', "CF7n3vFbaRFrdGvMamHi7Q"),
+    "a weak etag": ('ETag: W/"Kq7vX2mLp9RtW4zB8nQ1"\n', "Kq7vX2mLp9RtW4zB8nQ1"),
+    "curl -v's, in JSON text": ('< etag: \\"Kq7vX2mLp9RtW4zB8nQ1\\"\\r\\n< cf-ray: 8f1c2a3b4d5e6f70-SJC\\r\\n', "Kq7vX2mLp9RtW4zB8nQ1"),
+    "an S3 request id": ("x-amz-request-id: 4XQ7Z9K2M1P8R3T6\nx-amz-id-2: Kq7vX2mLp9RtW4zB8nQ1wE5yU3iO7pA\n", "Kq7vX2mLp9RtW4zB8nQ1wE5yU3iO7pA"),
+    "a GitHub request id": ("X-GitHub-Request-Id: C1F4:3A2B:9D8E7F:A1B2C3:6750F00D\n", "C1F4:3A2B:9D8E7F:A1B2C3:6750F00D"),
+    "a trace header": ("traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01\n",
+                      "4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7"),
+}
+
+
+@pytest.mark.parametrize("name", ID_HEADERS)
+def test_a_response_id_header_is_no_secret(rules, name):
+    text, piece = ID_HEADERS[name]
+    pf = _FakePF([Span(text.index(piece), text.index(piece) + len(piece), "SECRET", 0.9, "pf-serve")])
+    assert piece not in values(text, Pipeline(rules, pf, pii=True).detect(text))
+
+
+@pytest.mark.parametrize("text, piece", [
+    ("x-api-key: Kq7vX2mLp9RtW4zB8nQ1wE5y\n", "Kq7vX2mLp9RtW4zB8nQ1wE5y"),  # a credential's header
+    ("authorization: Bearer Kq7vX2mLp9RtW4zB8nQ1wE5y\n", "Kq7vX2mLp9RtW4zB8nQ1wE5y"),
+    ('etag: "abc" token=Kq7vX2mLp9RtW4zB8nQ1wE5y\n', "Kq7vX2mLp9RtW4zB8nQ1wE5y"),  # not the header's whole value
+    ("# the etag: Kq7vX2mLp9RtW4zB8nQ1wE5y is our signing key\n", "Kq7vX2mLp9RtW4zB8nQ1wE5y"),  # prose
+])
+def test_a_value_beside_an_id_header_is_still_masked(rules, text, piece):
+    pf = _FakePF([Span(text.index(piece), text.index(piece) + len(piece), "SECRET", 0.9, "pf-serve")])
+    assert piece in values(text, Pipeline(rules, pf, pii=True).detect(text))
+
+
 @pytest.mark.parametrize("text", [
     # A session cookie is a login (debug-01 on Codex, Nov 18).
     "> Cookie: session=Kq7vX2mLp9RtW4zB8n; theme=dark",

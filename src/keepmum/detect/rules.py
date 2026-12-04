@@ -511,6 +511,27 @@ def is_bare_hash(text: str, start: int, end: int) -> bool:
             and not _SECRET_WORD_BEFORE.search(text, max(0, start - 40), start))
 
 
+# Response headers whose value names the response, not who may make a request: a cache's version tag and
+# the ids a server or a CDN gives a request to trace it. `curl -I` printed `etag: "CF7n3vFbaRFrdGvMamHi7Q"`,
+# and the entropy check masked it (wf-01 on agy, Dec 3). `curl -v` puts `< ` before each. A header that
+# carries a credential (authorization, cookie, x-api-key) is not one of these: its value stays masked.
+_ID_HEADER = re.compile(
+    r"[ \t]*(?:<[ \t]*)?(?i:etag|x-(?:amz-|amzn-|github-|fastly-|vercel-|nf-|ms-|goog-)?request-?id|x-amz-(?:id-2|cf-id)"
+    r"|cf-ray|x-served-by|x-cache(?:-hits)?|x-timer|x-cloud-trace-context|x-trace-?id|x-correlation-id|traceparent"
+    r"|x-b3-traceid|x-runtime)[ \t]*:[ \t]*")
+_ONE_TOKEN = re.compile(r"\S*")
+
+
+def in_id_header(text: str, start: int, end: int) -> bool:
+    """text[start:end] lies in the value of a response header that only identifies the response or the
+    request (_ID_HEADER): one token, all its line holds after the header's name."""
+    lo = max((m.end() for m in _LINE_END.finditer(text, 0, start)), default=0)
+    hi = m.start() if (m := _LINE_END.search(text, end)) else len(text)
+    head = _ID_HEADER.match(text, lo)
+    return (head is not None and head.end() <= start and bool(_ONE_TOKEN.fullmatch(text, head.end(), start))
+            and bool(_ONE_TOKEN.fullmatch(text[end:hi].rstrip(" \t\r"))))
+
+
 def after_nonce(text: str, start: int, end: int) -> bool:
     """text[start:end] is a nonce: it starts with `nonce-`, or a nonce marker comes right before it."""
     value = text[start:end].lower()
@@ -571,7 +592,8 @@ def public_shape(text: str, start: int, end: int) -> bool:
     """A guess (entropy, the model) at text[start:end] is not a secret: it is a file name or path, a
     link a provider's search tool issued, a path on this Mac, a pin by hash, a commit or digest
     not named a secret, a package or plugin id, a constant's name, a labeled
-    checksum, an object's id, a lowercase word, a file in base64, an SSH public key, or a page's nonce. A token
+    checksum, an object's id, a lowercase word, a file in base64, an SSH public key, a page's nonce, or a
+    response's etag or request id. A token
     rule that knows a key's format still masks it wherever it is."""
     value = text[start:end]
     return (is_file_name(text, start, end) or is_path(value) or in_issued_link(text, start, end)
@@ -585,7 +607,7 @@ def public_shape(text: str, start: int, end: int) -> bool:
             # A word: `contexts`, a YAML key; `HttpOnly` (cloud-01, debug-01). Not a token made of letters,
             # which has capitals all through it.
             or value.isalpha() and len(value) <= 16 and sum(c.isupper() for c in value) <= 2
-            or after_nonce(text, start, end))
+            or after_nonce(text, start, end) or in_id_header(text, start, end))
 
 
 _LINE_END = re.compile(r"\n|\\n")
