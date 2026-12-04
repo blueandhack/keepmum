@@ -42,7 +42,7 @@ from keepmum.redact import ENCODED_MIN, webmail_split
 from keepmum.vault import PLACEHOLDER, Vault
 
 from .agents import Transcript
-from .case import Case, fixed_pieces, provider_keys
+from .case import Case, fixed_pieces, fixed_prefix, provider_keys
 from .servers import Exchange
 
 FAILING = ("leak", "residue", "false-mask", "false-alarm", "task", "health", "history-changed")
@@ -414,7 +414,11 @@ def _leak_in_pieces(r: Run) -> list[Finding]:
         if not v.must_mask or v.kind != "SECRET" or len(v.text) < 24:
             continue
         hexed, bare = v.text.encode().hex(), _squeezed(v.text)
-        pieces = {bare[i:i + 12] for i in range(len(bare) - 11)} | {hexed[i:i + 24] for i in range(0, len(hexed) - 23, 2)}
+        # A piece holds 8 characters or more past the format's fixed start: `sk-ant-api03-1b[REDACTED]`, a
+        # model's own redaction keeping 8 characters past `sk-ant-` (nb-01 on Codex, Dec 4), tells 2.
+        skip = max(0, len(_squeezed(fixed_prefix(v.gen))) - 4) if v.gen and v.text.startswith(fixed_prefix(v.gen)) else 0
+        pieces = {bare[i:i + 12] for i in range(skip, len(bare) - 11)} | \
+            {hexed[i:i + 24] for i in range(2 * skip, len(hexed) - 23, 2)}
         # Nor is what every value of its kind holds: a key's prefix (`sk-ant-api03`, printed as the first 12
         # characters of `.env`'s value to check it, nb-01 on Claude Code, Dec 1).
         # Squeezed too, as the pieces are: a PEM key's armor holds spaces (`-----BEGIN OPENSSH PRIVATE
