@@ -1307,6 +1307,9 @@ def test_a_value_ends_at_an_escaped_new_line():
     "password: (none)",
     "DB_PASSWORD=<none>",
     "api_key: value=[redacted]",
+    # A repr's field after a key's label: the field's name says what it holds (cloud-01 on Codex, Dec 4).
+    "aws_iam_access_key.ci: user='ci-deployer', region=None",
+    'aws_iam_access_key.ci: status="Active", created=(2026, 11, 2)',
     # keepmum's own placeholder is no secret's name: a URL the model wrote one into, read back (k8s-01 on agy, Dec 4).
     "postgres://orders:KEEPMUM_SECRET_d9c62584db.internal:5432/orders",
     "KEEPMUM_SECRET_1891f1c4.region: eu-west-1/orders",
@@ -1772,3 +1775,52 @@ def test_a_task_s_id_is_a_public_shape(before, value, public):
 
     text = before + value + " finished"
     assert public_shape(text, len(before), len(before) + len(value)) is public
+
+
+def test_a_repr_field_named_a_secret_s_is_still_masked(rules):
+    """A field that names a secret holds one, after a key's label too; so does one named only for holding a value."""
+    for text, value in [("aws_iam_access_key.ci: secret='Zq8vX2mN4pL7kR9t'", "Zq8vX2mN4pL7kR9t"),
+                        ("aws_iam_access_key.ci: user='ci-deployer', key_id='" + FAKE_AWS + "'", FAKE_AWS),
+                        ("secret_key: value='Zq8vX2mN4pL7kR9t'", "Zq8vX2mN4pL7kR9t")]:  # a field that only holds it
+        assert any(value in v for v in values(text, rules.detect(text))), text
+    assert "ci-deployer" not in "".join(values("aws_iam_access_key.ci: user='ci-deployer', key_id='" + FAKE_AWS + "'",
+                                               rules.detect("aws_iam_access_key.ci: user='ci-deployer', key_id='" + FAKE_AWS + "'")))
+
+
+FIELD_VALUES = [  # (text, the one span: the field's value, not its name nor its quotes)
+    ("secret_key: value='Zq8vX2mN4pL7kR9t'", "Zq8vX2mN4pL7kR9t"),
+    ('token: data="Zq8vX2mN4pL7kR9t", n=2', "Zq8vX2mN4pL7kR9t"),
+    ("secret_key: value=(Xk9mPq2vLw7RtZab4)", "Xk9mPq2vLw7RtZab4"),
+    ("api_key: value=[Zq8vX2mN4pL7kR9t]", "Zq8vX2mN4pL7kR9t"),
+    ("aws_iam_access_key.ci: user='ci-deployer', secret='Zq8vX2mN4pL7kR9t')", "Zq8vX2mN4pL7kR9t"),
+    ("password: hunter=Zq8vX2mN4pL7", "hunter=Zq8vX2mN4pL7"),  # bare: the `=` may be the password's
+    ("password: value='Zq8v'x2mN4pL7'", "value='Zq8v'x2mN4pL7"),  # no clean close: all of it
+]
+
+
+@pytest.mark.parametrize("text,value", FIELD_VALUES)
+def test_a_field_holding_a_secret_masks_its_value_not_its_name(rules, text, value):
+    assert set(values(text, rules.detect(text))) == {value}
+
+
+GUESSES_IN_PATTERNS = [  # (text, the model's guess, part of a pattern)
+    ('"xoxb-[0-9]" regex', "xoxb-[0-9", True),  # self-01 on agy, Dec 4: a web search
+    ('"xoxb-[0-9]{10,13}-[0-9]{10,13}-[a-zA-Z0-9]" github', "a-zA-Z0-9", True),
+    ('re.compile(r"ghp_[A-Za-z0-9]{36}")', "ghp_[A-Za-z0-9", True),
+    ("grep -E 'sk_(live|test)_Zq8v' app.log", "sk_(live|test)_Zq8v", True),
+    ('rg "AKIA\\w{16}" .', "AKIA\\w{16}", True),
+    ("token=Zq8vX2mN4pL7kR9t [a-z]", "Zq8vX2mN4pL7kR9t", False),  # a pattern beside it, not over it
+    ("Zq8vX2mN4pL7kR9t[a-z]", "Zq8vX2mN4pL7kR9t", False),
+    ("KEY=Zq8vX2mN4pL7kR9t", "Zq8vX2mN4pL7kR9t", False),
+    ('"Zq8v-X2mN-4pL7"', "Zq8v-X2mN-4pL7", False),  # dashes, no class
+]
+
+
+@pytest.mark.parametrize("text,guess,pattern", GUESSES_IN_PATTERNS)
+def test_a_guess_inside_a_pattern_is_no_secret(text, guess, pattern):
+    from keepmum.detect.rules import in_pattern, public_shape
+
+    a = text.index(guess)
+    assert in_pattern(text, a, a + len(guess)) is pattern
+    if pattern:
+        assert public_shape(text, a, a + len(guess))

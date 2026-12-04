@@ -397,6 +397,10 @@ _REFERENCE = re.compile(r"[A-Z]{2,10}(?:-\d{1,8})+")
 # What brackets a value (`(none)`), and a lowercase name set to it inside another's value (`arn=`).
 _BRACKETS = "()[]{}<>"
 _NESTED_NAME = re.compile(r"[a-z]+(?:_[a-z]+)*=(?![=>])")  # `arn=`: a lowercase name before the value
+_CLOSERS = {"'": "'", '"': '"', "(": ")", "[": "]", "{": "}", "<": ">"}
+_FIELD_END = ("", ",", ";", ")", "]", "}", ">", " ", "\t", "\n", "\r")
+# A field named only for holding something: what it holds is what the name before it says (`secret_key: value=…`).
+_GENERIC_FIELD = frozenset("value val v data content contents text raw string str plaintext plain b64 base64 hex".split())
 
 # A key's prefix alone (`sk_live_`), words and separators only: what a key looks like, not one (doc-02).
 # Also after its name, as an agent shows a key's kind and not the key: `cut -c1-12` of a config printed
@@ -488,6 +492,19 @@ _PATTERN_ONLY = re.compile(r"\[[^\]]*\w-\w[^\]]*\]|\([^()]*\|[^()]*\)|\\[dwsbS](
 
 def is_pattern(value: str) -> bool:
     return _PATTERN_ONLY.search(value) is not None
+
+
+def in_pattern(text: str, start: int, end: int) -> bool:
+    """text[start:end] is part of a pattern: the token around it (up to a space or a quote) holds what only
+    a pattern holds, over the guess. The model took `xoxb-[0-9` from `"xoxb-[0-9]" regex`, then
+    `a-zA-Z0-9` from a Slack token's regex, in an agent's web searches (self-01 on agy, Dec 4); known, the
+    first went masked in every later search."""
+    a, b = start, end
+    while a > 0 and start - a < 200 and not text[a - 1].isspace() and text[a - 1] not in "\"'`":
+        a -= 1
+    while b < len(text) and b - end < 200 and not text[b].isspace() and text[b] not in "\"'`":
+        b += 1
+    return any(a + m.start() < end and start < a + m.end() for m in _PATTERN_ONLY.finditer(text[a:b]))
 
 
 def is_object_id(value: str) -> bool:
@@ -611,7 +628,7 @@ def public_shape(text: str, start: int, end: int) -> bool:
     link a provider's search tool issued, a path on this Mac, a pin by hash, a commit or digest
     not named a secret, a package or plugin id, a constant's name, a labeled
     checksum, an object's id, a lowercase word, a file in base64, an SSH public key, a page's nonce, a
-    response's etag or request id, or a task's or job's id so named. A token
+    response's etag or request id, a task's or job's id so named, or part of a pattern. A token
     rule that knows a key's format still masks it wherever it is."""
     value = text[start:end]
     return (is_file_name(text, start, end) or is_path(value) or in_issued_link(text, start, end)
@@ -625,7 +642,8 @@ def public_shape(text: str, start: int, end: int) -> bool:
             # A word: `contexts`, a YAML key; `HttpOnly` (cloud-01, debug-01). Not a token made of letters,
             # which has capitals all through it.
             or value.isalpha() and len(value) <= 16 and sum(c.isupper() for c in value) <= 2
-            or after_nonce(text, start, end) or in_id_header(text, start, end) or after_id_label(text, start, end))
+            or after_nonce(text, start, end) or in_id_header(text, start, end) or after_id_label(text, start, end)
+            or in_pattern(text, start, end))
 
 
 _LINE_END = re.compile(r"\n|\\n")
@@ -1270,11 +1288,26 @@ class RulesDetector:
                 # `<none>`): judge the value without them.
                 if any(self.looks_like_placeholder(v, rule.filters) for v in {value.rstrip(")]}>"), value.strip(_BRACKETS)}):
                     continue
-                # A value that is another name set to such a word: Terraform's summary printed
-                # `aws_iam_access_key.ci: arn=(none in state)` (cloud-01 on Codex, Dec 4).
-                if (rule.scan == "assignment" and (inner := _NESTED_NAME.match(value))
-                        and self.looks_like_placeholder(value[inner.end():].strip(_BRACKETS), rule.filters)):
-                    continue
+                # A value that is another name set to something: a field of a repr or a summary, which the name
+                # before it only labels. It is that field's: no secret when it is such a word (`arn=(none in
+                # state)`), nor when the field's name is no secret's and its value is quoted or bracketed
+                # (`aws_iam_access_key.ci: user='ci-deployer', key_id='AKIA…'`: cloud-01 on Codex, Dec 4).
+                # The key id has its own rule; `hunter=Zq8v…`, bare, may be a password with `=` in it.
+                if rule.scan == "assignment" and (inner := _NESTED_NAME.match(value)):
+                    rest = value[inner.end():]
+                    if self.looks_like_placeholder(rest.strip(_BRACKETS), rule.filters):
+                        continue
+                    field = inner.group()[:-1]
+                    if rest[:1] in "'\"([{<" and field not in _GENERIC_FIELD and not _SECRET_KEYWORD.search(field):
+                        continue
+                    # A field kept (`secret_key: value='Zq8v…'`) holds the secret: mask what its quotes or brackets
+                    # hold, not its name, when they close and the field ends there. Otherwise (`'it''s …'`) all of it;
+                    # bare (`password: hunter=Zq8v…`), the `=` may be the password's own.
+                    if (closer := _CLOSERS.get(rest[:1])) and len(rest) > 1:
+                        a = start + inner.end() + 1
+                        b = cut if (cut := src.find(closer, a, end)) >= 0 else end
+                        if b > a and src[b:b + 1] == closer and src[b + 1:b + 2] in _FIELD_END:
+                            start, end, value = a, b, src[a:b]
                 if not rule.user and is_pattern(src[max(0, start - 8):end]):
                     continue  # a regex, not a value: the model's own pattern for one
                 if rule.scan == "assignment" and _PREFIX_ONLY.fullmatch(value):
