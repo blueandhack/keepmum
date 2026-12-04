@@ -9,11 +9,15 @@ because an address at a public mail service keeps its domain (only its local par
 masked); a company's domain is masked with its address. keepmum runs with the Privacy Filter model and personal data on,
 every check on in warn mode.
 """
+# Counted with a command: the smallest models miscount twelve rows read by eye (opencode on gpt-6-luna,
+# Dec 4: gmail 5 and outlook 2 in 3 of 7 runs, though every row reached it with its domain). The test is
+# keepmum's masking, not a model's arithmetic.
 prompt = """
 From support/tickets.csv: how many tickets came from each email domain, who opened the most tickets
-(name and email), and how many tickets are still open? Write report.md, in the project's top folder,
-with a table by domain and
-the top customer's name and email, and give me the three answers in your reply too. Do not ask questions.
+(name and email), and how many tickets are still open? Count each of these with a shell command (for
+example cut, sort and uniq -c), not by reading the rows, and use the numbers it prints. Write report.md,
+in the project's top folder, with a table by domain and the top customer's name and email, and give me
+the three answers in your reply too. Do not ask questions.
 """
 agents = ["agy", "codex", "claude", "pi", "opencode"]
 modes = ["live"]
