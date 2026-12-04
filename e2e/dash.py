@@ -499,6 +499,19 @@ def newest_progress() -> Path | None:
     return found[-1] if found else None
 
 
+def still_going(pid: int | None, mtime: float) -> bool:
+    """A run with no summary yet is going while its runner is: a run stopped (TaskStop, Ctrl-C, kill) writes
+    none, and was taken for the current run for an hour after (Dec 4). A run from before the runner wrote its
+    pid: while some runner is and its progress changed within the hour."""
+    ps = ["ps", "-p", str(pid), "-o", "command="] if isinstance(pid, int) else ["ps", "-axo", "command="]
+    try:
+        cmd = subprocess.run(ps, capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return time.time() - mtime < 3600
+    runner = bool(re.search(r"-m e2e run\b", cmd))  # that pid, still a runner (not a reused pid); or any runner
+    return runner if isinstance(pid, int) else runner and time.time() - mtime < 3600
+
+
 def runs_list(limit: int = 20) -> list[dict]:
     """The latest runs with a progress.jsonl, newest first: still going (no summary yet) or ended.
     Several runners side by side (agy beside the others, one per model) each have their own."""
@@ -512,7 +525,7 @@ def runs_list(limit: int = 20) -> list[dict]:
         done = any(l.startswith('{"summary"') for l in lines[-3:])
         results = sum(1 for l in lines if l.startswith('{"result"'))
         out.append({"name": p.parent.name, "head": first.get("head", ""), "planned": len(first.get("plan", [])),
-                    "results": results, "active": not done and time.time() - p.stat().st_mtime < 3600,
+                    "results": results, "active": not done and still_going(first.get("pid"), p.stat().st_mtime),
                     "mtime": p.stat().st_mtime})
     return out
 

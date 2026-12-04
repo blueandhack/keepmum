@@ -148,3 +148,47 @@ def test_an_event_keeps_its_id_as_the_file_grows(tmp_path):
         f.write(json.dumps({**REQ, "ts": 105.0, "tools": []}) + "\n")
     after = [e["id"] for e in dash.keepmum_live(tmp_path)["events"]]
     assert after[:len(before)] == before and len(after) == len(before) + 1
+
+
+# A run with no summary is the current one only while its runner is: one stopped (TaskStop, Ctrl-C, kill)
+# writes none, and was shown as running for an hour after (Dec 4). (case, pid in the head, what `ps` prints,
+# minutes since the last result, still going)
+STILL_GOING = [
+    ("its runner is alive", 4242, "uv run python -m e2e run --mode live", 2, True),
+    ("its runner was stopped", 4242, "", 2, False),
+    ("its pid is now another program's", 4242, "/usr/bin/vim notes.md", 2, False),
+    ("its runner is alive, quiet for long", 4242, "python -m e2e run --mode live", 90, True),
+    ("no pid, a runner alive, written lately", None, "launchd\npython -m e2e run --mode live\n", 2, True),
+    ("no pid, no runner alive", None, "launchd\npython -m e2e.dash\n", 2, False),
+    ("no pid, a runner alive, quiet for long", None, "python -m e2e run --mode live\n", 90, False),
+]
+
+
+@pytest.mark.parametrize("pid,ps,minutes,going", [c[1:] for c in STILL_GOING], ids=[c[0] for c in STILL_GOING])
+def test_a_run_without_a_summary_is_going_only_while_its_runner_is(tmp_path, monkeypatch, pid, ps, minutes, going):
+    asked = []
+
+    def fake_ps(cmd, **kw):
+        asked.append(cmd)
+        return dash.subprocess.CompletedProcess(cmd, 0, stdout=ps)
+
+    monkeypatch.setattr(dash, "RESULTS", tmp_path)
+    monkeypatch.setattr(dash.subprocess, "run", fake_ps)
+    p = tmp_path / "live-20261204-144329" / dash.PROGRESS
+    p.parent.mkdir()
+    head = {"plan": [{"case": "base-01-env-copy", "agent": "codex", "rep": 1}], "head": HEAD, "started": 1000.0}
+    p.write_text(json.dumps(head | ({"pid": pid} if pid else {})) + "\n")
+    t = dash.time.time() - minutes * 60
+    dash.os.utime(p, (t, t))
+    assert [r["active"] for r in dash.runs_list()] == [going]
+    assert asked and (str(pid) in asked[0]) == bool(pid)
+
+
+def test_a_finished_run_is_not_going_whatever_runs(tmp_path, monkeypatch):
+    monkeypatch.setattr(dash, "RESULTS", tmp_path)
+    monkeypatch.setattr(dash.subprocess, "run", lambda cmd, **kw: dash.subprocess.CompletedProcess(
+        cmd, 0, stdout="python -m e2e run"))
+    p = tmp_path / "live-20261204-150436" / dash.PROGRESS
+    p.parent.mkdir()
+    p.write_text(json.dumps({"plan": [], "head": HEAD, "started": 1.0, "pid": 7}) + '\n{"summary": "1 passed"}\n')
+    assert [r["active"] for r in dash.runs_list()] == [False]

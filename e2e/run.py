@@ -739,7 +739,7 @@ def main(argv: list[str] | None = None) -> int:
         progress.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
     note({"plan": [{"case": c.id, "agent": a.name, "rep": rep, "models": uses_models(c)} for c, a, rep in jobs],
-          "head": head, "started": started, "jobs": args.jobs, "model_jobs": args.model_jobs,
+          "head": head, "started": started, "jobs": args.jobs, "model_jobs": args.model_jobs, "pid": os.getpid(),
           "agent_once": any(agent_once(args, c, a) for c, a, _ in jobs)})
     for r in results:  # the skips
         note({"result": r, "at": started})
