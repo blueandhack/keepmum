@@ -1076,3 +1076,33 @@ def test_a_native_stream_that_stops_short_is_closed_for_the_agent(path, request_
     else:
         assert got[-1]["type"] == "response.completed" and got[-1]["response"]["output"][0]["content"][0]["text"] == "half an answer"
         assert [e["sequence_number"] for e in got] == list(range(1, len(got) + 1))  # the closing events go on counting
+
+
+def test_a_stream_ended_by_an_error_gets_nothing_after_it():
+    events = [*list(_messages_events(["half"]))[:3], {"type": "error", "error": {"type": "overloaded_error", "message": "busy"}}]
+    rs, _, _ = run("local", [{**conversation(ATTACK), "stream": True}], servers=[Server("http://localhost:8080", "m", api="native")],
+                   local={8080: lambda request, body: _streamed(events)})
+    assert [e["type"] for e in sse_events(rs[0].text)][-1] == "error"
+
+
+def test_a_responses_stream_closed_by_keepmum_keeps_the_items_done_and_no_call():
+    r = {"id": "resp_1", "object": "response", "status": "in_progress", "model": "m", "output": []}
+    reasoning = {"type": "reasoning", "id": "rs_1", "summary": []}
+    call = {"type": "function_call", "id": "fc_1", "call_id": "c9", "name": "shell", "arguments": '{"command": ["ls"]}'}
+    msg = {"type": "message", "id": "msg_2", "status": "in_progress", "role": "assistant", "content": []}
+    where = {"item_id": "msg_2", "output_index": 2, "content_index": 0}
+    events = [{"type": "response.created", "response": r},
+              {"type": "response.output_item.added", "output_index": 0, "item": reasoning},
+              {"type": "response.output_item.done", "output_index": 0, "item": reasoning},
+              {"type": "response.output_item.added", "output_index": 1, "item": call},
+              {"type": "response.output_item.done", "output_index": 1, "item": call},
+              {"type": "response.output_item.added", "output_index": 2, "item": msg},
+              {"type": "response.output_text.delta", **where, "delta": "half"}]
+    events = [{**e, "sequence_number": k} for k, e in enumerate(events, 1)]
+    rs, _, _ = run("local", [codex(ATTACK, stream=True)], path="/openai/v1/responses",
+                   servers=[Server("http://localhost:8080", "m", api="native")], local={8080: lambda request, body: _streamed(events)})
+    done = sse_events(rs[0].text)[-1]
+    assert done["type"] == "response.completed"
+    out = done["response"]["output"]
+    assert [o["type"] for o in out] == ["reasoning", "message", "message"] and "function_call" not in rs[0].text.split("response.completed")[-1]
+    assert out[2]["content"][0]["text"] == "half" and "shell" in out[1]["content"][0]["text"]

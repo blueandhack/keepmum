@@ -1097,6 +1097,7 @@ class NativeFilter:
     _started: bool = False
     _finished: bool = False
     _open: dict = field(default_factory=dict)  # Messages: open block indexes; Responses: open message items
+    _items: dict = field(default_factory=dict)  # Responses: the items done, by output index
     _response: dict | None = None
     _seq: int = 0
 
@@ -1121,7 +1122,7 @@ class NativeFilter:
             events += [{"type": "message_delta", "delta": {"stop_reason": "end_turn", "stop_sequence": None},
                         "usage": {"output_tokens": 0}}, {"type": "message_stop"}]
         else:
-            events, output = [], []
+            events, items = [], dict(self._items)
             for at, (iid, text) in sorted(self._open.items()):
                 part = {"type": "output_text", "text": text, "annotations": []}
                 item = {"type": "message", "id": iid, "status": "completed", "role": "assistant", "content": [part]}
@@ -1129,9 +1130,9 @@ class NativeFilter:
                 events += [{"type": "response.output_text.done", **where, "text": text},
                            {"type": "response.content_part.done", **where, "part": part},
                            {"type": "response.output_item.done", "output_index": at, "item": item}]
-                output.append(item)
+                items[at] = item
             events.append({"type": "response.completed", "response": {**(self._response or {}), "status": "completed",
-                                                                       "output": output}})
+                                                                       "output": [items[at] for at in sorted(items)]}})
             for e in events:
                 self._seq += 1
                 e["sequence_number"] = self._seq
@@ -1145,7 +1146,7 @@ class NativeFilter:
                 self._open[event.get("index")] = True
             elif kind == "content_block_stop":
                 self._open.pop(event.get("index"), None)
-            elif kind == "message_stop":
+            elif kind in ("message_stop", "error"):  # an error ends it too: nothing is added after it
                 self._finished = True
             return
         if isinstance(event.get("sequence_number"), int):
@@ -1158,10 +1159,15 @@ class NativeFilter:
             self._open[event.get("output_index")] = (item.get("id"), "")
         elif kind == "response.output_item.done":
             self._open.pop(event.get("output_index"), None)
+            at = event.get("output_index")
+            if item.get("type") in _RESPONSE_ITEMS:
+                self._items[at] = item
+            elif item:  # a call: the note the agent got for it, never the call (_responses)
+                self._items[at] = _note_item(_call_name(item), "msg_" + str(item.get("id") or item.get("call_id") or at))
         elif kind == "response.output_text.delta" and event.get("output_index") in self._open and isinstance(event.get("delta"), str):
             iid, text = self._open[event["output_index"]]
             self._open[event["output_index"]] = (iid, text + event["delta"])
-        elif kind in ("response.completed", "response.failed", "response.incomplete"):
+        elif kind in ("response.completed", "response.failed", "response.incomplete", "error"):
             self._finished = True
 
     def _block(self, block: bytes) -> bytes:
