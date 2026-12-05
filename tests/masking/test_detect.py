@@ -1799,6 +1799,54 @@ def test_a_value_after_an_escaped_line_break_is_the_value_alone(rules, text):
     assert values(text, Pipeline(rules, _FakePF(_guess(text, guess)), pii=False).detect(text)) == ["76TfD5zNnZ4gFC0ClS"]
 
 
+# A heading, then a line under it with more on it: no value of the heading's (rotate-01 on agy, Dec 4: a script
+# printed `key-shaped tokens:` above grep's matches, and `./docs/payments.md:7:Test` was masked).
+HEADINGS_ABOVE_LINES = {
+    "grep's match": r"key-shaped tokens:\r\n./docs/payments.md:7:Test mode uses the `sk_test_` key, never the live one.\r\n",
+    "a sentence": r"API tokens:\nRotate them every 90 days from the console.\n",
+    "a list": r"Secrets:\n- STRIPE_KEY in 1Password\n- GITHUB_TOKEN in the CI settings\n",
+    "escaped twice": r"password:\\nask the on-call admin for it\\n",
+    "spaces before the line's text": r"token:\n  see docs/rotation.md for where it lives\n",
+}
+# A value alone on the next line: still the value (doc-03, as a document puts a label and its value).
+VALUES_ALONE_BELOW = {
+    "then the line's end": (r"password:\n76TfD5zNnZ4gFC0ClS\nnext line", "76TfD5zNnZ4gFC0ClS"),
+    "spaces after it": (r"token:\nXy7pQ2mL9vR4tW8zB3nKq  \n", "Xy7pQ2mL9vR4tW8zB3nKq"),
+    "CRLF": (r"api_key:\r\nXy7pQ2mL9vR4tW8zB3nKq\r\n", "Xy7pQ2mL9vR4tW8zB3nKq"),
+    "the text's end": (r"secret:\nXy7pQ2mL9vR4tW8zB3nKq", "Xy7pQ2mL9vR4tW8zB3nKq"),
+    "quoted": (r'password:\n"Tr0ub4dor&3xKq9"\n', "Tr0ub4dor&3xKq9"),
+}
+
+
+@pytest.mark.parametrize("name", HEADINGS_ABOVE_LINES)
+def test_a_heading_above_a_line_has_no_value(rules, name):
+    text = HEADINGS_ABOVE_LINES[name]
+    assert values(text, Pipeline(rules, None, pii=False).detect(text)) == []
+
+
+@pytest.mark.parametrize("name", VALUES_ALONE_BELOW)
+def test_a_value_alone_on_the_next_line_is_the_value(rules, name):
+    text, value = VALUES_ALONE_BELOW[name]
+    assert values(text, Pipeline(rules, None, pii=False).detect(text)) == [value]
+
+
+# A random run right after an escape in JSON text, no name before it: the entropy rule's own find starts past
+# the escape's letters.
+ENTROPY_AFTER_ESCAPES = {
+    "\\n": r"ok\nXy7pQ2mL9vR4tW8zB3nKq\n",
+    "\\r\\n": r"ok\r\nXy7pQ2mL9vR4tW8zB3nKq\r\n",
+    "\\t": r"id\tXy7pQ2mL9vR4tW8zB3nKq\tok",
+    "\\u003c": r"\u003cXy7pQ2mL9vR4tW8zB3nKq\u003e",
+    "\\n, escaped twice": r"ok\\nXy7pQ2mL9vR4tW8zB3nKq\\n",
+}
+
+
+@pytest.mark.parametrize("name", ENTROPY_AFTER_ESCAPES)
+def test_a_random_run_after_an_escape_is_found_without_its_letters(rules, name):
+    text = ENTROPY_AFTER_ESCAPES[name]
+    assert values(text, Pipeline(rules, None, pii=False).detect(text)) == ["Xy7pQ2mL9vR4tW8zB3nKq"]
+
+
 def test_a_secret_after_grep_s_file_name_is_still_one(rules):
     text = "config.env:Xy7pQ2mL9vR4tW8zB3nKq"
     assert values(text, Pipeline(rules, _FakePF(_guess(text, text)), pii=False).detect(text)) == ["Xy7pQ2mL9vR4tW8zB3nKq"]

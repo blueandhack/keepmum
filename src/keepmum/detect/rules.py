@@ -66,6 +66,23 @@ def assignment_value(text: str, start: int, opening: str, key: str, limit: int =
     that is itself a JSON or JavaScript string (`\\n`, `\\"`), ends it only where what follows looks
     like an end: `Tr0ub4dor"&3x` is one value; in `ghp_…\\nLOG_LEVEL=info` the value is the token.
     """
+    if _AFTER_A_BREAK.search(text, max(0, start - 16), start - len(opening)):
+        # On the next line: only a value alone on its line, as a document puts a label and its value
+        # (doc-03). A heading and a line under it are no assignment: `key-shaped tokens:` then grep's
+        # `./docs/payments.md:7:Test mode uses …` (rotate-01 on agy, Dec 4: the path was masked).
+        end = _assigned(text, start, opening, key, limit)
+        return end if end is not None and _LINE_ENDS.match(text, end + len(opening)) else None
+    return _assigned(text, start, opening, key, limit)
+
+
+# The key's mark, then a line break JSON text escapes (and spaces), just before a value: it starts the next line.
+_AFTER_A_BREAK = re.compile(r"\\+[nr][ \t]*$")
+# What may follow a value alone on its line: spaces, then the line's end, as text writes it or JSON does.
+_LINE_ENDS = re.compile(r"[ \t]*(?:\r?\n|\\+[rn]|\Z)")
+
+
+def _assigned(text: str, start: int, opening: str, key: str, limit: int) -> int | None:
+    """assignment_value, the value on the key's own line or anywhere."""
     n = len(text)
     stop = min(n, start + limit)
     if opening:
@@ -1143,6 +1160,7 @@ def about_the_secret(key: str) -> bool:
 
 
 _ENTROPY_CANDIDATE = re.compile(r"[A-Za-z0-9+/_-]{20,}={0,2}")
+_ESCAPE_LETTERS = re.compile(r"[nrt]|u[0-9a-fA-F]{4}")  # an escape's letters after its backslash
 _URL_TOKEN_START = re.compile(r"[\s\"'`(<\[]")
 _PIECE = re.compile(r"[^/]+={0,2}")
 
@@ -1153,6 +1171,11 @@ def _entropy_candidates(text: str):
     random (wf-03 on DeepSeek, Nov 30). Its query and anything outside a link go whole: a signature
     in base64 holds slashes."""
     for m in _ENTROPY_CANDIDATE.finditer(text):
+        if m.start() and text[m.start() - 1] == "\\" and (esc := _ESCAPE_LETTERS.match(text, m.start())):
+            # Begun on an escape's letters, its backslash before: `token:\nXy7p…` in JSON text is `\n` and a
+            # key, not `nXy7p…` (the placeholder took the line break's letter, and the rule's exact span gave way).
+            if not (m := _ENTROPY_CANDIDATE.match(text, esc.end(), m.end())):
+                continue
         if "/" in m.group() and _in_url_path(text, m.start()):
             yield from _PIECE.finditer(text, m.start(), m.end())
         else:
