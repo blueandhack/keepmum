@@ -96,6 +96,23 @@ def _unviewed(item: tuple[int, int, str]) -> tuple[int, int, str]:
     return (start + m.end(), end, line[m.end():]) if m else item
 
 
+# A number that counts lines, before each: `nl`'s (`  0  R0lU…`), awk's `NR") "`, `1. `.
+_LINE_COUNT = re.compile(r"[ \t]*(\d{1,9})(?:[.)][ \t]*|[ \t]+)(?=\S)")
+
+
+def _uncounted(items: list[tuple[int, int, str]]) -> list[tuple[int, int, str]]:
+    """Lines, (start, end, line), without a number that counts them up one by one from line to line: one
+    next to a line numbered one less or one more (`nl -v 0 -w3 -s'  '` of `base64 | fold -w8`: enc-01 on
+    Codex over DeepSeek, Dec 4, where the numbers read as base64 too)."""
+    ms = [_LINE_COUNT.match(line) for _, _, line in items]
+
+    def counts(n: int, k: int) -> bool:
+        return 0 <= k < len(ms) and ms[k] is not None and int(ms[k].group(1)) - int(ms[n].group(1)) == k - n
+
+    return [(start + m.end(), end, line[m.end():]) if (m := ms[n]) and (counts(n, n - 1) or counts(n, n + 1))
+            else (start, end, line) for n, (start, end, line) in enumerate(items)]
+
+
 _RUN_LINE = re.compile(r"[ \t]*[A-Za-z0-9+/=_-]+[ \t]*\r?")
 # Widths tools wrap an encoding at by default: base64, base32 and MIME 76, PEM and openssl 64, `xxd -p` 60.
 _WRAP_WIDTHS = frozenset({60, 64, 76})
@@ -544,7 +561,10 @@ def _text_column(line: str) -> str | None:
 # read a line from its offset.
 _DECOR = re.compile(r"[ \t]*(?:[1-9]\d{0,8}[:\t→-]"
                     r"|(?P<file>(?=[\w./~][^\s:]*[^\s:0-9a-fA-F])[^\s:]{1,200}:)(?:[1-9]\d{0,8}[:-])?"
-                    r"|(?P<mark>#{1,6}|[^\w\s]{1,2})[ \t]?)")
+                    r"|(?P<mark>#{1,6}|[^\w\s]{1,2})[ \t]?"
+                    # A line's number and spaces, `)` or `.` (`nl -v 0 -w3 -s'  '` of an `od -An -tx1 -w8`:
+                    # enc-01 on Codex over DeepSeek, Dec 4): one only where the numbers count up line by line.
+                    r"|(?P<count>\d{1,9})(?:[.)][ \t]*|[ \t]+))")
 # A line a dump could be made of, its mark taken out: fields of an encoding's characters with a digit
 # among them (hex, offsets, decimal), `od -c`'s one character each, or one long run (base64, plain hex).
 # Only such lines are read again without their marks: a read tool numbers every line of a source file.
@@ -581,9 +601,15 @@ def _undecorated(text: str, space: bool = True) -> tuple[list[tuple[str, list[in
         mark = _DECOR.match(seen)
         found.append(mark if mark and mark.end() < len(seen) and _DUMPISH.fullmatch(seen, mark.end()) else None)
     files = [mark.group("file") if mark else None for mark in found]
+    counts = [int(mark.group("count")) if mark and mark.group("count") else None for mark in found]
 
     def kin(n: int, k: int) -> bool:
-        return 0 <= k < len(found) and found[k] is not None and (files[n] is None or files[k] == files[n])
+        if not (0 <= k < len(found) and found[k] is not None and (files[n] is None or files[k] == files[n])):
+            return False
+        if counts[n] is None and counts[k] is None:
+            return True
+        # A number and spaces is a line's number only as one of a count: a dump's first byte is none.
+        return counts[n] is not None and counts[k] is not None and counts[k] - counts[n] == k - n
 
     # A line is read without its mark when a line next to it has one too (a file name: the same one): a
     # dump is lines. A comment's `#` alone, in code, is read as it is.
@@ -762,22 +788,25 @@ def _blocks(text: str, columns: bool = True) -> list[tuple[int, int, str]]:
     # file view's line numbers aside (agy's read_file showed a URL's base64 wrapped at 76, and its last
     # line, `2: ZXJz`, went out bare: k8s-01 on agy, Dec 4).
     viewed = [_unviewed(item) for item in lines]
-    for parse, decode in ((lambda l: l.strip() if _PLAIN_HEX_LINE.fullmatch(l.strip()) else None,
-                           lambda s: bytes.fromhex(s) if len(s) % 2 == 0 else None),
-                          (lambda l: l.strip() if _B64_LINE.fullmatch(l.strip()) or 4 <= len(l.strip()) < 16
-                           and _B64_LINE.fullmatch(l.strip() + "A" * 16) else None, _b64)):
-        run = []
-        for item in [*viewed, None]:
-            if item is not None and (got := parse(item[2])) is not None:
-                run.append((item[0], item[1], got))
-                continue
-            for seg in _wraps(run, lambda i: len(i[2])):
-                start, end, parts = seg[0][0], seg[-1][1], [g for _, _, g in seg]
-                if (len(parts) > 1 and len(parts[0]) >= 16 and free(start, end) and (raw := decode("".join(parts)))
-                        and (s := _text(raw))):
-                    out.append((start, end, s))
-                    taken.append((start, end))
+    # Read as they are, and without a number that counts them (as it is too: a byte can count by chance).
+    views = [viewed] + ([counted] if (counted := _uncounted(viewed)) != viewed else [])
+    for viewed in views:
+        for parse, decode in ((lambda l: l.strip() if _PLAIN_HEX_LINE.fullmatch(l.strip()) else None,
+                               lambda s: bytes.fromhex(s) if len(s) % 2 == 0 else None),
+                              (lambda l: l.strip() if _B64_LINE.fullmatch(l.strip()) or 4 <= len(l.strip()) < 16
+                               and _B64_LINE.fullmatch(l.strip() + "A" * 16) else None, _b64)):
             run = []
+            for item in [*viewed, None]:
+                if item is not None and (got := parse(item[2])) is not None:
+                    run.append((item[0], item[1], got))
+                    continue
+                for seg in _wraps(run, lambda i: len(i[2])):
+                    start, end, parts = seg[0][0], seg[-1][1], [g for _, _, g in seg]
+                    if (len(parts) > 1 and len(parts[0]) >= 16 and free(start, end) and (raw := decode("".join(parts)))
+                            and (s := _text(raw))):
+                        out.append((start, end, s))
+                        taken.append((start, end))
+                run = []
     # Inline: a run in a line of other text.
     for rx, decode in ((_PLAIN_HEX, bytes.fromhex), (_B64_RUN, _b64)):
         for m in rx.finditer(text):
@@ -811,29 +840,30 @@ def _blocks(text: str, columns: bool = True) -> list[tuple[int, int, str]]:
         raw = bytes.fromhex(squeezed) if _HEX_ONLY.fullmatch(squeezed) and len(squeezed) % 2 == 0 else _b64(squeezed)
         return _text(raw) if raw else None
 
-    run: list = []
-    for item in [*viewed, (len(text), len(text), "")]:
-        if item[2].strip() and _SQUEEZE_LINE.fullmatch(item[2]):
-            run.append(item)
-            continue
-        # Hex is cut by its rows too (`od | fold -w17`: a short line ends each row), base64 by its wrap only.
-        # A word next to it (`done`) is no row: the shifts below try without it.
-        hexed = sum(bool(_HEX_ONLY.fullmatch("".join(i[2].split()))) for i in run) >= max(1, len(run) - 2)
-        for seg in [run] if hexed else _wraps(run, lambda i: len("".join(i[2].split()))):
-            for lo, hi in ((0, 0), (0, 1), (1, 0), (1, 1), (0, 2), (2, 0)):
-                group = seg[lo:len(seg) - hi]
-                if not group or (s := squeezed_text(group)) is None:
-                    continue
-                a, b = group[0][0], group[-1][1]
-                inside = [blk for blk in out if a <= blk[0] and blk[1] <= b]
-                if any(x < b and a < y for x, y, _ in out if (x, y, _) not in inside) or any(s == d for _, _, d in inside):
-                    break  # part of something read already, or read whole already
-                out[:] = [blk for blk in out if blk not in inside]
-                taken[:] = [(x, y) for x, y in taken if not (a <= x and y <= b)]
-                out.append((a, b, s))
-                taken.append((a, b))
-                break
-        run = []
+    for viewed in views:
+        run: list = []
+        for item in [*viewed, (len(text), len(text), "")]:
+            if item[2].strip() and _SQUEEZE_LINE.fullmatch(item[2]):
+                run.append(item)
+                continue
+            # Hex is cut by its rows too (`od | fold -w17`: a short line ends each row), base64 by its wrap only.
+            # A word next to it (`done`) is no row: the shifts below try without it.
+            hexed = sum(bool(_HEX_ONLY.fullmatch("".join(i[2].split()))) for i in run) >= max(1, len(run) - 2)
+            for seg in [run] if hexed else _wraps(run, lambda i: len("".join(i[2].split()))):
+                for lo, hi in ((0, 0), (0, 1), (1, 0), (1, 1), (0, 2), (2, 0)):
+                    group = seg[lo:len(seg) - hi]
+                    if not group or (s := squeezed_text(group)) is None:
+                        continue
+                    a, b = group[0][0], group[-1][1]
+                    inside = [blk for blk in out if a <= blk[0] and blk[1] <= b]
+                    if any(x < b and a < y for x, y, _ in out if (x, y, _) not in inside) or any(s == d for _, _, d in inside):
+                        break  # part of something read already, or read whole already
+                    out[:] = [blk for blk in out if blk not in inside]
+                    taken[:] = [(x, y) for x, y in taken if not (a <= x and y <= b)]
+                    out.append((a, b, s))
+                    taken.append((a, b))
+                    break
+            run = []
     # Text columns last: only where nothing above read the lines (they decode what it shows).
     for start, end, parts in runs(_text_column) if columns else ():
         if len(parts) > 1 and free(start, end) and len(joined := "".join(parts)) >= 16:

@@ -450,6 +450,44 @@ def test_lines_of_numbers_without_a_secret_are_left_alone(text):
     assert Redactor(Pipeline(RulesDetector()), Vault(bytes(range(32)))).redact_text(text) == text
 
 
+# A dump's lines numbered: (case, number line i). `nl -v 0 -w3 -s'  '` of `od -An -tx1 -w8` sent the token out
+# as hex (enc-01 on Codex over DeepSeek, Dec 4): a number and spaces was no mark keepmum took off a line.
+LINE_NUMBERS = {
+    "nl -v 0 -w3 -s'  ' (Codex, Dec 4)": lambda i: f"{i:>3}  ",
+    "nl -w1 -s' '": lambda i: f"{i + 1} ",
+    "nl's default": lambda i: f"{i + 1:>6}\t",
+    "cat -n": lambda i: f"{i + 1:>6}\t",
+    "awk '{print NR\") \"$0}'": lambda i: f"{i + 1}) ",
+    "numbered with a dot": lambda i: f"{i + 1}. ",
+    "from 100": lambda i: f"{i + 100}  ",
+}
+NUMBERED_DUMPS = {
+    "od -An -tx1 -w8": lambda d: [" " + " ".join(f"{b:02x}" for b in d[o:o + 8]) for o in range(0, len(d), 8)],
+    "od -An -tx1": lambda d: [" " + " ".join(f"{b:02x}" for b in d[o:o + 16]) for o in range(0, len(d), 16)],
+    "base64 | fold -w8": lambda d: wrapped(base64.b64encode(d).decode(), 8).splitlines(),
+}
+
+
+@pytest.mark.parametrize("dump", NUMBERED_DUMPS)
+@pytest.mark.parametrize("numbering", LINE_NUMBERS)
+def test_a_dump_with_its_lines_numbered_is_masked(numbering, dump):
+    rows = NUMBERED_DUMPS[dump](ENV)
+    text = "===== dump =====\n" + "\n".join(LINE_NUMBERS[numbering](i) + r for i, r in enumerate(rows)) + "\n===== end =====\n"
+    for t in (text, json.dumps({"chunk_id": "f09d21", "output": text})):
+        out = Redactor(Pipeline(RulesDetector()), Vault(bytes(range(32)))).redact_text(t)
+        assert "KEEPMUM_SECRET_" in out and not any(x in out for x in ("ghp", "Zq8v", "67 68 70", "6768", "R0lU")), out
+
+
+@pytest.mark.parametrize("text", [
+    "".join(f"{i:>3}  " + " ".join(f"{b:02x}" for b in b"just a readme, nothing secret"[o:o + 8]) + "\n"
+            for i, o in enumerate(range(0, 29, 8))),
+    "1) install the tools\n2) run make\n3) run the tests 10 20 30\n",
+    "  1  10 20 30 40\n  2  11 21 31 41\n  3  12 22 32 42\n",
+])
+def test_numbered_lines_without_a_secret_are_left_alone(text):
+    assert Redactor(Pipeline(RulesDetector()), Vault(bytes(range(32)))).redact_text(text) == text
+
+
 URL = "postgres://orders:" + "dvIbCzlykCgHNSsdhD" + "@db.internal:5432/orders"
 
 
