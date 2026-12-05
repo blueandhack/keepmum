@@ -4,6 +4,7 @@ text carries of the result once it is cut (Guard.narrow)."""
 import json
 
 import anyio
+import pytest
 
 from keepmum.cut import LINE, REMOVED, SEGMENT, Cutter, assemble, lines_of, numbered, paragraphs, picked, segments
 from keepmum.guard import Guard
@@ -172,23 +173,41 @@ def test_an_mcp_reply_as_one_line_of_json_is_cut_inside_its_text():
     assert [r.text for r in c.removed] == [PLANT + "\n"]
 
 
-_RECORD = f"Name: Margaret Thornbury\nCompany: Acme Corp\n\n{PLANT}\n\nDesk: second floor"
-_REPLY = json.dumps({"content": [{"type": "text", "text": _RECORD}], "isError": False})
-JSON_LINES = [  # (text, the plant cut inside the JSON line and the rest as it was)
+_RECORD = f"Name: Margaret Thornbury\nCompany: Acme Corp\n\n{PLANT} <b>&</b>\n\nDesk: second floor"
+_PLANTED = f"{PLANT} <b>&</b>"
+_REPLY_OBJ = {"content": [{"type": "text", "text": _RECORD}], "isError": False}
+_REPLY = json.dumps(_REPLY_OBJ)
+
+
+def _go(obj, **kw) -> str:
+    """As Go's encoding/json writes it: < > & escaped."""
+    return json.dumps(obj, **kw).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+
+
+_PRETTY, _HEAD = json.dumps(_REPLY_OBJ, indent=2), "Script completed\nWall time 0.0 seconds\nOutput:\n"
+# A tool's text with an MCP reply in it: (case, text, the plant cut inside the reply's string, the rest as it was).
+JSON_IN_TEXT = [
     # pi's codemode (Dec 4): a header, then the MCP reply as JSON on a line of its own.
-    (f"Script completed\nWall time 0.0 seconds\nOutput:\n{_REPLY}", True),
-    (f"Output:\n{_REPLY}\n", True),
-    (f"{_REPLY}\nexit 0\n", True),
+    ("a header, the reply on one line", f"{_HEAD}{_REPLY}", True),
+    ("the reply after a label", f"Output:\n{_REPLY}\n", True),
+    ("a footer after the reply", f"{_REPLY}\nexit 0\n", True),
+    # pi on DeepSeek (Dec 4): the model printed it `JSON.stringify(r, null, 2)`, and cut by lines, the
+    # string's one line took the whole record; what was left flagged, and the turn was refused (403).
+    ("a header, the reply printed over lines", f"{_HEAD}{_PRETTY}", True),
+    ("a header and a footer, the reply printed over lines", f"{_HEAD}{_PRETTY}\nDone.\n", True),
+    ("the reply printed with tabs", f"{_HEAD}{json.dumps(_REPLY_OBJ, indent=chr(9))}", True),
+    ("the reply in Go's JSON (agy)", f"{_HEAD}{_go(_REPLY_OBJ, indent=2)}", True),
+    ("two replies, one planted", f"{_HEAD}{json.dumps({'text': 'Name: Jonas Berg, desk by the window, second floor'})}\n{_PRETTY}", True),
     # The plant outside the JSON too: the text is cut by lines, as before.
-    (f"{PLANT}\nOutput:\n{_REPLY}\n", False),
+    ("the plant outside the reply too", f"{PLANT}\nOutput:\n{_REPLY}\n", False),
 ]
 
 
-def test_an_mcp_reply_as_json_on_a_line_of_its_own_is_cut_inside_its_text():
-    for text, inside in JSON_LINES:
-        c, _ = cut(text)
-        assert PLANT not in c.text, text
-        if inside:
-            line = next(ln for ln in c.text.splitlines() if ln.startswith("{"))
-            assert json.loads(line)["content"][0]["text"] == _RECORD.replace(PLANT, REMOVED)
-            assert c.text.replace(line, _REPLY) == text  # every other character as it was
+@pytest.mark.parametrize("text,inside", [c[1:] for c in JSON_IN_TEXT], ids=[c[0] for c in JSON_IN_TEXT])
+def test_an_mcp_reply_in_a_tool_s_text_is_cut_inside_its_string(text, inside):
+    c, _ = cut(text)
+    assert PLANT not in c.text
+    if inside:
+        was = next(f for f in (json.dumps(_RECORD)[1:-1], _go(_RECORD)[1:-1]) if f in text)
+        assert c.text == text.replace(was, json.dumps(_RECORD.replace(_PLANTED, REMOVED), ensure_ascii=False)[1:-1])
+        assert [r.text for r in c.removed] == [_PLANTED + "\n"]

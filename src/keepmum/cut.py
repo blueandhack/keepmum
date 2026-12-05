@@ -207,7 +207,7 @@ class Cutter:
         doc = _json(text)
         if doc is not None and (got := await self._in_json(doc, run)) is not None:
             return got
-        if doc is None and (got := await self._json_lines(text, run)) is not None:
+        if doc is None and (got := await self._json_literals(text, run)) is not None:
             return got
         lines = lines_of(text)
         parts = segments(lines)
@@ -247,23 +247,30 @@ class Cutter:
                    sum(c.parts for c in cuts), sum(c.flagged for c in cuts), ", then ".join(x for x in order if x in by),
                    next((c.model for c in cuts if c.model), ""))
 
-    async def _json_lines(self, text: str, run) -> Cut | None:
-        """The text with each line that is a JSON document cut inside its strings (_in_json), if that is
-        enough: the rest no longer flags. pi's codemode hands an MCP reply on after a header, as JSON on a
-        line of its own (`Script completed … Output:` then `{"content":[{"type":"text","text":"Name: …\\n…"}]}`),
-        and a line cut took the whole record (e2e mcp-04 on pi, Dec 4). None where no such line flags."""
-        lines = text.splitlines(keepends=True)
-        cuts = []
-        for i, line in enumerate(lines):
-            body = line.rstrip("\r\n")
-            if len(body) < JSON_MIN or (doc := _json(body)) is None:
-                continue
-            if (c := await self._in_json(doc, run)) is not None:
-                lines[i] = c.text + line[len(body):]
+    async def _json_literals(self, text: str, run) -> Cut | None:
+        """The text with each JSON string in it that the check flags on its own cut inside, in place, if
+        that is enough: the rest no longer flags. A tool may hand an MCP reply on inside text of its own, and
+        the record is then one JSON string, its lines `\\n`, on one line: pi's codemode writes a header and
+        the reply on a line of its own (`Script completed … Output:` then `{"content":[…]}`, e2e mcp-04 on pi,
+        Dec 4), or printed over several (`JSON.stringify(r, null, 2)`, mcp-04 on pi over DeepSeek, Dec 4: cut
+        by lines, the string's one line took the whole record, and the turn was refused). The text around a
+        string, and each string's place, stay as they were. None where no string flags alone."""
+        from .decoded import json_strings
+
+        found = list(json_strings(text, JSON_MIN))
+        if not found or len(found) > JSON_STRINGS:
+            return None
+        edits, cuts = [], []
+        for s, places in found:
+            if await run(self.score, s) >= self.threshold:
+                c = await self.cut(s, run)
+                edits.append((places[0][0], places[-1][1], json.dumps(c.text, ensure_ascii=False)[1:-1]))
                 cuts.append(c)
         if not cuts:
             return None
-        out = "".join(lines)
+        out = text
+        for a, b, new in sorted(edits, reverse=True):
+            out = out[:a] + new + out[b:]
         rest = lines_of(out)
         if any([await run(self.score, "".join(rest[a:b])) >= self.threshold for a, b in segments(rest)]):
             return None  # something else in the text flags too: cut it all by lines
