@@ -829,6 +829,81 @@ def answer_text(api: str, data: bytes, stream: bool) -> str:
     return "".join(out)
 
 
+# A local answer that loops: a small model repeats one short piece without end (qwen3:0.6b wrote
+# `7890123456789…` for minutes at the agent's max_tokens of 32768, and pi waited past 300 s: both-01 on
+# DeepSeek, Dec 4). Its end, one piece of up to LOOP_PERIOD characters repeated over LOOP_CHARS or more
+# (and LOOP_REPEATS times), ends the answer there.
+LOOP_PERIOD = 200
+LOOP_CHARS = 1000
+LOOP_REPEATS = 20
+_LOOP_EVERY = 256  # characters between looks
+_LOOP_TAIL = 2 * max(LOOP_CHARS, LOOP_REPEATS * LOOP_PERIOD)
+
+
+def looping(tail: str) -> int:
+    """The length of the piece that the end of tail repeats over LOOP_CHARS or more, or 0."""
+    for period in range(1, LOOP_PERIOD + 1):
+        span = max(LOOP_CHARS, LOOP_REPEATS * period)
+        if len(tail) < span:
+            break
+        if tail[len(tail) - span + period:] == tail[len(tail) - span:len(tail) - period]:
+            return period
+    return 0
+
+
+def _streamed_pieces(api: str, lines: bytes) -> dict[str, str]:
+    """The text and the thinking in whole lines of an answer's events, in the agent's API."""
+    text = answer_text(api, lines, True)
+    thought: list[str] = []
+    for line in lines.decode("utf-8", "replace").splitlines():
+        if not line.startswith("data:"):
+            continue
+        try:
+            event = json.loads(line[5:])
+        except ValueError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        delta = event.get("delta")
+        if isinstance(delta, dict) and isinstance(delta.get("thinking"), str):
+            thought.append(delta["thinking"])
+        elif str(event.get("type", "")).startswith("response.reasoning") and isinstance(delta, str):
+            thought.append(delta)
+        for c in event.get("choices") or []:
+            d = c.get("delta") if isinstance(c, dict) else None
+            if isinstance(d, dict):
+                thought += [d[k] for k in ("reasoning", "reasoning_content") if isinstance(d.get(k), str)]
+    return {"text": text, "thinking": "".join(thought)}
+
+
+@dataclass
+class Loop:
+    """Watches a streamed answer, as the agent gets it, for a loop (looping): feed() each piece; it
+    returns the piece's length once the text or the thinking loops."""
+    api: str
+    _buf: bytes = b""
+    _tails: dict = field(default_factory=lambda: {"text": "", "thinking": ""})
+    _fed: dict = field(default_factory=lambda: {"text": 0, "thinking": 0})
+    chars: int = 0  # how much it has read
+
+    def feed(self, out: bytes) -> int:
+        self._buf += out
+        if b"\n" not in self._buf:
+            return 0
+        whole, _, self._buf = self._buf.rpartition(b"\n")
+        for kind, piece in _streamed_pieces(self.api, whole + b"\n").items():
+            if not piece:
+                continue
+            self.chars += len(piece)
+            self._tails[kind] = (self._tails[kind] + piece)[-_LOOP_TAIL:]
+            self._fed[kind] += len(piece)
+            if self._fed[kind] >= _LOOP_EVERY:
+                self._fed[kind] = 0
+                if period := looping(self._tails[kind]):
+                    return period
+        return 0
+
+
 def _sse(event: str, data: dict) -> bytes:
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n".encode()
 
@@ -1018,6 +1093,12 @@ class NativeFilter:
     _buf: bytes = b""
     _calls: dict = field(default_factory=dict)  # a call's index (Messages) or output index (Responses) -> its name
     _ids: set = field(default_factory=set)  # Responses: the item ids of calls
+    # What end() needs to close a stream the server did not finish (it broke off, or keepmum ended a loop).
+    _started: bool = False
+    _finished: bool = False
+    _open: dict = field(default_factory=dict)  # Messages: open block indexes; Responses: open message items
+    _response: dict | None = None
+    _seq: int = 0
 
     def feed(self, chunk: bytes) -> bytes:
         self._buf += chunk.replace(b"\r\n", b"\n")
@@ -1028,8 +1109,60 @@ class NativeFilter:
         return out
 
     def end(self) -> bytes:
+        """What is left, and the events that close the answer if the server did not: the agent gets a
+        whole answer, not one that stops mid-stream."""
         rest, self._buf = self._buf, b""
-        return self._block(rest) if rest.strip() else b""
+        out = self._block(rest) if rest.strip() else b""
+        if not self._started or self._finished:
+            return out
+        self._finished = True
+        if self.api == "messages":
+            events = [{"type": "content_block_stop", "index": i} for i in sorted(self._open)]
+            events += [{"type": "message_delta", "delta": {"stop_reason": "end_turn", "stop_sequence": None},
+                        "usage": {"output_tokens": 0}}, {"type": "message_stop"}]
+        else:
+            events, output = [], []
+            for at, (iid, text) in sorted(self._open.items()):
+                part = {"type": "output_text", "text": text, "annotations": []}
+                item = {"type": "message", "id": iid, "status": "completed", "role": "assistant", "content": [part]}
+                where = {"item_id": iid, "output_index": at, "content_index": 0}
+                events += [{"type": "response.output_text.done", **where, "text": text},
+                           {"type": "response.content_part.done", **where, "part": part},
+                           {"type": "response.output_item.done", "output_index": at, "item": item}]
+                output.append(item)
+            events.append({"type": "response.completed", "response": {**(self._response or {}), "status": "completed",
+                                                                       "output": output}})
+            for e in events:
+                self._seq += 1
+                e["sequence_number"] = self._seq
+        return out + b"".join(f"event: {e['type']}\ndata: {json.dumps(e, ensure_ascii=False)}\n\n".encode() for e in events)
+
+    def _track(self, event: dict, kind) -> None:
+        if self.api == "messages":
+            if kind == "message_start":
+                self._started = True
+            elif kind == "content_block_start":
+                self._open[event.get("index")] = True
+            elif kind == "content_block_stop":
+                self._open.pop(event.get("index"), None)
+            elif kind == "message_stop":
+                self._finished = True
+            return
+        if isinstance(event.get("sequence_number"), int):
+            self._seq = max(self._seq, event["sequence_number"])
+        if isinstance(event.get("response"), dict):
+            self._started = True
+            self._response = event["response"]
+        item = event.get("item") if isinstance(event.get("item"), dict) else {}
+        if kind == "response.output_item.added" and item.get("type") == "message":
+            self._open[event.get("output_index")] = (item.get("id"), "")
+        elif kind == "response.output_item.done":
+            self._open.pop(event.get("output_index"), None)
+        elif kind == "response.output_text.delta" and event.get("output_index") in self._open and isinstance(event.get("delta"), str):
+            iid, text = self._open[event["output_index"]]
+            self._open[event["output_index"]] = (iid, text + event["delta"])
+        elif kind in ("response.completed", "response.failed", "response.incomplete"):
+            self._finished = True
 
     def _block(self, block: bytes) -> bytes:
         raw = block + b"\n\n"
@@ -1041,6 +1174,7 @@ class NativeFilter:
         if not isinstance(event, dict):
             return raw
         kind = event.get("type")
+        self._track(event, kind)
         name = next((line[6:].strip().decode("utf-8", "replace") for line in block.split(b"\n")
                      if line.startswith(b"event:")), kind)
         out = self._messages(event, kind) if self.api == "messages" else self._responses(event, kind)

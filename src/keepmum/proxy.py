@@ -89,7 +89,7 @@ from .review import assist_messages as review_assist_messages
 from .review import assisted as review_assisted
 from .local import DEFAULT_MAX_TOKENS as LOCAL_MAX_TOKENS
 from .local import NO_THINKING
-from .local import keep_alive, thinking_fields, without_thinking
+from .local import Loop, keep_alive, thinking_fields, without_thinking
 from .local import ChatStream, NativeFilter, answer_text, from_chat, skills_text, to_chat, without_tool_calls
 from .local import LocalRoute
 from .local import prepare as prepare_local
@@ -1759,6 +1759,9 @@ class Proxy:
 
             async def body():
                 sent, size = [], 0
+                # A model that repeats itself without end: the answer ends there (local.Loop). Read as the server
+                # writes it, its thinking too, which Chat Completions' translation does not pass on.
+                loop = Loop("chat" if way == "chat" else api)
                 try:
                     async for chunk in resp.aiter_raw():
                         out = translate.feed(chunk) if translate else chunk
@@ -1766,6 +1769,10 @@ class Proxy:
                             sent.append(out)
                             size += len(out)
                         yield out
+                        if period := loop.feed(chunk):
+                            log.warning("%s: the local model %s at %s repeated %d characters over and over; its answer "
+                                        "was ended after %d characters", path, server.model, server.url, period, loop.chars)
+                            break
                 except httpx.HTTPError as e:  # too late for another server: end what was sent
                     log.warning("%s: the local model at %s broke off its answer (%s)", path, server.url, type(e).__name__)
                 finally:

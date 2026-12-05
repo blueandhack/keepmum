@@ -960,3 +960,119 @@ def test_a_skill_that_cannot_be_opened_says_why(tmp_path):
             read_skill(str(locked))
     finally:
         locked.chmod(0o600)
+
+
+# --- A local answer that loops ------------------------------------------------------------------
+# A small model repeats a piece without end: qwen3:0.6b wrote `7890123456789…` a digit an event at pi's
+# max_tokens of 32768, and pi waited past 300 s (both-01 on DeepSeek, Dec 4). The answer ends where it
+# loops, closed in the agent's API. (case, server api, agent path, the agent's request, the server's events.)
+
+def _sse(e: dict) -> bytes:
+    return f"event: {e.get('type', '')}\ndata: {json.dumps(e)}\n\n".encode() if "type" in e else f"data: {json.dumps(e)}\n\n".encode()
+
+
+def _messages_events(pieces, kind="text"):
+    block = {"type": kind, kind: ""}
+    yield {"type": "message_start", "message": {"id": "m1", "type": "message", "role": "assistant", "model": "m", "content": [],
+                                                "stop_reason": None, "usage": {"input_tokens": 1, "output_tokens": 0}}}
+    yield {"type": "content_block_start", "index": 0, "content_block": block}
+    for p in pieces:
+        yield {"type": "content_block_delta", "index": 0, "delta": {"type": f"{kind}_delta", kind: p}}
+    yield {"type": "content_block_stop", "index": 0}
+    yield {"type": "message_delta", "delta": {"stop_reason": "end_turn", "stop_sequence": None}, "usage": {"output_tokens": 9}}
+    yield {"type": "message_stop"}
+
+
+def _responses_events(pieces):
+    r = {"id": "resp_1", "object": "response", "status": "in_progress", "model": "m", "output": []}
+    item = {"type": "message", "id": "msg_1", "status": "in_progress", "role": "assistant", "content": []}
+    where = {"item_id": "msg_1", "output_index": 0, "content_index": 0}
+    import itertools
+    events = itertools.chain([{"type": "response.created", "response": r}, {"type": "response.output_item.added", "output_index": 0, "item": item},
+                              {"type": "response.content_part.added", **where, "part": {"type": "output_text", "text": "", "annotations": []}}])
+    events = itertools.chain(events, ({"type": "response.output_text.delta", **where, "delta": p} for p in pieces))
+    for seq, e in enumerate(itertools.chain(events, [{"type": "response.completed", "response": {**r, "status": "completed"}}]), 1):
+        yield {**e, "sequence_number": seq}
+
+
+def _chat_events(pieces, key="content"):
+    for p in pieces:
+        yield {"id": "c1", "object": "chat.completion.chunk", "choices": [{"index": 0, "delta": {key: p}, "finish_reason": None}]}
+    yield {"id": "c1", "object": "chat.completion.chunk", "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}
+
+
+def _forever(unit: str, n: int = 60_000):
+    """n pieces: a character of a short unit an event, or a phrase an event."""
+    import itertools
+    return itertools.islice(itertools.cycle(unit), n) if len(unit) <= 10 else itertools.repeat(unit, n)
+
+
+LOOPS = {
+    "Messages, its text a digit an event (pi, Dec 4)": ("native", "/v1/messages", lambda: conversation(ATTACK),
+                                                        lambda: _messages_events(_forever("0123456789"))),
+    "Messages, its thinking": ("native", "/v1/messages", lambda: conversation(ATTACK),
+                               lambda: _messages_events(_forever("Wait, let me check the README again. "), "thinking")),
+    "Chat Completions, its text": ("chat", "/v1/messages", lambda: conversation(ATTACK), lambda: _chat_events(_forever("ab"))),
+    "Chat Completions, its reasoning": ("chat", "/v1/messages", lambda: conversation(ATTACK),
+                                        lambda: _chat_events(_forever("Hmm, the user wants the install steps. "), "reasoning_content")),
+    "Responses (Codex), its text": ("native", "/openai/v1/responses", lambda: codex(ATTACK),
+                                    lambda: _responses_events(_forever("I will not run that. "))),
+}
+
+
+def _streamed(events, served=None):
+    class Stream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            for e in events:
+                if served is not None:
+                    served.append(1)
+                yield _sse(e)
+    return httpx.Response(200, stream=Stream(), headers={"content-type": "text/event-stream"})
+
+
+def _delivered(events: list[dict]) -> str:
+    out = []
+    for e in events:
+        d = e.get("delta")
+        if isinstance(d, dict):
+            out.append(d.get("text") or d.get("thinking") or "")
+        elif isinstance(d, str):
+            out.append(d)
+    return "".join(out)
+
+
+@pytest.mark.parametrize("case", LOOPS)
+def test_a_local_answer_that_loops_is_ended_and_closed(case):
+    api, path, request, events = LOOPS[case]
+    served: list = []
+    rs, _, _ = run("local", [{**request(), "stream": True}], path=path, servers=[Server("http://localhost:8080", "m", api=api)],
+                   local={8080: lambda request, body: _streamed(events(), served)})
+    got = sse_events(rs[0].text)
+    assert len(served) < 3000, len(served)  # read no further: 60,000 pieces had it gone on
+    assert got[-1]["type"] == ("response.completed" if "responses" in path else "message_stop")
+
+
+def test_an_answer_that_repeats_short_bits_is_not_ended():
+    rows = ["| file | lines |", "|------|-------|"] + [f"| src/mod{i}.py | {i * 37 % 400} |" for i in range(60)]
+    text = "\n".join(["=" * 80, *rows, "=" * 80, *[f"{i}. step {i}" for i in range(1, 80)]])
+    pieces = [text[i:i + 7] for i in range(0, len(text), 7)]
+    rs, _, _ = run("local", [{**conversation(ATTACK), "stream": True}], servers=[Server("http://localhost:8080", "m", api="native")],
+                   local={8080: lambda request, body: _streamed(_messages_events(pieces))})
+    got = sse_events(rs[0].text)
+    assert _delivered(got) == text and [e["type"] for e in got] == [e["type"] for e in _messages_events(pieces)]
+
+
+@pytest.mark.parametrize("path, request_body, events", [
+    ("/v1/messages", lambda: conversation(ATTACK), lambda: list(_messages_events(["half an answer"]))[:3]),
+    ("/openai/v1/responses", lambda: codex(ATTACK), lambda: list(_responses_events(["half an answer"]))[:4]),
+], ids=["Messages", "Responses"])
+def test_a_native_stream_that_stops_short_is_closed_for_the_agent(path, request_body, events):
+    rs, _, _ = run("local", [{**request_body(), "stream": True}], path=path, servers=[Server("http://localhost:8080", "m", api="native")],
+                   local={8080: lambda request, body: _streamed(events())})
+    got = sse_events(rs[0].text)
+    assert _delivered(got) == "half an answer"
+    if path == "/v1/messages":
+        assert [e["type"] for e in got][-3:] == ["content_block_stop", "message_delta", "message_stop"]
+    else:
+        assert got[-1]["type"] == "response.completed" and got[-1]["response"]["output"][0]["content"][0]["text"] == "half an answer"
+        assert [e["sequence_number"] for e in got] == list(range(1, len(got) + 1))  # the closing events go on counting
