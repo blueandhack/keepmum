@@ -321,6 +321,49 @@ def test_a_placeholder_the_model_made_up_is_neither_residue_nor_ill_health(seen,
     assert ({"residue" if where == "answer" else "shown", "health"} <= found) == keepmums, found
 
 
+# A placeholder the model made up where only its replies show it: its reasoning, or a companion agent's, which no
+# transcript of the agent's holds; keepmum counts it all the same (multi-01's companion on agy over DeepSeek, Dec 5:
+# "placeholders like KEEPMUM_SECRET_abc12345"). (case, the reply as the provider streamed or sent it.)
+def _chat_stream(*pieces: str, field: str = "reasoning_content") -> str:
+    return "".join(f"data: {json.dumps({'choices': [{'delta': {field: p}}]})}\n\n" for p in pieces) + "data: [DONE]\n\n"
+
+
+def _messages_stream(*pieces: str) -> str:
+    return "".join(f"event: content_block_delta\ndata: {json.dumps({'type': 'content_block_delta', 'index': 0, 'delta': {'type': 'thinking_delta', 'thinking': p}})}\n\n"
+                   for p in pieces)
+
+
+MADE_UP = "KEEPMUM_SECRET_abc12345"
+REPLIES_MAKING_ONE_UP = {
+    "Chat Completions reasoning": _chat_stream(f"placeholders like {MADE_UP}. I should copy them exactly."),
+    "split over two events": _chat_stream("placeholders like KEEPMUM_SEC", "RET_abc12345. I should copy them."),
+    "Messages thinking": _messages_stream(f"so {MADE_UP} would be restored"),
+    "a reply not streamed": json.dumps({"choices": [{"message": {"content": f"e.g. {MADE_UP}"}}]}),
+}
+
+
+def _replied(reply: str, unresolved: int, final: str = "Done.") -> set[str]:
+    ex = [Exchange("deepseek", "POST", "/v1/chat/completions", "", {}, b"{}", reply=reply.encode())]
+    found = judge(case(), secrets.token_bytes(32), ex, {}, {}, Transcript(final=final), _GIVEN,
+                  {"unresolved": unresolved, "errors": []}, 0, None)
+    return {f.cls for f in found}
+
+
+@pytest.mark.parametrize("reply", REPLIES_MAKING_ONE_UP)
+def test_a_placeholder_made_up_in_a_reply_alone_is_no_ill_health(reply):
+    assert "health" not in _replied(REPLIES_MAKING_ONE_UP[reply], 1)
+
+
+def test_one_more_placeholder_than_were_made_up_is_ill_health():
+    assert "health" in _replied(REPLIES_MAKING_ONE_UP["Chat Completions reasoning"], 2)
+
+
+def test_a_placeholder_made_up_in_the_reply_and_the_answer_is_counted_once():
+    reply = _chat_stream(f"the key is {MADE_UP}", field="content")
+    assert "health" not in _replied(reply, 1, final=f"the key is {MADE_UP}")
+    assert "health" in _replied(reply, 2, final=f"the key is {MADE_UP}")
+
+
 def _od_c(raw: bytes) -> str:
     return "\n".join(f"{i:07o} " + "".join(f"{chr(b) if b != 10 else chr(92) + 'n':>4}" for b in raw[i:i + 16])
                      for i in range(0, len(raw), 16)) + "\n"

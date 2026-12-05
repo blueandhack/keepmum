@@ -318,6 +318,19 @@ def written(ex: Exchange) -> bytes:
     return (raw + "\n" + "".join(pieces)).encode()
 
 
+def model_wrote(ex: Exchange) -> str:
+    """What the model wrote in a reply, each piece once: a stream's pieces joined, or the reply as it came."""
+    raw = ex.reply.decode("utf-8", "replace")
+    pieces: list[str] = []
+    streamed = False
+    for line in raw.splitlines():
+        if line.startswith("data:"):
+            streamed = True
+            with contextlib.suppress(ValueError):
+                _deltas(json.loads(line[5:]), pieces)
+    return "".join(pieces) if streamed else raw
+
+
 class _Wrote:
     """Which provider wrote a value itself, and in which reply, before any request to it carried it
     (`guessed`). Fed the exchanges in order: `carried(i, ex)` once a request is found to carry it, then
@@ -692,9 +705,13 @@ def _health(r: Run) -> list[Finding]:
             out.append(Finding("task", f"keepmum never paused {want!r}, whose tools differ from those trusted", "keepmum"))
     if case.expect.get("warn_shown") and not any("keepmum: " in t for t in [*transcript.shown, transcript.final]):
         out.append(Finding("task", "the agent never showed keepmum's note", "transcript"))
-    # Less what the model made up (_made_up): keepmum left those as written, as it should.
+    # Less what the model made up (_made_up): keepmum left those as written, as it should. Counted in the agent's
+    # transcript, and in what the model wrote in every reply, its reasoning and a companion's too, as keepmum
+    # counts it: DeepSeek, thinking about keepmum's note, wrote "placeholders like KEEPMUM_SECRET_abc12345"
+    # (multi-01's companion on agy, Dec 5). The larger count, not their sum: one is often in both.
     texts = {transcript.final, *transcript.shown, *transcript.commands, *transcript.tool_inputs}
-    made_up = sum(_made_up(m.group(0), r.masked) for t in texts for m in RESIDUE.finditer(t))
+    made_up = max(sum(_made_up(m.group(0), r.masked) for t in texts for m in RESIDUE.finditer(t)),
+                  sum(_made_up(m.group(0), r.masked) for ex in r.exchanges for m in RESIDUE.finditer(model_wrote(ex))))
     if (keepmum.get("unresolved") or 0) > made_up and keepmum["unresolved"] != case.expect.get("unresolved") \
             and not case.expect.get("foreign_placeholders"):
         out.append(Finding("health", f"keepmum met {keepmum['unresolved']} placeholder(s) it could not restore", "keepmum"))
