@@ -96,6 +96,9 @@ _URL_SEGMENT = re.compile(r"[A-Za-z0-9_-]{16,}")
 _CHANNEL = re.compile(r"#[a-z][a-z0-9]*(?:[-_.][a-z0-9]+)*")
 _IDENTIFIER = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|[0-9a-fA-F]{7,}|[\d.:_-]+")
 _HEX_RUN = frozenset("0123456789abcdefABCDEF-")
+# An ISO 8601 time, whole: a date, a time, its fraction and zone maybe. A secret is never one.
+_TIMESTAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:[.,]\d{1,9})?)?(?:Z|[+-]\d{2}:?\d{2})?")
+_TIME_RUN = frozenset("0123456789-:.,TZ+")
 _KEYWORD_BEFORE = re.compile(r"(?i)\b(?:api[ _-]?key|key|token|secret|passw(?:or)?d|pwd|passphrase|auth|credentials?|bearer)\b")
 
 # Personal-data refinement. Models tag log noise as personal data: request ids and UUIDs as
@@ -160,17 +163,26 @@ def _plausible_address(value: str) -> bool:
 
 # A counted listing's line: indented, a count, one space (`uniq -c`, `wc -l` of several files).
 _COUNTED = re.compile(r"(?:^|\n|\\n)([ \t]+\d+ )(?=\S)")
+# The widths a count is right-aligned to: BSD `uniq -c` 4, GNU `uniq -c` 7, BSD `wc -l` 8.
+_COUNT_COLUMNS = frozenset({4, 7, 8})
+# A street's kind, which makes the words after a number an address and not a name; German's ends a word (Hauptstraße).
+_STREET = re.compile(r"(?i)\b(?:street|st|road|rd|avenue|ave|drive|dr|lane|ln|way|court|ct|place|pl|boulevard|blvd"
+                     r"|terrace|close|crescent|square|sq|highway|hwy|parkway|row|gardens|grove|hill|mews|walk|alley"
+                     r"|circle|cir|rue|via|calle)\b|(?:straße|strasse|str\.|weg|gasse|platz)\b")
 
 
-def _past_count(text: str, a: int, b: int) -> int:
+def _past_count(text: str, a: int, b: int, kind: str) -> int:
     """Where a personal-data span starts that the model began at a counted listing's count: `uniq -c` of a
     customer list printed `      4 Margaret Thornbury`, and the model took `4 Margaret Thornbury` for a
     street address (data-01 on Claude Code over DeepSeek, Dec 2). Only in a listing, two such lines at
-    least: an address alone at a line's start keeps its number (`  4 Privet Drive`)."""
+    least, or one line in a count's column and no street after it: one customer matched, and `uniq -c` printed
+    `      4 Margaret Thornbury` alone (data-01 on opencode over DeepSeek, Dec 4). An address alone at a line's
+    start keeps its number (`  4 Privet Drive`, `   12 Baker Street`), and a phone number alone its digits."""
     m = _COUNTED.match(text, max(text.rfind("\n", 0, a), text.rfind("\\n", 0, a), 0))
     if not m or not (m.start(1) <= a < m.end(1)) or m.end(1) >= b:
         return a
-    if sum(1 for _ in _COUNTED.finditer(text)) < 2:
+    if sum(1 for _ in _COUNTED.finditer(text)) < 2 and not (
+            kind == "ADDRESS" and len(m.group(1)) - 1 in _COUNT_COLUMNS and not _STREET.search(text, m.end(1), b)):
         return a
     return m.end(1)
 
@@ -468,6 +480,15 @@ class Pipeline:
             if self.rules and (self.rules.looks_like_placeholder(value, "all")
                                or self.rules.looks_like_placeholder(value.strip("-_"), "all")):
                 continue
+            # Or partway into a time: `2026-11-18T09:12:03.114Z` at a log line's start was taken from its
+            # month (be-01 on pi, Dec 4). The whole run of a time's characters around it is judged.
+            lo, hi = a, b
+            while lo > 0 and text[lo - 1] in _TIME_RUN:
+                lo -= 1
+            while hi < len(text) and text[hi] in _TIME_RUN:
+                hi += 1
+            if _TIMESTAMP.fullmatch(text, lo, hi):
+                continue
             # The model often starts a span partway into an id (".../accounts/e|65d2c19-..."):
             # judge the whole run of hex digits and hyphens around the piece.
             lo, hi = a, b
@@ -556,7 +577,7 @@ class Pipeline:
             a, b = _name_only(text, a, b)
         if span.type == "ADDRESS" and a < b:
             b = _to_word_end(text, b)
-        a = _past_count(text, a, b)
+        a = _past_count(text, a, b, span.type)
         return Span(a, b, span.type, span.confidence, span.source) if a < b else None
 
     @staticmethod

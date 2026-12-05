@@ -1438,7 +1438,21 @@ COUNTED = {
     "uniq -c, json text": ("      4 Margaret Thornbury\\n      2 Daniel Okafor\\n", "4 Margaret Thornbury", "Margaret Thornbury"),
     "a later line": ("      4 Daniel Okafor\n     12 Priya Raman\n", "12 Priya Raman", "Priya Raman"),
     "wc -l": ("   12 Priya Raman.txt\n    3 Tom Weller.txt\n   15 total", "12 Priya Raman", "Priya Raman"),
+    # One customer matched: a listing of one line, its count in uniq's or wc's column (data-01 on opencode, Dec 4).
+    "uniq -c, one line": ("      4 Margaret Thornbury\n", "4 Margaret Thornbury", "Margaret Thornbury"),
+    "uniq -c, one line, json text": ("      4 Margaret Thornbury\\n", "4 Margaret Thornbury", "Margaret Thornbury"),
+    "BSD uniq -c, one line": ("   4 Margaret Thornbury", "4 Margaret Thornbury", "Margaret Thornbury"),
+    "wc -l, one file": ("       3 Tom Weller.txt", "3 Tom Weller", "Tom Weller"),
     "an address alone": ("  4 Privet Drive, Little Whinging", "4 Privet Drive, Little Whinging", "4 Privet Drive, Little Whinging"),
+}
+# An address alone at a line's start keeps its house's number, in a count's column or not.
+ADDRESSES_ALONE = {
+    "indented": ("  4 Privet Drive, Little Whinging", "4 Privet Drive, Little Whinging"),
+    "in uniq's column": ("      4 Privet Drive, Little Whinging\n", "4 Privet Drive, Little Whinging"),
+    "in BSD uniq's column": ("  12 Baker Street, London", "12 Baker Street, London"),
+    "abbreviated": ("   9 Elm St., Springfield", "9 Elm St., Springfield"),
+    "german": ("      7 Hauptstraße, Berlin", "7 Hauptstraße, Berlin"),
+    "in wc's column": ("      21 Rue de Rivoli, Paris", "21 Rue de Rivoli, Paris"),
 }
 # A count, or a place in a list, before or after a person's name, in no listing `uniq -c` makes: no name has a
 # number for a word (data-01 on pi over DeepSeek, Dec 2: awk's `print count[k], k` sorted, `2 Dev Patel` went
@@ -1467,6 +1481,14 @@ def test_a_counted_listings_count_is_no_part_of_a_name(rules, case, kind):
     at = text.index(guess)
     got = values(text, Pipeline(rules, _FakePF([Span(at, at + len(guess), kind, 0.9, "pf-serve")]), pii=True).detect(text))
     assert kept in got and (guess == kept or guess not in got), got
+
+
+@pytest.mark.parametrize("case", ADDRESSES_ALONE)
+def test_an_address_alone_keeps_its_number(rules, case):
+    text, guess = ADDRESSES_ALONE[case]
+    at = text.index(guess)
+    got = values(text, Pipeline(rules, _FakePF([Span(at, at + len(guess), "ADDRESS", 0.9, "pf-serve")]), pii=True).detect(text))
+    assert guess in got, got
 
 
 # Names with a secret's keyword in them: what they hold is about the secret (its state, age, rules, where it
@@ -2279,3 +2301,26 @@ def test_a_guessed_token_kind_cut_at_its_separator_is_no_secret(guess, public):
     text = f"rotating tokens (prefixed with `{guess}`) were missed"
     a = text.index(guess)
     assert public_shape(text, a, a + len(guess)) is public
+
+
+# A guess begun partway into a time, at a log line's start or inside one (be-01 on pi, Dec 4: `11-18T09:12:03.114Z`).
+TIME_GUESSES = {
+    "from its month": ("2026-11-18T09:12:03.114Z INFO request_id=abc GET /api/health 200", "11-18T09:12:03.114Z"),
+    "from its day": ("2026-11-18T09:12:03.114Z INFO ok", "18T09:12:03.114Z"),
+    "its time, an offset zone": ("at 2026-11-18T09:12:03+01:00 the job ran", "11-18T09:12:03+01:00"),
+    "nanoseconds": ("ts=2026-11-18T09:12:03.123456789Z level=info", "11-18T09:12:03.123456789Z"),
+    "in agy's JSON": ("Command output:\\r\\n2026-11-18T09:12:03.114Z WARN slow", "2026-11-18T09:12:03.114Z"),
+}
+
+
+@pytest.mark.parametrize("name", TIME_GUESSES)
+def test_a_guess_inside_a_time_is_dropped(rules, name):
+    text, piece = TIME_GUESSES[name]
+    assert values(text, Pipeline(rules, _FakePF(_guess(text, piece)), pii=False).detect(text)) == []
+
+
+def test_a_key_beside_a_time_is_still_masked(rules):
+    """What touches a time but is not one stays: a key right after its zone."""
+    key = "Xy7pQ2mL9vR4tW8zB3nKq"
+    text = f"2026-11-18T09:12:03.114Z token={key}"
+    assert values(text, Pipeline(rules, _FakePF(_guess(text, key)), pii=False).detect(text)) == [key]
