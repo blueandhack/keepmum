@@ -166,8 +166,16 @@ def _args(command: str) -> list[list[str]]:
     return out
 
 
+# A host's dot written for a pattern: escaped (`github\.com` in grep -E or sed, `\\.` in a string) or in brackets
+# (`github[.]com`, a URL defanged). Never part of a host: read as a dot, the host is whole. Read up to the
+# backslash, `@github\.com` named `github`, and a GitHub token checked for in .git/config went unrestored to
+# a host GitHub does not use (git-01 on Codex, Dec 4).
+_PATTERN_DOT = re.compile(r"\\+\.|\[\.\]")
+
+
 def hosts_in(command: str) -> set[str]:
     """The hosts a shell command names: in URLs, as `user@host:path`, and after network commands."""
+    command = _PATTERN_DOT.sub(".", command) if "." in command else command
     hosts = {_norm(m.group(1)) for m in _URL.finditer(command)}
     hosts |= {_norm(m.group(1)) for m in _SCP.finditer(command)}
     if any(PurePosixPath(w.lstrip("$(`'\"")).name in _DB_CLIENTS for words in _args(command) for w in words):
