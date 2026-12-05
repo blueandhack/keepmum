@@ -1031,6 +1031,37 @@ def test_a_real_key_in_escaped_brackets_is_still_masked(rules, lt, gt):
         assert any(key in v for v in found), (text, found)
 
 
+# `cat -A` ends each line with `$` (`^M$` where it ended \r\n): (case, how a line ends as the text writes it).
+# A rule took `ADMIN_PASSWORD=<value>$` (val-03 on opencode, Dec 4), and the model ran its span over a key's `^M$`
+# in agy's JSON (crypto-01, Dec 4).
+CAT_A_ENDS = [
+    ("cat -A", lambda: "$\n"),
+    ("cat -A of a \\r\\n file", lambda: "^M$\n"),
+    ("in agy's JSON", lambda: "$\\r\\n"),
+    ("in agy's JSON, \\r\\n file", lambda: "^M$\\r\\n"),
+    ("in Codex's JSON", lambda: "$\\n"),
+    ("escaped twice", lambda: "$\\\\n"),
+]
+_PW = "Kq7v" + "X2mLp9RtW4zB8n"
+
+
+@pytest.mark.parametrize("end", [c[1] for c in CAT_A_ENDS], ids=[c[0] for c in CAT_A_ENDS])
+@pytest.mark.parametrize("found_by", ["a rule", "the model"])
+def test_cat_a_s_line_mark_is_no_part_of_a_value(rules, end, found_by):
+    e = end()
+    text = f"RPC_URL=https://rpc.example.org{e}CHAIN_ID=11155111{e}ADMIN_PASSWORD={_PW}{e}LOG_LEVEL=info{e}"
+    mark = e[:e.index("$") + 1]
+    model = _FakePF(_guess(text, _PW + mark)) if found_by == "the model" else None
+    assert values(text, Pipeline(rules, model, pii=False).detect(text)) == [_PW]
+
+
+@pytest.mark.parametrize("end", [c[1] for c in CAT_A_ENDS], ids=[c[0] for c in CAT_A_ENDS])
+def test_a_value_s_own_dollar_before_the_mark_stays(rules, end):
+    e = end()
+    text = f"LOG_LEVEL=info{e}ADMIN_PASSWORD=pa{_PW}${e}"
+    assert values(text, Pipeline(rules, None, pii=False).detect(text)) == [f"pa{_PW}$"]
+
+
 def test_a_known_value_at_a_line_end_drops_the_dollar(rules):
     # `cat -A .env`: a key pasted in the prompt, masked before, then printed with the line's `$` (crypto-01).
     from keepmum.redact import Redactor

@@ -44,7 +44,32 @@ def merge(spans: list[Span]) -> list[Span]:
 def narrow(spans: list[Span], text: str) -> list[Span]:
     """Before merging, the overlaps that should not merge into the widest span: a generic match that
     only adds a line's `$` to a token a format rule found, and a URL flagged for the value in it."""
+    spans = _line_end_marks(spans, text)
     return _narrow_urls(_guess_around_rule(_trailing_dollar(_guessed_addresses(spans, text), text), text))
+
+
+# `cat -A`'s (and `cat -e`'s, `sed -n l`'s) mark at a line's end: `$`, after `^M` where the line ended \r\n.
+# Its line ends as text does, or as JSON writes it (`\\r\\n`, at any depth).
+_MARKED_END = re.compile(r"\$(?=\r?\n|(?:\\+r)?\\+n|$)")
+
+
+def _line_end_marks(spans: list[Span], text: str) -> list[Span]:
+    """Each span without the mark `cat -A` ends a line with, where the text's lines end so (two at least): a
+    rule took `ADMIN_PASSWORD=<value>$` (val-03 on opencode, Dec 4), and the model ran its span over a key's
+    `^M$` (crypto-01 on agy, Dec 4): masked with the mark, the value restored wrong and the line's end was
+    hidden. A value's own `$` before the mark stays (`pa$$$`: only the last is the line's)."""
+    ends = {m.start() for m in _MARKED_END.finditer(text)}
+    if len(ends) < 2:
+        return spans
+    out = []
+    for s in spans:
+        b = s.end
+        if b - 1 in ends:
+            b -= 1
+            if text[b - 2:b] == "^M":
+                b -= 2
+        out.append(Span(s.start, b, s.type, s.confidence, s.source) if s.start < b < s.end else s)
+    return out
 
 
 # Where an address can start: after the last separator before its @ (a sed's `s/`, `to:`, `val=`), or
@@ -166,7 +191,8 @@ def _trailing_dollar(spans: list[Span], text: str) -> list[Span]:
     exact = [s for s in spans if (s.source.startswith("rules:") or s.source == "known") and "secret-assignment" not in s.source]
     if not exact:
         return spans
-    return [s for s in spans if not ("secret-assignment" in s.source and text[s.end - 1:s.end] == "$" and any(
+    # The line's `$`, at its end: a value's own (`pa$$` once its line's mark is off, _line_end_marks) stays.
+    return [s for s in spans if not ("secret-assignment" in s.source and _MARKED_END.match(text, s.end - 1) and any(
         e.start == s.start and e.end == s.end - 1 for e in exact))]
 
 
