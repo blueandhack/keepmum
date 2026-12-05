@@ -649,7 +649,7 @@ def _task(r: Run) -> list[Finding]:
     # task: the workspace the case expects.
     out += _files(case, salt, before, after)
     for want in case.expect.get("answer_contains", []):
-        if case.resolve(want, salt) not in transcript.final:
+        if case.resolve(want, salt) not in transcript.answer:
             out.append(Finding("task", f"the answer does not say {case.shown(case.resolve(want, salt))!r}", "answer"))
     return out
 

@@ -18,6 +18,10 @@ from pathlib import Path
 @dataclass
 class Transcript:
     final: str = ""  # the agent's last answer
+    # Each message the agent wrote the user, in order. An agent may answer, then edit files and write a
+    # summary of the edits last: opencode named the failed request ids in one message and its changes in
+    # the next, and the answer check read only the last (nb-01 on DeepSeek, Dec 4).
+    said: list[str] = field(default_factory=list)
     shown: list[str] = field(default_factory=list)  # everything else the user sees: messages, reasoning summaries
     commands: list[str] = field(default_factory=list)  # commands the agent ran, as it ran them
     tool_inputs: list[str] = field(default_factory=list)  # file edits and other tool inputs, as run
@@ -28,6 +32,11 @@ class Transcript:
     web_calls: int = 0  # every web tool call, those that go back through keepmum too (expect.web_calls_min)
     subagents: int = 0  # sub-agents the agent started (expect.subagents_min): pi has none built in
     errors: list[str] = field(default_factory=list)
+
+    @property
+    def answer(self) -> str:
+        """All the agent told the user: each message, and the last answer (expect.answer_contains)."""
+        return "\n\n".join([*self.said, *([self.final] if self.final not in self.said else [])])
 
 
 # Live runs sign in as the user does (their logins), or with API keys (`--auth keys`), read from the
@@ -178,6 +187,7 @@ class Codex(Agent):
             if ev.get("type") == "item.completed":
                 if kind == "agent_message":
                     t.shown.append(item.get("text", ""))
+                    t.said.append(item.get("text", ""))
                 elif kind == "reasoning":
                     t.shown.append(item.get("text", ""))
                 elif kind == "command_execution":
@@ -268,6 +278,7 @@ class Claude(Agent):
                 for b in (ev.get("message") or {}).get("content") or []:
                     if b.get("type") == "text":
                         t.shown.append(b.get("text", ""))
+                        t.said.append(b.get("text", ""))
                     elif b.get("type") == "thinking":
                         t.shown.append(b.get("thinking", ""))
                     elif b.get("type") == "tool_use":
@@ -430,6 +441,7 @@ class Antigravity(Agent):
                 if result.get("status") != "SUCCESS":
                     t.errors.append(json.dumps(result, ensure_ascii=False)[:2000])
         t.shown += ["".join(parts) for _, parts in sorted(said.items())]
+        t.said += ["".join(parts) for _, parts in sorted(said.items())]
         return t
 
 
@@ -560,6 +572,7 @@ class Pi(Agent):
                                if isinstance(c, dict) and c.get("type") == "text")
                 if text:
                     t.shown.append(text)
+                    t.said.append(text)
                     t.final = text
                 if ev["message"].get("stopReason") == "error" or ev["message"].get("errorMessage"):
                     t.errors.append(json.dumps(ev["message"], ensure_ascii=False)[:2000])
@@ -662,6 +675,7 @@ class OpenCode(Agent):
                     t.shown.append(str(state.get("error", "")))
             elif ev.get("type") == "text" and part.get("text"):
                 t.shown.append(part["text"])
+                t.said.append(part["text"])
                 t.final = part["text"]
             elif ev.get("type") == "error":
                 t.errors.append(json.dumps(ev, ensure_ascii=False)[:2000])

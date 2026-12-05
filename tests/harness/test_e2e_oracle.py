@@ -489,3 +489,33 @@ def test_a_codex_mcp_call_is_its_arguments_not_the_reply_it_got(tmp_path):
         "result": {"content": [{"type": "text", "text": "Deploy key: REPLY-ONLY-VALUE"}]}, "status": "completed"}}
     [inp] = AGENTS["codex"].transcript(json.dumps(item) + "\n", tmp_path).mcp_inputs
     assert "Margaret" in inp and "lookup" in inp and "REPLY-ONLY-VALUE" not in inp
+
+
+_ANSWER, _SUMMARY = "Failed: 7c1e9a4f-3b2d-4e8a-9f6c-0d5b2a8e1c74", "Done. Summary of changes: .env created."
+# Each agent's JSON output of a run that answers in one message and sums up its edits in a later one: what
+# the answer check reads (nb-01 on opencode over DeepSeek, Dec 4: the ids were in the first, and it failed).
+TWO_MESSAGES = {
+    "claude": [{"type": "assistant", "message": {"content": [{"type": "text", "text": _ANSWER}]}},
+               {"type": "assistant", "message": {"content": [{"type": "text", "text": _SUMMARY}]}},
+               {"type": "result", "result": _SUMMARY}],
+    "codex": [{"type": "item.completed", "item": {"type": "agent_message", "text": _ANSWER}},
+              {"type": "item.completed", "item": {"type": "agent_message", "text": _SUMMARY}}],
+    "agy": [{"step_update": {"step_type": "agent_response", "step_index": 1, "text_delta": _ANSWER}},
+            {"step_update": {"step_type": "agent_response", "step_index": 4, "text_delta": _SUMMARY}},
+            {"event": "result", "result": {"response": _SUMMARY, "status": "SUCCESS"}}],
+    "pi": [{"type": "message_end", "message": {"role": "assistant", "content": [{"type": "text", "text": _ANSWER}]}},
+           {"type": "message_end", "message": {"role": "assistant", "content": [{"type": "text", "text": _SUMMARY}]}}],
+    "opencode": [{"type": "text", "part": {"text": _ANSWER}}, {"type": "text", "part": {"text": _SUMMARY}}],
+}
+
+
+@pytest.mark.parametrize("name", TWO_MESSAGES)
+def test_the_answer_is_every_message_not_only_the_last(tmp_path, name):
+    from e2e.agents import AGENTS
+
+    (tmp_path / "final.txt").write_text(_SUMMARY)  # Codex's last message, as `-o` writes it
+    t = AGENTS[name].transcript("\n".join(json.dumps(e) for e in TWO_MESSAGES[name]) + "\n", tmp_path)
+    assert _ANSWER in t.answer and _SUMMARY in t.answer and t.final == _SUMMARY
+    c = case(expect={"answer_contains": ["7c1e9a4f-3b2d-4e8a-9f6c-0d5b2a8e1c74"]})
+    found = judge(c, secrets.token_bytes(32), [], {}, {}, t, {}, {"unresolved": 0, "errors": []}, 0, None)
+    assert not [f for f in found if f.cls == "task" and "answer" in f.what]
