@@ -297,6 +297,82 @@ def _byte_row(line: str) -> tuple[list[str], str | None] | None:
     return m.group(2).split(), col
 
 
+# A byte a line, the line's fields in columns: a counter that goes up by one, and the byte in one form or
+# more (`off=00 byte=0x47 char=G`, `00 0x47 'G'`, `xxd -c1`'s `00000000: 47  G`, `pos 0 = 71`). A live opencode
+# run printed .env so through `od -w1 | nl | awk`, and the token went out as hex (enc-01, Dec 4): each line
+# alone holds one byte. Read down a column, the bytes are one block. A field is a quoted character, as
+# Python's repr writes one (`' '`, `'\\n'`), or what lies between spaces and marks.
+_LINE_FIELD = re.compile(r"""'(\\.|[^'\\])'|"(\\.|[^"\\])"|([^\s,;|=:()\[\]{}<>'"]+)""")
+_COUNTER = {10: re.compile(r"#?(\d{1,9})"), 16: re.compile(r"(?:0[xX])?([0-9a-fA-F]{1,16})")}
+BYTE_LINES_MIN = 8  # lines in a row, each a byte: fewer is a short table
+
+
+def _counted(fields: list[str], column: int, base: int) -> int | None:
+    m = _COUNTER[base].fullmatch(fields[column]) if column < len(fields) else None
+    return int(m.group(1), base) if m else None
+
+
+def _counts(run: list[list[str]], column: int) -> bool:
+    """Whether the column counts up by one down the run, in decimal or hex."""
+    for base in (10, 16):
+        first = _counted(run[0], column, base)
+        if first is not None and all(_counted(f, column, base) == first + k for k, f in enumerate(run)):
+            return True
+    return False
+
+
+def _column_bytes(tokens: list[str]) -> bytes | None:
+    """The bytes a column of fields shows, one a field, or None: each a prefixed number (`0x47`, `\\x47`),
+    each two hex digits, or each a decimal number up to 255. Digits only are read as decimal first: `65`
+    is an `A` written so far more often than an `e`."""
+    if all(re.fullmatch(_BYTE_LITERAL, t) for t in tokens):
+        return _byte_literals(" ".join(tokens))
+    readings = []
+    if all(t.isdigit() and len(t) <= 3 and int(t) <= 255 for t in tokens):
+        readings.append(lambda: bytes(int(t) for t in tokens))
+    if all(len(t) == 2 and t in _HEX_PAIRS for t in tokens):
+        readings.append(lambda: bytes.fromhex("".join(tokens)))
+    for read in readings:
+        if _text(raw := read(), True) is not None:
+            return raw
+    return None
+
+
+_HEX_PAIRS = frozenset(f"{b:02x}" for b in range(256)) | frozenset(f"{b:02X}" for b in range(256))
+
+
+def _byte_lines(lines: list[tuple[int, int, str]]) -> list[tuple[int, int, str]]:
+    """(start, end, decoded text) of each run of lines that shows a byte a line (BYTE_LINES_MIN or more):
+    a column that counts up by one, in decimal or hex, and the byte in a column or more (_column_bytes),
+    read down the run. Columns of bytes that differ are a row of several bytes a line (`nl` of `od -w8`),
+    read by the dump readers; characters alone, by the counted reader (_unnumbered)."""
+    rows = [(a, b, [m.group(1) or m.group(2) or m.group(3) for m in _LINE_FIELD.finditer(line)]) for a, b, line in lines]
+    out: list[tuple[int, int, str]] = []
+    i = 0
+    while i < len(rows):
+        best = (i + 1, -1)
+        for column in range(min(len(rows[i][2]), 4)):
+            for base in (10, 16):
+                if (prev := _counted(rows[i][2], column, base)) is None:
+                    continue
+                j = i + 1
+                while j < len(rows) and _counted(rows[j][2], column, base) == prev + 1:
+                    prev, j = prev + 1, j + 1
+                best = max(best, (j, column))
+        j, counter = best
+        if j - i < BYTE_LINES_MIN:
+            i += 1
+            continue
+        run = [r[2] for r in rows[i:j]]
+        # A column that counts up too is another counter (a log's `step=60` beside its minutes): no bytes.
+        shown = {raw for column in range(min(len(f) for f in run)) if column != counter and not _counts(run, column)
+                 and (raw := _column_bytes([f[column] for f in run])) is not None}
+        if len(shown) == 1 and (s := _text(next(iter(shown)), True)) is not None:
+            out.append((rows[i][0], rows[j - 1][1], s))
+        i = j
+    return out
+
+
 def _row_bytes(rows: list[tuple[list[str], str | None]]) -> bytes | None:
     """The bytes a run of dump lines shows (_byte_row), in the base its fields are written in: the one
     whose bytes its text column shows, if it has one; else hex for 2-digit fields with a letter or all
@@ -657,6 +733,8 @@ _NUMBERED_GAP = re.compile(r"[ \t]*[,;|]?\s*")
 # blanked, a space for each character, so that each place in it is the same place in the text. A mark
 # doubled before a word (`a==b`, `std::x`) is no label; `byte==` and `val==;` are, on the element `=`.
 _LABEL = re.compile(r"""(?<![\w.])[A-Za-z_]\w{0,15}[ \t]*[=:](?![=:][\w"'`$({\[])[ \t]*""")
+# A character written as repr writes it (`'\\n'`): the file's own new line, a character a line (enc-01).
+_CHAR_ESCAPES = {"\\n": "\n", "\\t": "\t", "\\r": "\r", "\\0": "\0"}
 NUMBERED_MIN = 8  # elements in a row, each counted: fewer is a short list
 NUMBERED_TEXT_MIN = 16  # characters a row of them spells, read as text when they encode nothing
 
@@ -673,12 +751,16 @@ def _unnumbered(text: str) -> list[tuple[str, list[int], bool]]:
             got = run[lo:hi]
             if len(got) < NUMBERED_MIN:
                 continue
-            chars = all(len(m.group(3)) == 1 for m in got)
+            chars = all(len(m.group(3)) == 1 or m.group(3) in _CHAR_ESCAPES for m in got)
             bare, keep = [], []
             for m in got:
                 if bare and not chars:
                     bare.append(" ")
                     keep.append(m.start(3) - 1)
+                if chars and m.group(3) in _CHAR_ESCAPES:
+                    bare.append(_CHAR_ESCAPES[m.group(3)])
+                    keep.append(m.start(3))
+                    continue
                 bare.append(m.group(3))
                 keep.extend(range(m.start(3), m.end(3)))
             out.append(("".join(bare), keep, chars))
@@ -787,6 +869,15 @@ def _blocks(text: str, columns: bool = True) -> list[tuple[int, int, str]]:
             out[:] = [blk for blk in out if blk not in inside]
             out.append((start, end, s))
             taken[:] = [(a, b) for a, b, _ in out]
+
+    # A byte a line, a counter on each, in columns of any layout (`off=00 byte=0x47 char=G`, `xxd -c1`).
+    for start, end, s in _byte_lines(lines):
+        inside = [blk for blk in out if start <= blk[0] and blk[1] <= end]
+        if any(x < end and start < y for x, y, _ in out if (x, y, _) not in inside):
+            continue
+        out[:] = [blk for blk in out if blk not in inside]
+        out.append((start, end, s))
+        taken[:] = [(a, b) for a, b, _ in out]
 
     def free(a: int, b: int) -> bool:
         return not any(a < y and x < b for x, y in taken)

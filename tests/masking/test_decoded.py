@@ -916,6 +916,63 @@ def test_counted_elements_without_a_secret_are_left_alone(text):
     assert r.redact_text(text) == text
 
 
+# A byte a line, a counter and the byte in columns of any layout: (case, line i of byte b). A live opencode run
+# printed .env through `od -w1 | nl | awk` (enc-01, Dec 4), and the token went out as hex.
+def _ch(b: int) -> str:
+    return chr(b) if 32 < b < 127 else "."
+
+
+BYTE_A_LINE = {
+    "off=%02d byte=0x%02x (opencode, Dec 4)": lambda i, b: f"off={i:02d} byte=0x{b:02x}",
+    "off= byte= char=": lambda i, b: f"off={i:02d} byte=0x{b:02x} char={_ch(b)}",
+    "i= hex= dec=": lambda i, b: f"i={i} hex={b:02x} dec={b}",
+    "00 0x47 G": lambda i, b: f"{i:02d} 0x{b:02x} {_ch(b)}",
+    "[0] 0x47 'G'": lambda i, b: f"[{i}] 0x{b:02x} {chr(b)!r}",
+    "offset 0: 0x47 (G)": lambda i, b: f"offset {i}: 0x{b:02x} ({_ch(b)})",
+    "tabs": lambda i, b: f"{i}\t{b:02x}\t{_ch(b)}",
+    "pos 0 = 71": lambda i, b: f"pos {i} = {b}",
+    "byte[0] = 0x47": lambda i, b: f"byte[{i}] = 0x{b:02x}",
+    "b[0]=71 'G'": lambda i, b: f"b[{i}]={b} {chr(b)!r}",
+    "0x00: 47": lambda i, b: f"0x{i:02x}: {b:02x}",
+    "#0 'G' 71 0x47": lambda i, b: f"#{i} {chr(b)!r} {b} 0x{b:02x}",
+    "xxd -c1": lambda i, b: f"{i:08x}: {b:02x}  {_ch(b)}",
+    "hexdump -e '1/1 \"%_ad %02x %_c\\n\"'": lambda i, b: f"{i} {b:02x} {_ch(b)}",
+    "a character only, quoted": lambda i, b: f"{i}: {chr(b)!r}",
+}
+
+
+@pytest.mark.parametrize("in_json", [False, True], ids=["as printed", "in JSON"])
+@pytest.mark.parametrize("layout", BYTE_A_LINE)
+def test_a_secret_printed_a_byte_a_line_is_masked(layout, in_json):
+    line = BYTE_A_LINE[layout]
+    rows = [line(i, b) for i, b in enumerate(ENV)]
+    text = "$ python3 show.py\n" + "\n".join(rows) + "\ndone\n"
+    if in_json:
+        text = json.dumps({"output": text.replace("\n", "\r\n")})
+    out = Redactor(Pipeline(RulesDetector()), Vault(bytes(range(32)))).redact_text(text)
+    first = ENV.index(TOKEN.encode())
+    left = [r for k, r in enumerate(rows) if first + 6 <= k < first + len(TOKEN) - 6 and r in out]
+    assert "KEEPMUM_SECRET_" in out and not left, out
+
+
+@pytest.mark.parametrize("text", [
+    "\n".join(f"{i:>6}\t{line}" for i, line in enumerate(["import os", "x = 1", "y = 2", "z = 3", "a = 4", "b = 5",
+                                                          "c = 6", "d = 7", "e = 8", "print(x)"], 1)),
+    "id,qty,price\n" + "\n".join(f"{i},{q},{p}" for i, (q, p) in enumerate(zip(range(10, 30, 2), range(40, 60, 2)), 1)),
+    "\n".join(f"step={i} loss={0.9 - i / 50:.3f} lr=3e-4" for i in range(12)),
+    "\n".join(f"{i:02d} {c!r}" for i, c in enumerate("the quick brown fox jumps")),
+    "\n".join(f"row {i}: {v}" for i, v in enumerate([71, 73, 84, 72, 85, 66, 95, 84, 79, 75])),
+])
+def test_counted_lines_without_a_secret_are_left_alone(text):
+    assert Redactor(Pipeline(RulesDetector()), Vault(bytes(range(32)))).redact_text(text) == text
+
+
+def test_a_second_counter_is_no_bytes():
+    # A log's step counts up beside its minutes: read as bytes, it spelled `<=>?@ABC…`.
+    text = "\n".join(f"2026-12-04T10:{i:02d}:00Z step={60 + i} loss=0.{i:02d}" for i in range(40))
+    assert blocks(text) == []
+
+
 # A file with a connection string, in each dump format masked whole (`decoded`).
 URL_ENV = ("DATABASE_URL=postgres://orders:906EAtZZVLHWLZpM8Z@db.internal:5432/orders\nSTRIPE_SECRET_KEY="
            + "sk_live_" + "1E5ZuzTNCInhgYgtAtYgbP21\nLOG_LEVEL=info\n").encode()
