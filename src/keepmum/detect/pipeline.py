@@ -597,8 +597,28 @@ class Pipeline:
 
 
 _DUMP_FIELD = re.compile(r"[0-9A-Fa-f]{2,16}:?")
-_LINE_OFFSET = re.compile(r"[ \t]*[0-9A-Fa-f]{4,16}:?[ \t]")
+# A dump's offset: 6 digits or more (od, hexdump), or 4 or more and a colon (xxd). Groups of 4 digits are
+# a card's or a phone's (`4539 1488 0343 6467 4929 …`, two cards on a line, read as an offset and 14 bytes).
+_LINE_OFFSET = re.compile(r"[ \t]*(?:[0-9A-Fa-f]{6,16}:?|[0-9A-Fa-f]{4,5}:)[ \t]")
 DUMP_LINE_MIN = 8  # bytes a dump's line shows
+
+
+_json_lines_last: tuple = (None, -1, -1, [])
+
+
+def _json_lines(text: str, lo: int, hi: int) -> list[tuple[str, list[int]]]:
+    """The JSON strings in text[lo:hi], decoded, each with where its characters start in text: kept for the
+    last line asked, as each guess in one tool output asks for the same (agy's, one line of JSON). One
+    tuple, read once and replaced whole: redaction runs in threads."""
+    global _json_lines_last
+    from ..decoded import json_strings
+
+    last = _json_lines_last
+    if last[0] is text and last[1] == lo and last[2] == hi:
+        return last[3]
+    lines = [(d, [p[0] + lo for p in places]) for d, places in json_strings(text[lo:hi], 1)]
+    _json_lines_last = (text, lo, hi, lines)
+    return lines
 
 
 def _dump_fields(text: str, a: int, b: int) -> bool:
@@ -608,7 +628,7 @@ def _dump_fields(text: str, a: int, b: int) -> bool:
     no number of anyone's: what the dump shows decoded is checked as text (keepmum/decoded.py). What a dump
     shows as text, `od -c`'s characters (`1   3   8`, a phone's digits) or a text column, stays a guess. In a JSON
     document (agy's tool output) the line is read decoded, its escaped new lines as new lines."""
-    from ..decoded import _byte_row, _dump_bytes, _od_c, _shown, json_strings
+    from ..decoded import _byte_row, _dump_bytes, _od_c, _shown
 
     tokens = text[a:b].split()
     if not tokens or not all(_DUMP_FIELD.fullmatch(t) for t in tokens):
@@ -616,10 +636,9 @@ def _dump_fields(text: str, a: int, b: int) -> bool:
     lo, hi = text.rfind("\n", 0, a) + 1, text.find("\n", b)
     hi = len(text) if hi < 0 else hi
     view, at, to = text, a, b
-    if "\\" in text[lo:hi]:
-        for decoded, places in json_strings(text[lo:hi], 1):
-            if places[0][0] + lo <= a and b <= places[-1][1] + lo:
-                starts = [p[0] + lo for p in places]
+    if text.find("\\", lo, hi) >= 0:
+        for decoded, starts in _json_lines(text, lo, hi):
+            if starts[0] <= a < b <= starts[-1] + 1:
                 view, at, to = decoded, bisect.bisect_right(starts, a) - 1, bisect.bisect_left(starts, b)
                 break
     first, last = view.rfind("\n", 0, at) + 1, view.find("\n", to)

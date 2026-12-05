@@ -1184,6 +1184,9 @@ KEPT_NUMBERS = [
     ("call her on 138 0013 8000 after six", "138 0013 8000", "PHONE", None),
     ("4539 1488 0343 6467", "4539 1488 0343 6467", "ACCOUNT", None),
     ("acct  12 34 56 78 90 12", "12 34 56 78 90 12", "ACCOUNT", None),
+    # Groups of 4 digits are no offset: two cards on a line, a phone in a row of numbers.
+    ("4539 1488 0343 6467 4929 3911 2754 0183", "4929 3911 2754 0183", "ACCOUNT", None),
+    ("0044 2079 4600 0000 1234 5678 9012", "2079 4600 0000", "PHONE", None),
 ]
 
 
