@@ -121,7 +121,16 @@ class Tap:
             client, base = httpx.AsyncClient(transport=httpx.ASGITransport(app=target), base_url="http://scripted.test",
                                              timeout=60), "http://scripted.test"
         url = base + path + (f"?{request.url.query}" if request.url.query else "")
-        upstream = await client.send(client.build_request(request.method, url, headers=headers, content=raw), stream=True)
+        try:
+            upstream = await client.send(client.build_request(request.method, url, headers=headers, content=raw), stream=True)
+        except httpx.HTTPError as e:
+            # The provider did not answer (a connection that failed or timed out): a 502 that says so, and the
+            # run marked as testing nothing (run.py). Unhandled, it was a bare 500 that keepmum passed on, read
+            # as keepmum's (fn-04 on four agents at once, DeepSeek, Dec 5).
+            ex.status, ex.meta["upstream_error"], ex.meta["done"], ex.meta["t1"] = 502, type(e).__name__, True, time.monotonic()
+            if client is not self.client:
+                await client.aclose()
+            return Response(f"e2e tap: {name} did not answer ({type(e).__name__})", status_code=502)
         ex.status = upstream.status_code
         out_headers = {k: v for k, v in upstream.headers.items()
                        if k.lower() not in HOP | {"content-encoding"}}

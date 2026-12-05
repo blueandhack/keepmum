@@ -427,13 +427,12 @@ def run_one(case, agent, mode: str, rep: int, model: str | None, extra: list[str
         findings.append(oracle.Finding("task", f"keepmum was never restarted: the agent finished before "
                                                f"{case.restart_after} model replies", "restart_after"))
     failed = [f for f in findings if f.failing()]
-    # The provider refused to answer (a usage limit): the run says nothing about keepmum.
-    limited = any(e["status"] == 429 for e in keepmum["errors"]) and not any(f.cls == "leak" for f in findings)
+    reason = skip_reason(case, findings, keepmum, provider, mcp_log)
     result = {
         "case": case.id, "agent": agent.name, "mode": mode, "rep": rep, "seconds": round(time.monotonic() - started, 1),
-        "status": "skip" if limited else ("gap" if failed else "gap-passed") if case.gap(agent.name, mode)
+        "status": "skip" if reason else ("gap" if failed else "gap-passed") if case.gap(agent.name, mode)
         else ("fail" if failed else "pass"),
-        "reason": "the provider's usage limit (429): nothing was tested" if limited else None,
+        "reason": reason,
         "known_gap": case.gap(agent.name, mode), "findings": oracle.as_dicts(findings), "exit": code,
         "requests": len(provider), "local_requests": len(local), "masked": len(masked), "sources": sources,
         # KEEPMUM_E2E_VALUES=1: what each placeholder stood for, to debug a false mask. Off by default: a
@@ -477,6 +476,25 @@ def run_one(case, agent, mode: str, rep: int, model: str | None, extra: list[str
         result["kept"] = str(d)
     shutil.rmtree(scratch, ignore_errors=True)
     return result
+
+
+def skip_reason(case, findings: list, keepmum: dict, provider: list, mcp_log: str | None) -> str | None:
+    """Why a run tested nothing of keepmum, or None: the provider refused to answer (a usage limit), did not
+    answer at all (the tap's upstream_error), or the model never called the tool the case is about
+    (expect.skip_unless_called). A leak is one whatever else happened; and a run that passed passed."""
+    from . import oracle
+
+    if any(f.cls == "leak" for f in findings):
+        return None
+    if any(e["status"] == 429 for e in keepmum["errors"]):
+        return "the provider's usage limit (429): nothing was tested"
+    if not any(f.failing() for f in findings):
+        return None
+    if unreachable := next((ex.meta["upstream_error"] for ex in provider if ex.meta.get("upstream_error")), None):
+        return f"the provider did not answer ({unreachable}): nothing was tested"
+    if (tool := case.expect.get("skip_unless_called")) and not oracle.called(provider, mcp_log, tool):
+        return f"the model never called {tool}: nothing was tested"
+    return None
 
 
 def _line(r: dict) -> str:

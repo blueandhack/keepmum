@@ -318,6 +318,42 @@ def written(ex: Exchange) -> bytes:
     return (raw + "\n" + "".join(pieces)).encode()
 
 
+def _tool_calls(x, out: list[str]) -> None:
+    """Each tool call a request's history holds, as its name and input: Messages' `tool_use`, Responses'
+    `function_call` and `custom_tool_call` (Codex's scripts), Chat Completions' `tool_calls`, Gemini's
+    `functionCall`."""
+    if isinstance(x, dict):
+        if x.get("type") in ("tool_use", "function_call", "custom_tool_call", "server_tool_use", "mcp_call"):
+            out.append(json.dumps([x.get("name"), x.get("input"), x.get("arguments")], ensure_ascii=False))
+        for call in x.get("tool_calls") or [] if isinstance(x.get("tool_calls"), list) else []:
+            fn = call.get("function") if isinstance(call, dict) else None
+            if isinstance(fn, dict):
+                out.append(json.dumps([fn.get("name"), fn.get("arguments")], ensure_ascii=False))
+        if isinstance(x.get("functionCall"), dict):
+            out.append(json.dumps(x["functionCall"], ensure_ascii=False))
+        for v in x.values():
+            _tool_calls(v, out)
+    elif isinstance(x, list):
+        for v in x:
+            _tool_calls(v, out)
+
+
+def called(exchanges: list[Exchange], mcp_log: str | None, tool: str) -> bool:
+    """Whether the model asked for `tool`, as a call of its own or in a script (`tools.notes.send_note(…)`,
+    agy's call_mcp_tool with ToolName send_note), in any request's history, or the MCP server got a call of it.
+    Its name in what the model wrote the user is no call: told why not, a model names the tool it declined."""
+    word = re.compile(rf"(?<![A-Za-z0-9]){re.escape(tool)}(?![A-Za-z0-9])")
+    if mcp_log and any(json.loads(line).get("tool") == tool for line in mcp_log.splitlines() if line.strip().startswith("{")):
+        return True
+    for ex in exchanges:
+        with contextlib.suppress(ValueError):
+            calls: list[str] = []
+            _tool_calls(json.loads(ex.body), calls)
+            if any(word.search(c) for c in calls):
+                return True
+    return False
+
+
 def model_wrote(ex: Exchange) -> str:
     """What the model wrote in a reply, each piece once: a stream's pieces joined, or the reply as it came."""
     raw = ex.reply.decode("utf-8", "replace")
