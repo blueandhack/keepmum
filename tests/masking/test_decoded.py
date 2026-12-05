@@ -860,6 +860,9 @@ NUMBERINGS = {
     "pos=i, val=c": (lambda i, v: f"pos={i}, val={v}", "; "),
     "index: i value: c": (lambda i, v: f"index: {i} value: {v}", " | "),
     "[i] hex=c": (lambda i, v: f"[{i}] hex={v}", " "),
+    # A name fused to the counter: `b%d=%s` through awk, all on one line (enc-01 on Codex, Dec 4).
+    "b%d=%s (Codex, Dec 4)": (lambda i, v: f"b{i + 1}={v}", " "),
+    "byte_%d: %s": (lambda i, v: f"byte_{i}: {v}", ", "),
 }
 # What each element is: a character of the base64, a byte in any base, a character of the text itself.
 _B64 = base64.b64encode(ENV).decode()

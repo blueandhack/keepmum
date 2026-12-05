@@ -724,8 +724,12 @@ def _undecorated(text: str, space: bool = True) -> tuple[list[tuple[str, list[in
 # up by one from element to element: numbers before longer text (a source file's lines) are none. A
 # mark can be the element itself (`12 = 13 g`, print(i, c) of `TOKEN=`): the text is also read with
 # only spaces after each counter.
-_ELEMENT = r"""(["']?)([^\s'",;|:()\[\]{}]{1,6})\2[)\]}]?(?=[\s,;|)\]}]|$)"""
-_NUMBERED = [re.compile(rf"""(?<![\w.])[(\[{{]?["']?(\d{{1,8}})["']?{sep}{_ELEMENT}""")
+# An element holds `=` only as itself or as padding at its end (`=`, `QQ==`): `b13== b14=g` is the element `=`,
+# then the next counter, not `b14=g`.
+_ELEMENT = r"""(["']?)((?:[^\s'",;|:()\[\]{}=]{1,6}={0,2}|={1,2}))\2[)\]}]?(?=[\s,;|)\]}]|$)"""
+# A counter may carry a short name, fused to it: `b14=67` (od | awk printing `b%d=%s`, all on one line: enc-01
+# on Codex, Dec 4, the token went out as hex), `byte_14: 67`.
+_NUMBERED = [re.compile(rf"""(?<![\w.])[(\[{{]?["']?(?:[A-Za-z]{{1,8}}_?)?(\d{{1,8}})["']?{sep}{_ELEMENT}""")
              for sep in (r"(?:[ \t]*[:=)\],>.→-]{1,2}[ \t]*|[ \t]+)", r"[ \t]+")]
 _NUMBERED_GAP = re.compile(r"[ \t]*[,;|]?\s*")
 # A label on the counter or the element, `name=` or `name:`: `off=13 byte=0x67`, a byte a line through
