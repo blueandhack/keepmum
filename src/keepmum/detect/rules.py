@@ -181,6 +181,34 @@ def _before_outer_closers(text: str, start: int, end: int) -> int:
     return end
 
 
+def _as_judged(src: str, value: str, end: int) -> str:
+    """value as the filters judge it, by a bracket it leaves open. A call cut off, at a space or a quote,
+    that the line closes after it (`get_secret("db password")`, the value `get_secret("db`; `input("pw")`):
+    the whole call. A call that opens its arguments on the next lines (`fetch_password(`): as it is. A
+    bracket nothing closes opens nothing: a password's own character (`Tr0ub4dor(3xZq8`, quoted or not,
+    was taken for a call cut off and never masked, Dec 4), judged without it."""
+    opened: list[int] = []
+    for k, c in enumerate(value):
+        if c in "([":
+            opened.append(k)
+        elif c in ")]" and opened and value[opened[-1]] == _CLOSERS_OF[c]:
+            opened.pop()
+    if not opened or value.rstrip("'\"")[-1:] in "([":
+        return value
+    escaped = src.find("\\n", end)
+    line_end = min(x for x in (src.find("\n", end), escaped, len(src)) if x >= 0)
+    waiting = [value[k] for k in opened]
+    for k in range(end, line_end):
+        c = src[k]
+        if c in "([":
+            waiting.append(c)
+        elif c in ")]" and waiting and waiting[-1] == _CLOSERS_OF[c]:
+            waiting.pop()
+            if len(waiting) < len(opened) and not waiting:
+                return src[end - len(value):k + 1]
+    return "".join(c for k, c in enumerate(value) if k not in opened)
+
+
 # An object or list opening where a value would: `{'name':`, `[\"a\",`, its first key or item quoted.
 # Ruby prints a hash with `=>` between key and value: `"secretRef"=>{"name"=>"orders-env"}` (k8s-01 on DeepSeek, Nov 30).
 _NESTED = re.compile(r"""[{\[]\s*(?P<q>\\*['"])[\w.-]*(?P=q)\s*(?:[:,\]}]|=>)""")
@@ -1385,6 +1413,7 @@ class RulesDetector:
                 # printed `=>` in agy's JSON, and `\u003e` was masked as the key's value (k8s-01, Dec 4).
                 if not any(ch.isalnum() for ch in unescaped(value)):
                     continue
+                value = _as_judged(src, value, end)
                 if any(self.looks_like_placeholder(v, rule.filters) for v in {value.rstrip(")]}>"), value.strip(_BRACKETS)}):
                     continue
                 value = src[start:end]

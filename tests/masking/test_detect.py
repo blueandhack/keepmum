@@ -1105,7 +1105,30 @@ BRACKETED_PASSWORDS = ["Kq7v[X2]mLp9RtW4zB8n", "Kq7v(X2)mLp9RtW4zB8n", "Tr0ub4do
                        "9Kq7v[X2]mLp9RtW4", "hunter2(x)yZq8vK2pL9"]
 CODE_AS_VALUES = ['getpass.getpass("Password:")', "getpass()", 'os.environ["DB_PASSWORD"]', 'config["db"]["password"]',
                   'secrets.get("db").strip()', 'decrypt(read("db"))', "kms.decrypt(blob)[0]", 'vault.read("kv/db").data["pw"]',
-                  'get_secret("db password")', "input();", "self.cfg[key]", "env(DB_PASSWORD)"]
+                  'get_secret("db password")', "input();", "self.cfg[key]", "env(DB_PASSWORD)",
+                  # Cut off at a space or a quote, and closed later on the line; arguments on the next lines.
+                  'decrypt(read("db"), key)', 'input("pw")', 'vault.read("kv/db", field="pw")', 'cfg["auth"]["token"] or ""',
+                  "f(x, y)", "fetch_password(", 'getpass.getpass("Enter token: ")']
+
+
+# A bracket nothing closes opens nothing: it was taken for a call cut off by a space (`get_secret("db`) and
+# never masked, quoted or not (found Dec 4). (case, the line around the password.)
+UNCLOSED_PASSWORDS = ["Tr0ub4dor(3xZq8vK2", "Kq7v[X2mLp9RtW4", "p(assw0rdZq8vK2pL9", "Zq8vK2pL9mN4[x"]
+AROUND_UNCLOSED = {
+    "bare": lambda pw: f"PASSWORD={pw}\n",
+    "double-quoted": lambda pw: f'PASSWORD="{pw}"\n',
+    "single-quoted": lambda pw: f"password: '{pw}'\n",
+    "a command after it": lambda pw: f"export PASSWORD={pw} && ./run.sh\n",
+    "a call after it": lambda pw: f"PASSWORD={pw} run(x)\n",
+    "in JSON text": lambda pw: '{"output": "PASSWORD=' + pw + '\\nLOG_LEVEL=info\\n"}',
+}
+
+
+@pytest.mark.parametrize("around", AROUND_UNCLOSED)
+@pytest.mark.parametrize("pw", UNCLOSED_PASSWORDS)
+def test_a_password_with_an_unclosed_bracket_is_masked(rules, pw, around):
+    text = AROUND_UNCLOSED[around](pw)
+    assert values(text, Pipeline(rules, None, pii=False).detect(text)) == [pw]
 
 
 @pytest.mark.parametrize("name", ["PASSWORD=", "password = ", "api_key: ", "DB_PASSWORD="])
