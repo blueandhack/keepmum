@@ -414,6 +414,10 @@ class Pipeline:
                         a = j + 1
                     else:
                         break
+                elif b - a > 1 and text[a] in "nrt" and a > 0 and text[a - 1] == "\\":
+                    # Begun on an escape's letter, its backslash left out: `\r\n` then a UUID in agy's JSON,
+                    # taken as `ne2b8d5f1-…`, was no UUID to the check below (nb-01 on DeepSeek, Dec 4).
+                    a += 1
                 else:
                     break
             while b > a:  # an edge, or an escape JSON text leaves after a value (`\"`, `\n`: nb-01, Nov 18)

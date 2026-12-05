@@ -978,6 +978,51 @@ def test_a_bracketed_stand_in_is_no_secret_however_escaped(rules, lt, gt, stand_
         assert values(text, Pipeline(rules, None, pii=False).detect(text)) == [], text
 
 
+# A value of marks only, once unescaped, is none: a printed `=>`, `&&` (k8s-01 on agy over DeepSeek, Dec 4:
+# `STRIPE_SECRET_KEY =\u003e c2tf…`, agy's JSON of `=> <base64>`, masked `\u003e` as the key, and on every line).
+MARK_VALUES = ["\\u003e", "\\u003e\\u003e", "\\\\u003e", "\\u003E", "\\u0026", "\\u0026\\u0026", "\\u003c\\u003e", "\\u0021",
+               "&gt;", "&#62;", "&amp;&amp;", ">", "&&", "=>"]
+NAMES_BEFORE_MARKS = ["STRIPE_SECRET_KEY =", "STRIPE_SECRET_KEY = ", "password: ", "PASSWORD=", "api_key:"]
+
+
+@pytest.mark.parametrize("name", NAMES_BEFORE_MARKS)
+@pytest.mark.parametrize("marks", MARK_VALUES)
+def test_marks_only_are_no_value_however_escaped(rules, name, marks):
+    text = f"{name}{marks} c2tfbGl2ZV81MUh4WnE4dksycEw5\\r\\nLOG_LEVEL=info"
+    found = values(text, Pipeline(rules, None, pii=False).detect(text))
+    assert not [v for v in found if "c2tf" not in v], (text, found)
+
+
+def test_a_value_with_a_letter_escaped_is_still_one(rules):
+    pw = "\\u0041" + "q7vX2mLp9RtW4zB"  # `A`, escaped
+    text = f"PASSWORD={pw}"
+    assert values(text, Pipeline(rules, None, pii=False).detect(text)) == [pw]
+
+
+_UUID = "e2b8d5f1-9a4c-4f7e-8b3d-6c0a1e9f2d58"
+# The model's span begun on an escape's letter, its backslash left out: (case, text, the model's span, what is masked).
+# agy's JSON writes a CSV's line ends `\r\n`, and the model took `\n` and a UUID as `ne2b8d5f1-…` (nb-01, Dec 4).
+ESCAPE_LETTER_SPANS = [
+    ("a UUID after \\r\\n", f"paid\\r\\n{_UUID},us,8200", f"n{_UUID}", []),
+    ("a UUID after \\t", f"id\\t{_UUID}\\tus", f"t{_UUID}", []),
+    ("a UUID after \\r", f"paid\\r{_UUID},us", f"r{_UUID}", []),
+    ("a UUID after \\\\n, escaped twice", f"paid\\\\r\\\\n{_UUID},us", f"n{_UUID}", []),
+    ("a request id after \\n", f"ok\\n3f9a1c2e4b5d6f708192a3b4c5d6e7f8,eu", "n3f9a1c2e4b5d6f708192a3b4c5d6e7f8", []),
+    ("a key after a secret's name and \\n", "token:\\nZq8vK2pL9mN4xR7tW1yB5cD3", "nZq8vK2pL9mN4xR7tW1yB5cD3",
+     ["Zq8vK2pL9mN4xR7tW1yB5cD3"]),
+    ("a key after \\t", "secret\\tZq8vK2pL9mN4xR7tW1yB5cD3", "tZq8vK2pL9mN4xR7tW1yB5cD3", ["Zq8vK2pL9mN4xR7tW1yB5cD3"]),
+    ("a word that starts with n, no escape", "token: nZq8vK2pL9mN4xR7tW1yB5cD3", "nZq8vK2pL9mN4xR7tW1yB5cD3",
+     ["nZq8vK2pL9mN4xR7tW1yB5cD3"]),
+]
+
+
+@pytest.mark.parametrize("text,piece,masked", [c[1:] for c in ESCAPE_LETTER_SPANS], ids=[c[0] for c in ESCAPE_LETTER_SPANS])
+def test_a_model_span_begun_on_an_escape_s_letter_is_judged_without_it(rules, text, piece, masked):
+    found = values(text, Pipeline(rules, _FakePF(_guess(text, piece)), pii=False).detect(text))
+    # A key is masked whole (the rules' own span may hold the escape's letter too: restored as it was).
+    assert [m for m in masked if any(m in v for v in found)] == masked and len(found) == len(masked), found
+
+
 @pytest.mark.parametrize(("lt", "gt"), [c[1:] for c in ESCAPED_BRACKETS], ids=[c[0] for c in ESCAPED_BRACKETS])
 def test_a_real_key_in_escaped_brackets_is_still_masked(rules, lt, gt):
     key = "Zq8vK2pL9m" + "N4xR7tW1yB5cD3"

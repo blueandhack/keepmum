@@ -408,6 +408,14 @@ _MARKS = {"": "&", "lt": "<", "gt": ">", "amp": "&", "003c": "<", "003e": ">", "
           "3c": "<", "3e": ">", "26": "&"}
 
 
+_JSON_UNICODE = re.compile(r"\\+u([0-9a-fA-F]{4})")
+
+
+def unescaped(value: str) -> str:
+    """`value` as it reads: each JSON `\\uXXXX` (however many backslashes) and HTML reference decoded."""
+    return unescape_marks(_JSON_UNICODE.sub(lambda m: chr(int(m.group(1), 16)), value))
+
+
 def unescape_marks(value: str) -> str:
     """`value` with <, > and & as written, however JSON or HTML escaped them: what a placeholder test reads."""
     def mark(m: re.Match) -> str:
@@ -1330,6 +1338,10 @@ class RulesDetector:
                 # writes a bracket (`KEY=\u003cset\u003e`, agy's JSON: a stand-in, Dec 4): judge it with it.
                 if src is joined and start in blank_ends:
                     value = text[blank_ends[start]:end]
+                # Only marks, once unescaped, as no value is written out: `STRIPE_SECRET_KEY =\u003e c2tf…` is a
+                # printed `=>` in agy's JSON, and `\u003e` was masked as the key's value (k8s-01, Dec 4).
+                if not any(ch.isalnum() for ch in unescaped(value)):
+                    continue
                 if any(self.looks_like_placeholder(v, rule.filters) for v in {value.rstrip(")]}>"), value.strip(_BRACKETS)}):
                     continue
                 value = src[start:end]
