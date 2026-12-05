@@ -1062,6 +1062,33 @@ def test_a_value_s_own_dollar_before_the_mark_stays(rules, end):
     assert values(text, Pipeline(rules, None, pii=False).detect(text)) == [f"pa{_PW}$"]
 
 
+_WH = "whsec_" + "Mz8kQ2vL9xN4pR7tW1yB5cD3eF6gH8jK"
+# A value before the closer of a bracket opened before its name: (case, text, what is masked). unittest names a
+# failed test `(unittest.loader._FailedTest.WEBHOOK_SECRET=whsec_…)`, and the `)` went with the key (long-01 on
+# Claude Code over DeepSeek, Dec 4).
+CLOSED_AROUND = [
+    ("unittest's failed test (Dec 4)", f"ERROR: WEBHOOK_SECRET={_WH} (unittest.loader._FailedTest.WEBHOOK_SECRET={_WH})\n",
+     [_WH, _WH]),
+    ("a call", f"foo(PASSWORD={_PW})", [_PW]),
+    ("a call, then a full stop", f"run foo(PASSWORD={_PW}).", [_PW]),
+    ("a list", f"[PASSWORD={_PW}]", [_PW]),
+    ("a dict", f"{{'k': PASSWORD={_PW}}}", [_PW]),
+    ("two brackets", f"((PASSWORD={_PW}))", [_PW]),
+    ("one more closer than opened", f"(PASSWORD={_PW}))", [_PW]),
+    ("in JSON text, after a line break", f"ok\\n(PASSWORD={_PW})\\n", [_PW]),
+    # Not the line's: a closer nothing before it opened, and brackets the value opens and closes.
+    ("no bracket open before it", f"PASSWORD={_PW})", [_PW + ")"]),
+    ("opened on the line before", f"(\nPASSWORD={_PW})", [_PW + ")"]),
+    ("the value's own brackets", f"(PASSWORD=Kq7v{{X2}}{_PW})", [f"Kq7v{{X2}}{_PW}"]),
+    ("another kind of bracket", f"[PASSWORD={_PW})", [_PW + ")"]),
+]
+
+
+@pytest.mark.parametrize("text,masked", [c[1:] for c in CLOSED_AROUND], ids=[c[0] for c in CLOSED_AROUND])
+def test_a_closer_of_a_bracket_opened_before_the_name_is_no_part_of_the_value(rules, text, masked):
+    assert values(text, Pipeline(rules, None, pii=False).detect(text)) == masked
+
+
 def test_a_known_value_at_a_line_end_drops_the_dollar(rules):
     # `cat -A .env`: a key pasted in the prompt, masked before, then printed with the line's `$` (crypto-01).
     from keepmum.redact import Redactor

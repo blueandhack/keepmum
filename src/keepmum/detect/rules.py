@@ -135,7 +135,41 @@ def assignment_value(text: str, start: int, opening: str, key: str, limit: int =
         # A variable's name, escaped for a pattern: `re.search(r'_authToken=\$\{NPM_TOKEN\}$', npmrc)`
         # checks that .npmrc names the variable (git-01 on opencode, Nov 23). The reference, not a value.
         return None
-    return i
+    return _before_outer_closers(text, start, i)
+
+
+_CLOSERS_OF = {")": "(", "]": "[", "}": "{"}
+_LINE_TAIL = re.compile(r"[)\]}.,:;!?'\"]*")
+
+
+def _before_outer_closers(text: str, start: int, end: int) -> int:
+    """end, before the closers that end text[start:end] and close a bracket opened before the value on its
+    line: the line's, not the value's. unittest names a failed test `(…_FailedTest.WEBHOOK_SECRET=whsec_…)`,
+    and the `)` was masked with the key (long-01 on Claude Code over DeepSeek, Dec 4); `foo(password=…)` too.
+    A bracket the value opens and closes is its own (`p(a)ss`), and so is a closer nothing before it opened."""
+    escaped = text.rfind("\\n", 0, start)  # a line break JSON text writes
+    line = max(text.rfind("\n", 0, start) + 1, escaped + 2 if escaped >= 0 else 0)
+    outer: list[str] = []
+    for c in text[line:start]:
+        if c in "([{":
+            outer.append(c)
+        elif c in _CLOSERS_OF and outer and outer[-1] == _CLOSERS_OF[c]:
+            outer.pop()
+    if not outer:
+        return end
+    inner: list[str] = []
+    for k in range(start, end):
+        c = text[k]
+        if c in "([{":
+            inner.append(c)
+        elif c in _CLOSERS_OF:
+            if inner and inner[-1] == _CLOSERS_OF[c]:
+                inner.pop()
+            elif outer[-1] == _CLOSERS_OF[c] and _LINE_TAIL.fullmatch(text, k, end):
+                return k if k > start else end
+            else:
+                return end
+    return end
 
 
 # An object or list opening where a value would: `{'name':`, `[\"a\",`, its first key or item quoted.
