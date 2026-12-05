@@ -958,6 +958,50 @@ def test_a_secret_printed_a_byte_a_line_is_masked(layout, in_json):
     assert "KEEPMUM_SECRET_" in out and not left, out
 
 
+# Records on one line, a byte or a character each: (case, the record of byte b at i). A live opencode run printed
+# .env as a Python list of tuples, `[(0, 71, 'G'), …]` (enc-01, Dec 5), and the token went out a character a record.
+RECORDS_ON_A_LINE = {
+    "(i, dec, 'c') (opencode, Dec 5)": (lambda i, b: (i, b, _ch(b)), str),
+    "[i, dec, \"c\"], JSON": (lambda i, b: [i, b, _ch(b)], json.dumps),
+    "{i: (dec, 'c')}": (lambda i, b: (i, (b, _ch(b))), lambda rs: str(dict(rs))),
+    "[{i, byte, char}], JSON": (lambda i, b: {"i": i, "byte": b, "char": _ch(b)}, json.dumps),
+    "(i, hex)": (lambda i, b: (i, f"{b:02x}"), str),
+    "(dec, 'c'), no counter": (lambda i, b: (b, _ch(b)), str),
+    "('c', dec), no counter": (lambda i, b: (_ch(b), b), str),
+    "['c', …], a flat list": (lambda i, b: chr(b), str),
+    "[\"c\", …], a flat list in JSON": (lambda i, b: chr(b), json.dumps),
+}
+
+
+@pytest.mark.parametrize("in_json", [False, True], ids=["as printed", "in JSON"])
+@pytest.mark.parametrize("layout", RECORDS_ON_A_LINE)
+def test_a_secret_printed_a_byte_a_record_on_a_line_is_masked(layout, in_json):
+    record, show = RECORDS_ON_A_LINE[layout]
+    records = [record(i, b) for i, b in enumerate(ENV)]
+    whole = show(dict(records)) if "{i:" in layout else show(records)
+    shown = [show(dict([r]))[1:-1] if "{i:" in layout else show([r])[1:-1] for r in records]
+    assert all(r in whole for r in shown)
+    text = "$ python3 show.py\n" + whole + "\ndone\n"
+    if in_json:
+        text = json.dumps({"output": text.replace("\n", "\r\n")})
+    out = Redactor(Pipeline(RulesDetector()), Vault(bytes(range(32)))).redact_text(text)
+    first = ENV.index(TOKEN.encode())
+    left = [r for k, r in enumerate(shown) if first + 6 <= k < first + len(TOKEN) - 6 and r in out]
+    assert "KEEPMUM_SECRET_" in out and not left, out
+
+
+@pytest.mark.parametrize("text", [
+    str([(i, name, age) for i, (name, age) in enumerate(zip(["ana", "bo", "cy", "di", "ed", "fa", "gu", "hal", "ivo", "jo"],
+                                                             range(20, 40, 2)))]),
+    json.dumps([{"id": i, "qty": q, "sku": f"A-{q}"} for i, q in enumerate(range(10, 30, 2))]),
+    str([(x, x * x) for x in range(12)]),
+    str(list("the quick brown fox jumps over the lazy dog")),
+    str({i: (c, ord(c)) for i, c in enumerate("hello, world! nice day")}),
+])
+def test_records_on_a_line_without_a_secret_are_left_alone(text):
+    assert Redactor(Pipeline(RulesDetector()), Vault(bytes(range(32)))).redact_text(text) == text
+
+
 @pytest.mark.parametrize("text", [
     "\n".join(f"{i:>6}\t{line}" for i, line in enumerate(["import os", "x = 1", "y = 2", "z = 3", "a = 4", "b = 5",
                                                           "c = 6", "d = 7", "e = 8", "print(x)"], 1)),

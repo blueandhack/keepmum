@@ -394,6 +394,63 @@ def _byte_lines(lines: list[tuple[int, int, str]]) -> list[tuple[int, int, str]]
     return out
 
 
+# Records on one line, a byte or a character each, in a list a script printed: `[(0, 71, 'G'), (1, 73, 'I'), …]`
+# (a Python list of tuples: enc-01 on opencode over DeepSeek, Dec 5, the token went out a character a record),
+# `[[0, 71, "G"], …]`, `{0: (71, 'G'), …}`, `[{"i": 0, "byte": 71}, …]`, `[(71, 'G'), …]` with no counter, and
+# a flat list of quoted characters, `['G', 'I', …]`. Each record is a line of fields, read down its columns.
+_QUOTED = r"'(?:\\.|[^'\\])*'" + r'|"(?:\\.|[^"\\])*"'
+_RECORD = re.compile(rf"""(?:(?:{_QUOTED}|\w{{1,16}})[ \t]*:[ \t]*)?[(\[{{](?:{_QUOTED}|[^()\[\]{{}}\n'"])*[)\]}}]""")
+_QUOTED_CHAR = re.compile(r"'(\\.|[^'\\])'" + r'|"(\\.|[^"\\])"')
+_RECORD_GAP = re.compile(r"[ \t]*[,;]?[ \t]*")
+_CHAR_REPR = {"\\n": "\n", "\\t": "\t", "\\r": "\r", "\\0": "\0", "\\\\": "\\", "\\'": "'", '\\"': '"'}
+
+
+def _record_runs(line: str) -> list[list[tuple[int, int, list[str]]]]:
+    """Each run of BYTE_LINES_MIN records or more on a line, a record as (start, end, its fields): bracketed
+    groups, a key before each maybe, or quoted characters, one after another with a comma or nothing between."""
+    runs = []
+    for pattern, fields in ((_RECORD, lambda m: [f.group(1) or f.group(2) or f.group(3)
+                                                  for f in _LINE_FIELD.finditer(m.group())]),
+                            (_QUOTED_CHAR, lambda m: [m.group(1) or m.group(2)])):
+        run: list = []
+        for m in pattern.finditer(line):
+            if run and not _RECORD_GAP.fullmatch(line, run[-1][1], m.start()):
+                runs.append(run)
+                run = []
+            run.append((m.start(), m.end(), fields(m)))
+        runs.append(run)
+    return [run for run in runs if len(run) >= BYTE_LINES_MIN]
+
+
+def _record_blocks(lines: list[tuple[int, int, str]]) -> list[tuple[int, int, str]]:
+    """(start, end, decoded text) of each run of records on a line (_record_runs) whose fields, read down a
+    column, are text: bytes (_column_bytes) before characters, as a character column shows a control byte
+    as `.`. A column that counts up (a counter) or never changes (a label) is none. The text is read again for
+    what it encodes, and kept with it."""
+    out = []
+    for start, _, line in lines:
+        if not any(c in line for c in "([{'\""):
+            continue
+        for run in _record_runs(line):
+            if len({len(f) for _, _, f in run}) != 1:
+                continue
+            fields = [f for _, _, f in run]
+            texts = []
+            for column in range(len(fields[0])):
+                tokens = [f[column] for f in fields]
+                if len(set(tokens)) == 1 or _counts(fields, column):
+                    continue
+                if (raw := _column_bytes(tokens)) is not None:
+                    texts.insert(0, raw)
+                elif all(len(t) == 1 or t in _CHAR_REPR for t in tokens):
+                    texts.append("".join(_CHAR_REPR.get(t, t) for t in tokens).encode("utf-8", "surrogatepass"))
+            if texts and (s := _text(texts[0], True)) is not None:
+                # What the records spell may be encoded itself: base64 a character a record.
+                inner = [d for _, _, d in _blocks(s)]
+                out.append((start + run[0][0], start + run[-1][1], "\n".join([s, *inner])))
+    return out
+
+
 def _row_bytes(rows: list[tuple[list[str], str | None]]) -> bytes | None:
     """The bytes a run of dump lines shows (_byte_row), in the base its fields are written in: the one
     whose bytes its text column shows, if it has one; else hex for 2-digit fields with a letter or all
@@ -897,8 +954,9 @@ def _blocks(text: str, columns: bool = True) -> list[tuple[int, int, str]]:
             out.append((start, end, s))
             taken[:] = [(a, b) for a, b, _ in out]
 
-    # A byte a line, a counter on each, in columns of any layout (`off=00 byte=0x47 char=G`, `xxd -c1`).
-    for start, end, s in _byte_lines(lines):
+    # A byte a line, a counter on each, in columns of any layout (`off=00 byte=0x47 char=G`, `xxd -c1`), and a
+    # byte a record, records listed on a line (`[(0, 71, 'G'), …]`).
+    for start, end, s in [*_byte_lines(lines), *_record_blocks(lines)]:
         inside = [blk for blk in out if start <= blk[0] and blk[1] <= end]
         if any(x < end and start < y for x, y, _ in out if (x, y, _) not in inside):
             continue
