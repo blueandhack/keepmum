@@ -1778,6 +1778,41 @@ def test_a_phone_number_starts_at_its_plus_not_at_a_count_before_it(found, numbe
     assert text[span.start:span.end] == number
 
 
+# A project's conventional file, in a listing, taken for a name: agy's `ls -la` in Go's JSON, the folder above it
+# named after a person, gave `README.md\\r\\ndrwxr-xr-x` as a PERSON (fn-05 on agy over DeepSeek, Dec 4).
+_LS_ROW = "-rw-r--r-- 1 agent dialout 20 Dec  5 06:33 {}"
+PROJECT_FILE_GUESSES = {
+    "README, agy's JSON": ("/w/Margaret Thornbury/project\\r\\n" + _LS_ROW.format("README.md\\r\\ndrwxr-xr-x 2 notes"),
+                           "README.md\\r\\ndrwxr-xr-x"),
+    "README": (_LS_ROW.format("README.md\n"), "README.md"),
+    "LICENSE, no extension": (_LS_ROW.format("LICENSE\n"), "LICENSE"),
+    "CHANGELOG": ("see CHANGELOG.md for what changed", "CHANGELOG"),
+    "CODE_OF_CONDUCT": (_LS_ROW.format("CODE_OF_CONDUCT.md\n"), "CODE_OF_CONDUCT.md"),
+    "Makefile": (_LS_ROW.format("Makefile\n"), "Makefile"),
+    "a path to it": ("cat docs/AUTHORS.txt", "docs/AUTHORS.txt"),
+}
+# A name in a file's name stays one, in capitals too; Claude is a name.
+NAMED_FILES = {
+    "a surname in capitals": (_LS_ROW.format("THORNBURY.pdf\n"), "THORNBURY.pdf", "THORNBURY"),
+    "a name and a kind": (_LS_ROW.format("Margaret Thornbury_resume.md\n"), "Margaret Thornbury_resume.md", "Margaret Thornbury"),
+    "a first name in capitals": ("CLAUDE\nMARGARET THORNBURY", "CLAUDE", "CLAUDE"),
+}
+
+
+@pytest.mark.parametrize("case", PROJECT_FILE_GUESSES)
+def test_a_project_s_conventional_file_is_no_person(rules, case):
+    text, guess = PROJECT_FILE_GUESSES[case]
+    at = text.index(guess)
+    assert values(text, Pipeline(rules, _FakePF([Span(at, at + len(guess), "PERSON", 0.9, "pf-serve")]), pii=True).detect(text)) == []
+
+
+@pytest.mark.parametrize("case", NAMED_FILES)
+def test_a_name_in_a_file_s_name_is_still_masked(rules, case):
+    text, guess, kept = NAMED_FILES[case]
+    at = text.index(guess)
+    assert kept in values(text, Pipeline(rules, _FakePF([Span(at, at + len(guess), "PERSON", 0.9, "pf-serve")]), pii=True).detect(text))
+
+
 def test_no_personal_data_span_runs_into_a_file_name():
     """The model may give a second span (an address) over the file name; trimmed too, it cannot
     merge the name back into `Margaret Thornbury_cover`."""

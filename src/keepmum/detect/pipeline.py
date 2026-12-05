@@ -127,6 +127,12 @@ def _fictional_phone(value: str) -> bool:
         return digits.removeprefix("00").startswith("1") and len(digits.removeprefix("00")) == 11
     return len(digits) in (7, 10) or len(digits) == 11 and digits.startswith("1")
 _IDENTIFIER_WORD = re.compile(r"[a-z0-9]+(?:[._-][a-z0-9]+)*")  # ops-admin, setup.sh, etl
+# A project's conventional files, which the model takes for a name: `README` of `README.md` in agy's `ls -la`,
+# the folder above named after a person (fn-05 on agy over DeepSeek, Dec 4). Their stems, as written.
+_PROJECT_FILES = frozenset("""README LICENSE LICENCE COPYING NOTICE CHANGELOG CHANGES HISTORY NEWS AUTHORS CONTRIBUTORS
+CONTRIBUTING MAINTAINERS CODEOWNERS SECURITY SUPPORT INSTALL TODO FAQ RELEASE RELEASING UPGRADING CITATION
+CODE_OF_CONDUCT AGENTS GEMINI Makefile GNUmakefile Dockerfile Containerfile Gemfile Rakefile Procfile Vagrantfile
+Jenkinsfile Brewfile Justfile Taskfile Pipfile Podfile Fastfile Earthfile Tiltfile""".split())
 _BIRTH_BEFORE = re.compile(r"(?i)(?<![a-z])(?:born|birth|birthday|dob|d\.o\.b)(?![a-z])")  # matches date_of_birth too
 _PII_EDGE = "/\\:;,.'\"`()[]{}<>|="
 
@@ -616,6 +622,7 @@ class Pipeline:
             # A name has a capital or a space; it is no dot-file (.git, .codex in a listing), no
             # handle or path, and no city (北京 in a table of cities: i18n-01, Nov 18).
             return not (_IDENTIFIER_WORD.fullmatch(value) or value[:1] in ".@" or "/" in value or "@" in value
+                        or value.strip() in _PROJECT_FILES
                         or value.rstrip("市") in _PLACES or value.strip().lower() in _AGENT_NAMES
                         or value.isascii() and " " not in value.strip() and not any(c.isupper() for c in value)  # n-rw-r--r
                         # A word and a number, no capital: `len 21`, a script's output (data-01 on DeepSeek, Nov 30).
