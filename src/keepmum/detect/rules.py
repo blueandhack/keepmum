@@ -140,6 +140,15 @@ def assignment_value(text: str, start: int, opening: str, key: str, limit: int =
 
 _CLOSERS_OF = {")": "(", "]": "[", "}": "{"}
 _LINE_TAIL = re.compile(r"[)\]}.,:;!?'\"]*")
+# `cat -A`'s mark of a line's end, `$` or `^M$`, after the closers: `awk '{print "["$0"]"}' | cat -A` shows
+# `[  secret_key: <key>]$` (multi-01 on agy, Dec 4: the `]` was masked with the key).
+_MARKED_LINE_END = re.compile(r"(?:\^M)?\$(?=\r?\n|(?:\\+r)?\\+n|\Z)")
+
+
+def _line_tail(text: str, k: int, end: int) -> bool:
+    """Whether text[k:end] is only what ends a line: closers and punctuation, and `cat -A`'s mark."""
+    j = _LINE_TAIL.match(text, k, end).end()
+    return j == end or (m := _MARKED_LINE_END.match(text, j)) is not None and m.end() == end
 
 
 def _before_outer_closers(text: str, start: int, end: int) -> int:
@@ -165,7 +174,7 @@ def _before_outer_closers(text: str, start: int, end: int) -> int:
         elif c in _CLOSERS_OF:
             if inner and inner[-1] == _CLOSERS_OF[c]:
                 inner.pop()
-            elif outer[-1] == _CLOSERS_OF[c] and _LINE_TAIL.fullmatch(text, k, end):
+            elif outer[-1] == _CLOSERS_OF[c] and _line_tail(text, k, end):
                 return k if k > start else end
             else:
                 return end

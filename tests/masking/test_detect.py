@@ -1089,6 +1089,16 @@ def test_a_closer_of_a_bracket_opened_before_the_name_is_no_part_of_the_value(ru
     assert values(text, Pipeline(rules, None, pii=False).detect(text)) == masked
 
 
+# The same, each line ended by `cat -A`'s mark: `awk '{print NR": ["$0"]"}' | cat -A` showed
+# `2: [  secret_key: <key>]$`, and the `]` went with the key (multi-01 on agy, Dec 4).
+@pytest.mark.parametrize("end", [c[1] for c in CAT_A_ENDS], ids=[c[0] for c in CAT_A_ENDS])
+@pytest.mark.parametrize("opened, closed", [("[", "]"), ("(", ")"), ("{'k': ", "}"), ("((", "))")])
+def test_a_closer_before_cat_a_s_mark_is_no_part_of_the_value(rules, end, opened, closed):
+    mark = end()
+    text = f"1: [stripe:]{mark}2: {opened}  secret_key: {_PW}{closed}{mark}3: [x]{mark}"
+    assert values(text, Pipeline(rules, None, pii=False).detect(text)) == [_PW]
+
+
 # A password with brackets inside goes on after them: it was taken for code (`Kq7v[…]`, a subscript) and never
 # masked (found Dec 4). Code set to a name is a call or subscript to its end, or cut off inside by a space.
 BRACKETED_PASSWORDS = ["Kq7v[X2]mLp9RtW4zB8n", "Kq7v(X2)mLp9RtW4zB8n", "Tr0ub4dor[&]3xZq8vK2", "p(a)ssw0rd!Zq8vK2pL",
