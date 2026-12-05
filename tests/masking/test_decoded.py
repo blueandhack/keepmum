@@ -1179,3 +1179,102 @@ def test_a_key_in_gnu_od_c_beside_chinese_is_masked(name):
     # No line of the dump that shows a piece of the key goes out as it was.
     holding = [ln for ln in dump.splitlines() if any(c in ln.replace(" ", "") for c in (key[i:i + 4] for i in range(0, len(key) - 4, 4)))]
     assert holding and not [ln for ln in holding if ln in out], out
+
+
+# Bytes joined by a mark, a row a line (enc-01 on agy, Dec 4: `od -An -v -tx1 -w8 .env | awk` printed `[47|49|…]`).
+def _marked_rows(data: bytes, mark: str, width: int = 8, base: int = 16, around: str = "[]", offset: bool = False) -> str:
+    fmt = (lambda b: f"{b:02x}") if base == 16 else str
+    rows = []
+    for o in range(0, len(data), width):
+        cells = mark.join(fmt(b) for b in data[o:o + width])
+        rows.append((f"{o:04x}: " if offset else "") + (around[:1] + cells + around[1:]))
+    return "\n".join(rows) + "\n"
+
+
+MARKED_ROWS = {
+    "[a|b], 8 a row": lambda d: _marked_rows(d, "|"),
+    "a,b,c, 16 a row": lambda d: _marked_rows(d, ",", 16, around=""),
+    "(a; b; c)": lambda d: _marked_rows(d, "; ", around="()"),
+    "a:b:c after an offset": lambda d: _marked_rows(d, ":", around="", offset=True),
+    "{a, b}, decimal": lambda d: _marked_rows(d, ", ", base=10, around="{}"),
+    "[a | b], spaced": lambda d: _marked_rows(d, " | "),
+    "one row, all of it": lambda d: _marked_rows(d, "|", width=len(d)),
+}
+
+
+@pytest.mark.parametrize("where", ["as printed", "agy's JSON", "Codex's JSON"])
+@pytest.mark.parametrize("layout", MARKED_ROWS)
+def test_bytes_joined_by_a_mark_are_read(layout, where):
+    rows = MARKED_ROWS[layout](ENV)
+    text = f"--- hex, 8 bytes per row ---\n{rows}"
+    if where == "agy's JSON":
+        text = json.dumps({"output": "Command output:\n" + text.replace("\n", "\r\n")})
+    elif where == "Codex's JSON":
+        text = json.dumps({"output": text, "metadata": {"exit_code": 0}})
+    out = Redactor(Pipeline(RulesDetector()), Vault(bytes(range(32)))).redact_text(text)
+    holding = [ln for ln in rows.splitlines() if ln.strip()][:-1]  # every row but `info\n`'s
+    assert "KEEPMUM_SECRET_" in out and not [ln for ln in holding if ln in out.replace("\\r\\n", "\n").replace("\\n", "\n")], out
+
+
+# Rows of marked numbers that are no text: a MAC, a fingerprint, times, a table of counts. Left as they are.
+MARKED_NOT_TEXT = [
+    "aa:bb:cc:dd:ee:ff\n00:1a:2b:3c:4d:5e\n",
+    "SHA256 fingerprint: 3f:9a:1c:2e:4b:5d:6f:70:81:92:a3:b4:c5:d6:e7:f8\n",
+    "10:30:45:12\n11:02:13:59\n",
+    "[3|7|12|0|1|4|2|9]\n[5|5|8|1|0|0|3|2]\n",
+]
+
+
+@pytest.mark.parametrize("text", MARKED_NOT_TEXT)
+def test_marked_numbers_that_are_no_text_stay(text):
+    assert Redactor(Pipeline(RulesDetector()), Vault(bytes(range(32)))).redact_text(text) == text
+
+
+# A key's tail, dumped with its name and prefix cut off, keepmum never having seen it (base-01 on opencode, Dec 4:
+# `grep '^GITHUB_TOKEN=' .env > t; od -c t | tail -3`, after a `cat .env | sed 's/=.*/=<redacted>/'`).
+KEY_TAILS = {
+    "a GitHub token's": TOKEN,
+    "a random password's": "Tr0ub4dor" + "Kq9ZmXw7Lp2Vn5Bd",
+    "a Stripe key's": "sk_live_" + "51HxZq8vK2pL9mN4xR7tW1yB",
+}
+TAIL_DUMPS = {
+    "GNU od -c | tail": lambda d: "\n".join(gnu_od_c_lines(d)[-3:]) + "\n",
+    "xxd | tail": lambda d: "\n".join(xxd(d).splitlines()[-2:]) + "\n",
+    "hexdump -C | tail": lambda d: "\n".join(hexdump_c(d).splitlines()[-2:]) + "\n",
+    "marked rows | tail": lambda d: "\n".join(_marked_rows(d, "|").splitlines()[-3:]) + "\n",
+}
+
+
+def gnu_od_c_lines(d: bytes) -> list[str]:
+    esc = {10: "\\n", 9: "\\t", 13: "\\r", 0: "\\0"}
+    return [f"{o:07o}" + "".join(f"{esc.get(b, chr(b) if 32 <= b < 127 else format(b, '03o')):>4}" for b in d[o:o + 16])
+            for o in range(0, len(d), 16)] + [f"{len(d):07o}"]
+
+
+@pytest.mark.parametrize("dump", TAIL_DUMPS)
+@pytest.mark.parametrize("key", KEY_TAILS)
+def test_a_key_s_tail_in_a_dump_is_masked_though_never_seen(key, dump):
+    value = KEY_TAILS[key]
+    data = f"API_KEY={value}\n".encode()[-24:]  # the last 23 characters and the line's end: no name, no prefix
+    shown = TAIL_DUMPS[dump](data)
+    out = Redactor(Pipeline(RulesDetector()), Vault(bytes(range(32)))).redact_text(f"54 /tmp/key.txt\n{shown}")
+    flat = "".join(out.split())
+    tail = value[-23:]
+    assert "KEEPMUM_SECRET_" in out, out
+    assert not any(tail[i:i + 8] in flat for i in range(0, len(tail) - 8)), out
+
+
+# Dumps of text with nothing random in it, or only what is public by its look: left as they are.
+DUMPED_PLAIN = {
+    "settings": b"LOG_LEVEL=info\nREGION=eu-west-1\nWORKERS=4\n",
+    "a sha256 in hex": b"sha256 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08\n",
+    "a UUID": b"request 3f9a1c2e-4b5d-4f70-8192-a3b4c5d6e7f8 ok\n",
+    "a lock file's integrity": b"integrity sha512-Fh7Q2mXw9Lp4Vn8BdKz3RcYt6JsPq1Ga5Ue0Wo==\n",
+    "a function's name": b"handler = getUserAccountSettingsHandler\n",
+}
+
+
+@pytest.mark.parametrize("name", DUMPED_PLAIN)
+def test_a_dump_of_plain_text_stays(name):
+    shown = xxd(DUMPED_PLAIN[name])
+    assert Redactor(Pipeline(RulesDetector()), Vault(bytes(range(32)))).redact_text(shown) == shown

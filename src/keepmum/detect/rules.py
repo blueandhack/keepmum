@@ -1466,7 +1466,8 @@ class RulesDetector:
             spans.extend(self._iban_spans(text))
         return self.allowlist.filter(text, spans) if allowlist else spans
 
-    def _entropy_spans(self, text: str) -> list[Span]:
+    def _entropy_spans(self, text: str, min_len: int | None = None) -> list[Span]:
+        """High-entropy runs (the [entropy] settings); min_len: a shorter least length than theirs."""
         e = self.entropy
         out = []
         public = [m.span() for m in _PUBLIC_PEM.finditer(text)] if "-----BEGIN" in text else []
@@ -1478,7 +1479,7 @@ class RulesDetector:
                 continue
             value = m.group().strip("=-_")
             n = len(value)
-            if n < e["min_len"] or n > e["max_len"]:
+            if n < (min_len or e["min_len"]) or n > e["max_len"]:
                 continue
             if _HEX.fullmatch(value) or _UUID.search(value) or _DIGEST_PREFIX.match(value):
                 continue

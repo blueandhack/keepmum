@@ -38,6 +38,20 @@ PASSES = (
 )
 
 
+DUMPED_KEY_MIN = 16  # characters of a random run in a dump's decoded text that make it a key's
+
+
+def _dumped_keys(rules, decoded: str) -> list:
+    """The random runs in a dump's decoded text that no rule names: a key's tail. `grep '^GITHUB_TOKEN=' .env
+    > t; od -c t | tail -3` showed the token's last 21 characters, its name and prefix cut off, after a `cat`
+    that hid every value (base-01 on opencode, Dec 4): keepmum had never seen the token, and nothing named it.
+    The entropy rule's own tests (no hex, no UUID, no digest's label, three kinds of character below 32), from 16
+    characters: a dump's text is what a file holds, and a run that random in it is a secret's."""
+    if not getattr(rules, "entropy", {}).get("enabled", False) or not hasattr(rules, "_entropy_spans"):
+        return []
+    return rules._entropy_spans(decoded, DUMPED_KEY_MIN)
+
+
 class Passes:
     def _known(self, scan: Scan, spans: list[Span]) -> list[Span]:
         """Each value masked before, where the text shows it: as written, or escaped (`cat -A`,
@@ -103,6 +117,9 @@ class Passes:
                       and len(v := text[s.start:s.end].strip()) >= MIN_KNOWN and v in decoded]
             if not kinds and self._holds_a_piece(decoded):
                 kinds = ["SECRET"]
+            if not kinds and (keys := _dumped_keys(rules, decoded)):
+                kinds = ["SECRET"]
+                inside += keys
             if kinds:
                 kind = min(kinds, key=PRIORITY.__getitem__)
                 out += [Span(a, b, kind, 0.9, "decoded") for a, b in view_lines(text, start, end)]

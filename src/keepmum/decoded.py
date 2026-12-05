@@ -293,10 +293,20 @@ def _od_c_fields(line: str, rest: str, bare: bool) -> bytes | None:
 _ROW_FIELDS = re.compile(r"[ \t]*(?:([0-9A-Fa-f]{4,16}):?[ \t]+)?((?:[0-9A-Fa-f]{1,3}[ \t]+){3,}[0-9A-Fa-f]{1,3})(?=[ \t]|$)")
 
 
+# A row of bytes joined by a mark, not spaces, in brackets or none: `od -An -tx1 -w8 | awk` printed `.env` as
+# `[47|49|54|48|55|42|5f|54]`, a row a line, and the token went out so (enc-01 on agy, Dec 4). One mark
+# throughout the row; an offset before it maybe.
+_DELIMITED_ROW = re.compile(r"[ \t]*(?:[0-9A-Fa-f]{4,16}:?[ \t]+)?[\[({<]?[ \t]*"
+                            r"((?:[0-9A-Fa-f]{1,3}[ \t]*(?P<mark>[|,;:])[ \t]*)(?:[0-9A-Fa-f]{1,3}[ \t]*(?P=mark)[ \t]*){2,}"
+                            r"[0-9A-Fa-f]{1,3})[ \t]*(?P=mark)?[ \t]*[\])}>]?[ \t]*")
+
+
 def _byte_row(line: str) -> tuple[list[str], str | None] | None:
     """(the byte fields, the text column or None) of a dump line in any layout (_ROW_FIELDS), or None."""
     m = _ROW_FIELDS.match(line)
     if not m:
+        if (d := _DELIMITED_ROW.fullmatch(line.rstrip("\r"))) is not None:
+            return [f.strip() for f in d.group(1).split(d.group("mark"))], None
         return None
     rest = line[m.end():].strip()
     if not rest:
