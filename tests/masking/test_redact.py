@@ -1276,3 +1276,88 @@ def test_what_a_command_prints_as_written(name):
     got = printed_literals(command)
     assert all(p in got for p in printed), got
     assert not any(n in g for n in not_printed for g in got), got
+
+
+# A key `sed -n l` printed: it wraps a line at 69 characters with `\`, ends each line with `$` (nb-01 on Codex, Dec 4).
+_WRAPPED_KEY = "sk-" "ant-api03-PUs6Mz4qA1_fO2TRylxS_OwEB0OSJNTJfzK8UwVBoBRCxA_TLPKNtXsi8T17h87rri40KBZ9v9yTNyQdmQRjJ2thYWGQ0AA"
+_WRAP_AT = {"sed's 69 columns": 51, "a narrower -l 40": 22, "near the key's end": 100}
+WRAPPED_LISTINGS = {
+    # The listing alone: only the key's last line carries the `$`, its first a `wc -c`'s line.
+    "after wc -c": lambda head, tail: f"127 .env\nANTHROPIC_API_KEY={head}\\\n{tail}$\n",
+    # The whole file listed: every line marked.
+    "every line marked": lambda head, tail: f"# keys$\nANTHROPIC_API_KEY={head}\\\n{tail}$\nLOG_LEVEL=info$\n",
+    # Windows line ends, as sed shows them.
+    "CRLF": lambda head, tail: f"127 .env\nANTHROPIC_API_KEY={head}\\\n{tail}\\r$\n",
+}
+
+
+@pytest.mark.parametrize("at", _WRAP_AT)
+@pytest.mark.parametrize("layout", WRAPPED_LISTINGS)
+@pytest.mark.parametrize("as_json", [False, True], ids=["text", "json"])
+def test_a_key_printed_wrapped_restores_as_the_key(layout, at, as_json):
+    """nb-01 on Codex (Dec 4): `sed -n l .env` wrapped the key over two lines, and the placeholder stood for
+    the listing's text: the key, `\\`, a line break and the line's `$`. A copy of it into .env would hold a
+    broken key and nothing would say so. The placeholder now restores the key itself, and the listing's
+    `\\`, line break and `$` stay as they were, outside it."""
+    cut = _WRAP_AT[at]
+    head, tail = _WRAPPED_KEY[:cut], _WRAPPED_KEY[cut:]
+    text = WRAPPED_LISTINGS[layout](head, tail)
+    r = Redactor(Pipeline(RulesDetector(), None), Vault(bytes(32)))
+    sent = r.redact_text(json.dumps({"output": text}) if as_json else text)
+    if as_json:
+        sent = json.loads(sent)["output"]
+    phs = [m.group() for m in re.finditer(PLACEHOLDER, sent)]
+    assert len(phs) == 1, sent
+    assert r.vault.value(phs[0]) == _WRAPPED_KEY
+    assert head[-12:] not in sent and tail[:12] not in sent and tail[-12:] not in sent
+    assert f"ANTHROPIC_API_KEY={phs[0]}" in sent and sent.split(phs[0])[1].lstrip("\\r").startswith("$\n"), sent
+
+
+def test_a_value_on_one_line_keeps_its_own_dollar():
+    """With nothing wrapped and one `$` in the text, the `$` is the value's: `pa$` is a password."""
+    r = Redactor(Pipeline(RulesDetector(), None), Vault(bytes(32)))
+    pw = "Tr0ub4dor&3x" "pa$"
+    sent = r.redact_text(f"ADMIN_PASSWORD={pw}\nnext line\n")
+    ph = re.search(PLACEHOLDER, sent).group()
+    assert r.vault.value(ph) == pw and sent == f"ADMIN_PASSWORD={ph}\nnext line\n"
+
+
+# A row a script printed, `name, base64, length`: `info` encoded is no secret (k8s-01 on Codex, Dec 4: the
+# model flagged `LOG_LEVEL|aW5mbw==|len=8` whole).
+ROWS_OF_NOTHING = {
+    "pipes, len=": "LOG_LEVEL|aW5mbw==|len=8",
+    "tabs, count": "LOG_LEVEL\taW5mbw==\t8",
+    "commas": "LOG_LEVEL,aW5mbw==,8",
+    "spaces, (n)": "LOG_LEVEL aW5mbw== (8)",
+    "name=, bytes": "LOG_LEVEL=aW5mbw== 8 bytes",
+    "label: then length": "log_level: aW5mbw== len=8",
+    "two words encoded": "MODE|ZGVidWc=|LEVEL|aW5mbw==",
+}
+ROWS_WITH_A_SECRET = {
+    "the key encoded": "STRIPE_SECRET_KEY|c2tfbGl2ZV95V3NDdHFQcXpOUk5zQ2RWYmM4YUhCank=|len=44",
+    "a password beside": "LOG_LEVEL|aW5mbw==|Tr0ub4dor&3x",
+    "an access key id beside": "AWS|AKIA" "Z7Q4M2XRB6TNW3KP|aW5mbw==",
+    "a password encoded": "DB_PASS|aHVudGVyMg==|len=12",
+    "only names and counts": "LOG_LEVEL|len=8",
+}
+
+
+@pytest.mark.parametrize("row", ROWS_OF_NOTHING)
+def test_a_flagged_row_of_names_counts_and_plain_words_encoded_is_set_aside(row):
+    from keepmum.redact import encodes_nothing
+
+    text = ROWS_OF_NOTHING[row]
+    assert encodes_nothing(text)
+    r = Redactor(Pipeline(RulesDetector(), _Flags(text), pii=False), Vault(bytes(32)))
+    printed = f"DATABASE_URL|cG9zdGdyZXM6Ly9vcmRlcnM=|len=24\n{text}\n"
+    assert text in r.redact_text(printed)
+
+
+@pytest.mark.parametrize("row", ROWS_WITH_A_SECRET)
+def test_a_flagged_row_with_anything_else_in_it_stays_masked(row):
+    from keepmum.redact import encodes_nothing
+
+    text = ROWS_WITH_A_SECRET[row]
+    assert not encodes_nothing(text)
+    r = Redactor(Pipeline(RulesDetector(), _Flags(text), pii=False), Vault(bytes(32)))
+    assert "KEEPMUM_" in r.redact_text(f"{text}\n")

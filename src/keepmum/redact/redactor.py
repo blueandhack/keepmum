@@ -9,7 +9,7 @@ import threading
 from collections import Counter, OrderedDict
 
 from ..detect import Span
-from ..detect.merge import merge, narrow
+from ..detect.merge import merge, narrow, unwrapped
 from ..encode import json_strings
 from ..vault import PLACEHOLDER, Vault
 from .guesses import Guesses, _decodes_into
@@ -352,6 +352,9 @@ class Redactor(Passes, Guesses, Requests):
                     value = json.loads(f'"{value}"')
                 except ValueError:
                     pass
+            # A value `sed -n l` printed wrapped is the value joined: its placeholder restores the key, not the
+            # listing's `\` and line break (nb-01 on Codex, Dec 4: a copy into .env would hold both).
+            value = unwrapped(value)
             out.append(self.vault.placeholder(s.type, value, s.source.split("|"), self._origin))
             self.counts[s.type] += 1
             pos = s.end

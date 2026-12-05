@@ -51,6 +51,16 @@ def narrow(spans: list[Span], text: str) -> list[Span]:
 # `cat -A`'s (and `cat -e`'s, `sed -n l`'s) mark at a line's end: `$`, after `^M` where the line ended \r\n.
 # Its line ends as text does, or as JSON writes it (`\\r\\n`, at any depth).
 _MARKED_END = re.compile(r"\$(?=\r?\n|(?:\\+r)?\\+n|$)")
+# A CR as `cat -A` shows it (`^M`), or `sed -n l` (`\r`, in JSON text `\\r`), just before a line's mark.
+_CR_SHOWN = re.compile(r"(?:\^M|(?<!\\)\\{1,2}r)$")
+# Where `sed -n l` (or a shell's continuation) wrapped a line: `\` at its end, as text writes it or JSON does
+# (`\\` and `\n`). Nothing of the value's: the value reads joined across it.
+WRAP = re.compile("|".join(re.escape(w) for w in ("\\\r\n", "\\\n", "\\\\\\r\\n", "\\\\\\n")))
+
+
+def unwrapped(value: str) -> str:
+    """value as it reads, the lines `sed -n l` wrapped inside it joined again."""
+    return WRAP.sub("", value) if "\\" in value else value
 
 
 def _line_end_marks(spans: list[Span], text: str) -> list[Span]:
@@ -59,15 +69,18 @@ def _line_end_marks(spans: list[Span], text: str) -> list[Span]:
     `^M$` (crypto-01 on agy, Dec 4): masked with the mark, the value restored wrong and the line's end was
     hidden. A value's own `$` before the mark stays (`pa$$$`: only the last is the line's)."""
     ends = {m.start() for m in _MARKED_END.finditer(text)}
-    if len(ends) < 2:
+    if not ends:
         return spans
+    # One mark is enough after a line `sed -n l` wrapped inside the span: it ends every line it prints with `$`,
+    # or `\` where it wraps one (a key printed so, its first line a `wc -c`'s: nb-01 on Codex, Dec 4).
+    wrapped = len(ends) < 2
     out = []
     for s in spans:
         b = s.end
-        if b - 1 in ends:
+        if b - 1 in ends and (not wrapped or WRAP.search(text, s.start, b - 1)):
             b -= 1
-            if text[b - 2:b] == "^M":
-                b -= 2
+            if m := _CR_SHOWN.search(text, s.start, b):  # the line's CR before it, as cat -A or sed -n l shows one
+                b = m.start()
         out.append(Span(s.start, b, s.type, s.confidence, s.source) if s.start < b < s.end else s)
     return out
 
