@@ -855,6 +855,11 @@ NUMBERINGS = {
     "i) c": (lambda i, v: f"{i}) {v}", " "),
     "a tab": (lambda i, v: f"{i}\t{v}", "  "),
     "counted from 1": (lambda i, v: f"{i + 1}:{v}", " "),
+    # A label on each, a byte a line through `od -w1 | nl | awk` (enc-01 on opencode, Dec 4).
+    "off=%02d byte=%s": (lambda i, v: f"off={i:02d} byte={v}", " "),
+    "pos=i, val=c": (lambda i, v: f"pos={i}, val={v}", "; "),
+    "index: i value: c": (lambda i, v: f"index: {i} value: {v}", " | "),
+    "[i] hex=c": (lambda i, v: f"[{i}] hex={v}", " "),
 }
 # What each element is: a character of the base64, a byte in any base, a character of the text itself.
 _B64 = base64.b64encode(ENV).decode()

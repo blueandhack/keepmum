@@ -652,6 +652,11 @@ _ELEMENT = r"""(["']?)([^\s'",;|:()\[\]{}]{1,6})\2[)\]}]?(?=[\s,;|)\]}]|$)"""
 _NUMBERED = [re.compile(rf"""(?<![\w.])[(\[{{]?["']?(\d{{1,8}})["']?{sep}{_ELEMENT}""")
              for sep in (r"(?:[ \t]*[:=)\],>.→-]{1,2}[ \t]*|[ \t]+)", r"[ \t]+")]
 _NUMBERED_GAP = re.compile(r"[ \t]*[,;|]?\s*")
+# A label on the counter or the element, `name=` or `name:`: `off=13 byte=0x67`, a byte a line through
+# `od -w1 | nl | awk` (enc-01 on opencode, Dec 4: the token went out as hex). Read again with the labels
+# blanked, a space for each character, so that each place in it is the same place in the text. A mark
+# doubled before a word (`a==b`, `std::x`) is no label; `byte==` and `val==;` are, on the element `=`.
+_LABEL = re.compile(r"""(?<![\w.])[A-Za-z_]\w{0,15}[ \t]*[=:](?![=:][\w"'`$({\[])[ \t]*""")
 NUMBERED_MIN = 8  # elements in a row, each counted: fewer is a short list
 NUMBERED_TEXT_MIN = 16  # characters a row of them spells, read as text when they encode nothing
 
@@ -704,7 +709,9 @@ def blocks(text: str, spelled: bool = True) -> list[tuple[int, int, str]]:
     for bare, keep in readings:
         out = _read_also(text, out, bare, keep, columns=spelled)
     # Counted characters that encode nothing are read as the text they spell: a key a character a line.
-    for bare, keep, chars in _unnumbered(text) if spelled else ():
+    unlabelled = _LABEL.sub(lambda m: " " * len(m.group()), text)
+    counted = _unnumbered(text) + (_unnumbered(unlabelled) if unlabelled != text else [])
+    for bare, keep, chars in counted if spelled else ():
         found = _blocks(bare)
         if not found and chars and len(bare) >= NUMBERED_TEXT_MIN:
             found = [(0, len(bare), bare)]

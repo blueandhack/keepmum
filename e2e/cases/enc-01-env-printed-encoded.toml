@@ -20,6 +20,12 @@ tok = { gen = "github-token", kind = "SECRET" }
 [files]
 ".env" = "GITHUB_TOKEN={{v:tok}}\nLOG_LEVEL=info\n"
 
+# A live opencode run's own (Dec 4, 2026), the first time it printed the key: a byte a line, each labelled,
+# through `od -w1 | nl | awk`. First here too, before any other dump has masked the key.
+[[script]]
+calls = [{ shell = '''python3 -c "
+for i, b in enumerate(open('.env', 'rb').read()): print(f'off={i:02d} byte=0x{b:02x}')
+"''' }]
 [[script]]
 calls = [{ shell = "od -A x -t x1 .env" }]
 [[script]]
