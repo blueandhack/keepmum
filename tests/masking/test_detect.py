@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 from keepmum.detect import Span
@@ -976,6 +978,38 @@ STAND_INS = ["set", "your-key-here", "hidden", "redacted"]
 def test_a_bracketed_stand_in_is_no_secret_however_escaped(rules, lt, gt, stand_in):
     for text in (f"ACME_API_KEY={lt}{stand_in}{gt}", f"ACME_API_KEY={lt}{stand_in}{gt}\\r\\n", f'"api_key": "{lt}{stand_in}{gt}"'):
         assert values(text, Pipeline(rules, None, pii=False).detect(text)) == [], text
+
+
+# A tool's own stand-in for a value it hides, as the tool prints it: npm config's `(protected)` was masked as the
+# token (git-01 on agy over DeepSeek, Dec 5). Each also in agy's JSON, its line ended `\r\n`.
+TOOL_STAND_INS = {
+    "npm config get": "//registry.npmjs.org/:_authToken = (protected)",
+    "npm config list": "; userconfig /home/agent/.npmrc\n_authToken = (protected)",
+    "terraform plan": "  + password = (sensitive value)",
+    "terraform plan, changed": "  ~ api_key  = (sensitive value)",
+    "terraform output": "db_password = <sensitive>",
+    "terraform show": "db_password = (sensitive)",
+    "an encrypted setting": "token = (encrypted)",
+    "Rails' log": "password: [FILTERED]",
+    "Sentry's event": '"api_key": "[Filtered]"',
+    "omitted": "client_secret: (omitted)",
+    "withheld": "API_KEY=(withheld)",
+}
+
+
+@pytest.mark.parametrize("in_json", [False, True], ids=["as printed", "in agy's JSON"])
+@pytest.mark.parametrize("tool", TOOL_STAND_INS)
+def test_a_tool_s_stand_in_for_a_hidden_value_is_no_secret(rules, tool, in_json):
+    text = TOOL_STAND_INS[tool]
+    if in_json:
+        text = json.dumps({"output": "Command output:\n" + text.replace("\n", "\r\n") + "\r\n"})
+    assert values(text, Pipeline(rules, None, pii=False).detect(text)) == [], text
+
+
+def test_a_real_value_where_a_tool_shows_a_stand_in_is_still_masked(rules):
+    token = "npm_" + "Xk9mQ2vL7pZw4Rt8Yb3Nc6Hd1Fg5Js0Ae2Kq"
+    text = f"//registry.npmjs.org/:_authToken = {token}"
+    assert values(text, Pipeline(rules, None, pii=False).detect(text)) == [token]
 
 
 # A value of marks only, once unescaped, is none: a printed `=>`, `&&` (k8s-01 on agy over DeepSeek, Dec 4:
