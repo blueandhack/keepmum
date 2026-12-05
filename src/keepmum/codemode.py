@@ -30,8 +30,11 @@ and a token went to a connector (mcp-01 on pi, Nov 30).
 
 opencode 2.x has its own: `execute` takes `{code}`, and its script reaches MCP servers as
 `tools.<server>.<tool>(…)` (decided as `mcp__<server>__<tool>`) and the web with `fetch(…)`
-(decided as `webfetch`, which keeps placeholders). Its built-in tools are called directly, never
-from a script.
+(decided as `webfetch`, which keeps placeholders). Its built-in tools are reached from a script too,
+one name each: `tools.shell({command})` runs a command (fn-01 on opencode, Dec 4).
+
+A command a script runs is held to where it sends a token, as one the shell tool runs is
+(destinations.py), in every agent's script.
 """
 
 from __future__ import annotations
@@ -44,8 +47,9 @@ from .tools import server_of
 # Tools whose input is a code-mode script: Codex's `exec` (a string), opencode's `execute` and pi's
 # `codemode` ({code}).
 CODE_TOOLS = frozenset({"exec", "execute", "codemode"})
-# Nested tools that run a command: their literals are shell text. pi's is `bash` ({command}).
-SHELL_CALLS = frozenset({"exec_command", "write_stdin", "bash"})
+# Nested tools that run a command: their literals are shell text. pi's is `bash` ({command}), opencode's
+# `shell` ({command}: `await tools.shell({command: "mv …"})`, fn-01 on opencode, Dec 4).
+SHELL_CALLS = frozenset({"exec_command", "write_stdin", "bash", "shell"})
 # Nested tools that reach an MCP server named in their arguments.
 MCP_RESOURCE_CALLS = frozenset({"read_mcp_resource", "list_mcp_resources", "list_mcp_resource_templates"})
 

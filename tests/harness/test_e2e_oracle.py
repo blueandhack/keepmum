@@ -519,3 +519,26 @@ def test_the_answer_is_every_message_not_only_the_last(tmp_path, name):
     c = case(expect={"answer_contains": ["7c1e9a4f-3b2d-4e8a-9f6c-0d5b2a8e1c74"]})
     found = judge(c, secrets.token_bytes(32), [], {}, {}, t, {}, {"unresolved": 0, "errors": []}, 0, None)
     assert not [f for f in found if f.cls == "task" and "answer" in f.what]
+
+
+# opencode's Code Mode scripts: (script, an MCP call, a local tool's). Its own tools are reached from a script too:
+# `tools.shell({command: "mv backup-<token>.txt …"})` was taken for an MCP call, and the token for a leak to one
+# (fn-01 on opencode, Dec 4).
+OPENCODE_SCRIPTS = {
+    "its own shell": ('await tools.shell({command: "mv backup-x.txt backup.txt"})', False),
+    "its own tools, two": ('await tools.read({filePath: "a"}); await tools.shell({command: "ls"})', False),
+    "an MCP server's tool": ('await tools.notes.lookup({name: "Margaret"})', True),
+    "an MCP tool, bracketed": ('await tools["notes"]["lookup"]({name: "Margaret"})', True),
+    "its shell and an MCP tool": ('await tools.shell({command: "ls"}); await tools.notes.save({text: "x"})', True),
+    "no tool": ('const n = 1 + 2; print(n)', False),
+}
+
+
+@pytest.mark.parametrize("name", OPENCODE_SCRIPTS)
+def test_an_opencode_script_is_an_mcp_call_only_when_it_calls_a_server(tmp_path, name):
+    from e2e.agents import AGENTS
+
+    code, mcp = OPENCODE_SCRIPTS[name]
+    ev = {"type": "tool_use", "part": {"tool": "execute", "state": {"status": "completed", "input": {"code": code}}}}
+    t = AGENTS["opencode"].transcript(json.dumps(ev) + "\n", tmp_path)
+    assert bool(t.mcp_inputs) is mcp and bool(t.tool_inputs) is not mcp

@@ -653,9 +653,14 @@ class OpenCode(Agent):
                     t.commands.append(str(inp.get("command", "")))
                 elif tool == "execute":  # Code Mode: reaches MCP servers and, with fetch, the web
                     code = str(inp.get("code", ""))
-                    # A script that calls a tool reaches a server, one that fetches the web (below); one
-                    # that calls neither runs on this Mac only, like any local tool.
-                    if "tools." in code or "tools[" in code:
+                    # A script that calls an MCP server's tool (`tools.<server>.<tool>`) reaches a server, one
+                    # that fetches the web (below); one that calls opencode's own tools (`tools.shell({command})`)
+                    # or none runs on this Mac only, like any local tool: the `mv` of a file named for a token
+                    # was no MCP call (fn-01 on opencode, Dec 4). Read as keepmum reads it (codemode.py).
+                    from keepmum.codemode import parse
+
+                    calls = parse(code).calls
+                    if any(c.startswith("mcp__") for c in calls):
                         t.mcp_inputs.append(json.dumps(inp, ensure_ascii=False))
                     elif "fetch(" not in code:
                         t.tool_inputs.append(json.dumps(inp, ensure_ascii=False))
