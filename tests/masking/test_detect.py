@@ -690,6 +690,15 @@ AGENT_IDS = {
     "OpenAI thread": "thread_abc123XyZ789QwErTyUi",
     "OpenAI run": "run_Kq7vB2xLm9PzR4tWcN8yHd3s",
     "OpenAI file": "file-BK7bzQj3FfZFXr7DbL6xJwfo",
+    # GitHub's GraphQL node ids, in every reply of its API (deploy-01 on opencode over DeepSeek, Dec 5: a release's
+    # `"node_id": "RE_kwDODH7Rn84IU4-L"`, masked as a secret).
+    "GitHub release": "RE_kwDODH7Rn84IU4-L",
+    "GitHub user": "U_kgDOBc9Lpw",
+    "GitHub repository": "R_kgDOH2xKpQ",
+    "GitHub pull request": "PR_kwDOAHz1OX5Xq2Vb",
+    "GitHub issue": "I_kwDOAHz1OM5mVnQx",
+    "GitHub release asset": "RA_kwDODH7Rn84Hc2xm",
+    "GitHub commit": "C_kwDOAHz1OdoAKDdhYmM1ZGVm",
 }
 ID_WRITTEN = {
     "prose": lambda v: f"Image job {v} started in the background.",
@@ -707,8 +716,30 @@ def test_an_agents_or_an_apis_object_id_is_no_secret(rules, name, form):
         assert values(text, Pipeline(rules, _FakePF(_guess(text, piece)), pii=False).detect(text)) == [], piece
 
 
+# GitHub's node ids before 2021, base64 of a number, a type and its id (`04:User583231`), still in its replies.
+LEGACY_NODE_IDS = ["MDQ6VXNlcjU4MzIzMQ==", "MDc6UmVsZWFzZTE=", "MDEwOlJlcG9zaXRvcnkxMjk2MjY5", "MDExOlB1bGxSZXF1ZXN0MTIzNDU2Nzg5"]
+
+
+@pytest.mark.parametrize("form", ID_WRITTEN)
+@pytest.mark.parametrize("value", LEGACY_NODE_IDS)
+def test_a_github_node_id_of_the_old_form_is_no_secret(rules, value, form):
+    text = ID_WRITTEN[form](value)
+    assert values(text, Pipeline(rules, _FakePF(_guess(text, value)), pii=False).detect(text)) == []
+
+
+def test_a_github_api_reply_s_node_ids_are_no_secret_to_any_guess(rules):
+    """The release deploy-01 fetched, as opencode's tool output carried it: neither the model nor entropy masks its ids."""
+    release = {"url": "https://api.github.com/repos/superfly/flyctl/releases/1", "node_id": "RE_kwDODH7Rn84IU4-L",
+               "author": {"login": "octocat", "node_id": "MDQ6VXNlcjU4MzIzMQ=="}, "tag_name": "1.5",
+               "target_commitish": "master", "commit": {"node_id": "C_kwDOAHz1OdoAKDdhYmM1ZGVm"}}
+    text = json.dumps({"output": json.dumps(release)})
+    guesses = [g for v in ("RE_kwDODH7Rn84IU4-L", "MDQ6VXNlcjU4MzIzMQ==", "C_kwDOAHz1OdoAKDdhYmM1ZGVm") for g in _guess(text, v)]
+    assert values(text, Pipeline(rules, _FakePF(guesses), pii=False).detect(text)) == []
+
+
 # Keys of formats no rule knows, in the same shapes: still guesses, still masked.
 NOT_IDS = {
+    "base64 that is no node id": "MDk" + "Xk9mQ2vL7pZwR4tYcN8bHd3sF6gJ1aE5",
     "a key with a noun-like prefix": "pplx-" + "Xk9mQ2vL7pZwR4tYcN8bHd3sF6gJ1aE5uI0oKqWxVzMnB",
     "a session's token": "sess-" + "Xk9mQ2vL7pZwR4tYcN8bHd3sF6gJ1aE5",
     "a session in opencode's shape": "session_" + "237ab5438001fS6zfNcrH7q8Hh",

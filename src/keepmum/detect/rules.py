@@ -466,7 +466,12 @@ _OBJECT_ID = re.compile(r"(?:ord|cus|ch|pi|pm|in|il|ii|sub|si|prod|price|evt|req
                         r"|(?!(?:sk|pk|rk|key|keys|tok|token|secret|pass|pwd|auth|api|apikey|access|bearer|cred|sess|session)_)"
                         r"[a-z]{2,12}_[0-9a-f]{12}[0-9A-Za-z]{14}"
                         # agy's background task: its conversation's id, then the task's number (be-01, Dec 4)
-                        r"|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/(?:task|job|run|step)-\d{1,6}")
+                        r"|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/(?:task|job|run|step)-\d{1,6}"
+                        # GitHub's GraphQL node ids, in every reply of its API: a type's prefix, then MessagePack in
+                        # base64 (`RE_kwDODH7Rn84IU4-L`, a release: deploy-01 on opencode over DeepSeek, Dec 5)
+                        r"|[A-Z]{1,4}_k[gw]D[A-Za-z0-9_-]{4,48}")
+# GitHub's node ids before 2021, still in its replies: base64 of `04:User583231`, a number, a type, its id.
+_LEGACY_NODE_ID = re.compile(r"0\d{1,2}:[A-Z][A-Za-z]{1,40}\d{1,20}")
 # An environment variable that names a terminal's or an agent's session, not a login: TERM_SESSION_ID
 # (macOS Terminal), XDG_SESSION_ID, CODEX_SESSION_ID (fe-01 on DeepSeek, Nov 30: `env` of a command
 # Codex ran). A bare SESSION_ID, or a cookie (`sessionid=`), is still masked.
@@ -629,7 +634,20 @@ def in_pattern(text: str, start: int, end: int) -> bool:
 
 
 def is_object_id(value: str) -> bool:
-    return bool(_OBJECT_ID.fullmatch(value))
+    return bool(_OBJECT_ID.fullmatch(value)) or _legacy_node_id(value)
+
+
+def _legacy_node_id(value: str) -> bool:
+    if not value.startswith("MD") or not 8 <= len(value) <= 80:
+        return False
+    import base64
+    import binascii
+
+    try:
+        text = base64.b64decode(value.rstrip("=") + "=" * (-len(value.rstrip("=")) % 4), validate=True).decode("ascii")
+    except (binascii.Error, UnicodeDecodeError, ValueError):
+        return False
+    return bool(_LEGACY_NODE_ID.fullmatch(text))
 
 
 def in_object_id(text: str, start: int, end: int) -> bool:
