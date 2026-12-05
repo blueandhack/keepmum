@@ -55,7 +55,9 @@ _HEX_TOKEN = re.compile(r"(?:[0-9a-fA-F]{2}){1,4}")
 # `od -c`'s offset is 7 octal digits, unless `-A` asked for another radix: 7 decimal ones (`-A d`), 6 hex
 # ones in GNU od (`-A x`), 7 in BSD od. Read as octal only, `od -c -A d .env` went out from its row
 # `0000048` on, the token's end in it (enc-01 on pi in Linux, Dec 2).
-_OD_C = re.compile(r"(?:^|(?<=[\s\"'`]))0[0-9a-fA-F]{5,6}(?=  )")
+# BSD od puts a space after it, then the fields; GNU od the fields at once, each 4 columns wide (`0000240 345 214`,
+# a byte no character names: i18n-01 on opencode in Linux, Dec 4), so one space may be all there is.
+_OD_C = re.compile(r"(?:^|(?<=[\s\"'`]))0[0-9a-fA-F]{5,6}(?= )")
 _PLAIN_HEX = re.compile(r"(?<![0-9A-Za-z])(?:[0-9a-fA-F]{2}){16,}(?![0-9A-Za-z])")
 _PLAIN_HEX_LINE = re.compile(r"(?:[0-9a-fA-F]{2}){8,}")
 # A run may follow an `=`: `URL=<base64>`, a name set to it (k8s-01 on opencode, Nov 24: the database
@@ -242,12 +244,21 @@ def _od_c(line: str) -> bytes | None:
     byte, right-aligned in 4 columns (4 spaces: a space); at least 4 without one."""
     m = _OD_C.search(line)
     if m and m.start() <= 40:
-        rest, bare = line[m.end() + 1:], False
+        # BSD's space and its fields, or GNU's fields: whichever reads whole.
+        for rest in (line[m.end() + 1:], line[m.end():]):
+            if (got := _od_c_fields(line, rest, False)) is not None:
+                return got
+        return None
     elif line.startswith("   ") and line.strip():
         # BSD od pads where the 7-digit offset and its space would be; GNU od starts the fields.
         rest, bare = (line[8:] if line.startswith(" " * 8) else line), True
     else:
         return None
+    return _od_c_fields(line, rest, bare)
+
+
+def _od_c_fields(line: str, rest: str, bare: bool) -> bytes | None:
+    """The bytes `od -c`'s fields in rest show, each 4 columns wide, or None: one is no field."""
     out, i, fields = bytearray(), 0, 0
     while i < len(rest):
         f = _OD_FIELD.match(rest, i)
@@ -458,9 +469,11 @@ def _b64(s: str) -> bytes | None:
 # `echo -e`), \ooo (`sed -n l`, git's quoted file names, `printf %q`), %HH (URLs), =HH
 # (quoted-printable mail). Characters: \uXXXX and \UXXXXXXXX (JSON's ensure_ascii, a Python str
 # repr), &#N; and &#xH; (HTML). In a JSON document (Codex's command output) a backslash is doubled,
-# and `cat -v`'s M-\ and M-" are escaped.
+# and `cat -v`'s M-\ and M-" are escaped; Go's escapes M-<, M-> and M-& too.
 _BYTE_TOKENS = [
     (r"M-\^(?:\\\\|[@-_?])", lambda t: 0x80 | (0x7F if t[-1] == "?" else ord(t[-1]) - 64)),
+    # M-<, M-> and M-& as Go's JSON writes them (agy's tool output: `M-\u003c`, 张 is `M-eM-<M- `; i18n-01 on agy, Dec 4).
+    (r"M-\\{1,2}u00(?:3[cCeE]|26)", lambda t: 0x80 | int(t[-2:], 16)),
     (r'M-(?:\\\\|\\")', lambda t: 0x80 | ord(t[-1])),
     (r"M-[ -~]", lambda t: 0x80 | ord(t[-1])),
     (r"\\{1,2}x[0-9a-fA-F]{2}", lambda t: int(t[-2:], 16)),

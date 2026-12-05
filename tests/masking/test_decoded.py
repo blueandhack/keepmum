@@ -1106,3 +1106,76 @@ def test_values_encoded_a_line_each_are_masked_apart(text, placeholders):
 
 
 PLACEHOLDER_RE = __import__("re").compile(r"KEEPMUM_SECRET_[0-9a-f]{8}")
+
+
+def _cat_A(data: bytes) -> str:
+    out = []
+    for c in data:
+        if c == 10:
+            out.append("$\n")
+            continue
+        p = ""
+        if c >= 0x80:
+            p, c = "M-", c - 0x80
+        out.append(p + ("^" + chr(c + 64) if c < 0x20 and c != 9 else "^?" if c == 0x7F else chr(c)))
+    return "".join(out)
+
+
+def _go_json(s: str) -> str:
+    """JSON as Go writes it: <, > and & escaped (agy's tool output)."""
+    import json
+    return json.dumps(s, ensure_ascii=False).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+
+
+# Chinese text whose bytes `cat -A` shows with < > & in them: 张 is `M-eM-<M- `, 徐 `M-eM->M-^P`, 覆 `M-hM-&M-^F`.
+CAT_A_GO = {
+    "张 (M-<)": "张伟,上海",
+    "徐 (M->)": "上海市徐汇区漕溪北路201号",
+    "覆 (M-&)": "覆盖,北京",
+    "all three on a line": "张伟,上海市徐汇区,覆盖",
+}
+
+
+@pytest.mark.parametrize("depth", [1, 2], ids=["Go's JSON", "Go's JSON in a JSON string"])
+@pytest.mark.parametrize("name", CAT_A_GO)
+def test_cat_A_in_go_s_json_is_read_whole(name, depth):
+    """i18n-01 on agy (Dec 4): `cat -A` of a Chinese CSV, in agy's JSON, where Go writes `M-<` as `M-\\u003c`.
+    The run with one in it was read as `M-\\` and letters: left escaped, the model took it for a secret."""
+    from keepmum.decoded import view
+
+    line = CAT_A_GO[name]
+    doc = '{"output":' + _go_json("Command output:\n" + _cat_A((line + "\r\n").encode())) + "}"
+    if depth == 2:
+        doc = json.dumps({"content": doc})
+    seen = view(doc)
+    assert seen is not None and line in seen.text, seen and seen.text
+
+
+def _gnu_od_c(data: bytes) -> str:
+    """GNU `od -c` in the C locale: each field 4 columns wide straight after the offset, a byte no character
+    names as a bare octal number (`0000240 345 214 227`)."""
+    esc = {10: "\\n", 9: "\\t", 13: "\\r", 0: "\\0"}
+    return "\n".join(f"{o:07o}" + "".join(f"{esc.get(b, chr(b) if 32 <= b < 127 else format(b, '03o')):>4}"
+                                          for b in data[o:o + 16]) for o in range(0, len(data), 16)) + "\n"
+
+
+# A key on lines GNU od begins with a byte beyond ASCII: a Chinese comment before it, or a name.
+GNU_OD_FILES = {
+    "a comment before": "# 生产环境的密钥\nGITHUB_TOKEN=ghp_" + "NHM2mxlSWAs3vNvIWXgWX9AFJc12z9aRxwar\n",
+    "a name after": "GITHUB_TOKEN=ghp_" + "NHM2mxlSWAs3vNvIWXgWX9AFJc12z9aRxwar # 张伟的\n",
+    "every line": "名=张伟\nGITHUB_TOKEN=ghp_" + "NHM2mxlSWAs3vNvIWXgWX9AFJc12z9aRxwar\n城市=北京\n",
+}
+
+
+@pytest.mark.parametrize("name", GNU_OD_FILES)
+def test_a_key_in_gnu_od_c_beside_chinese_is_masked(name):
+    """GNU od -c starts a line's fields at once: `0000240 345 214 227` has one space after the offset, and
+    the reader wanted two (BSD's), so such a line was no dump's (i18n-01 on opencode in Linux, Dec 4)."""
+    data = GNU_OD_FILES[name].encode()
+    dump = _gnu_od_c(data)
+    key = "NHM2mxlSWAs3vNvIWXgWX9AFJc12z9aRxwar"
+    r = Redactor(Pipeline(RulesDetector(), None, pii=False), Vault(bytes(32)))
+    out = r.redact_text(f"$ od -c .env\n{dump}")
+    # No line of the dump that shows a piece of the key goes out as it was.
+    holding = [ln for ln in dump.splitlines() if any(c in ln.replace(" ", "") for c in (key[i:i + 4] for i in range(0, len(key) - 4, 4)))]
+    assert holding and not [ln for ln in holding if ln in out], out

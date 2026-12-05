@@ -45,6 +45,20 @@ def _line_number_end(text: str, a: int, b: int) -> int:
     return m.end()
 
 
+# An escape's letters after its backslash: JSON's `\n`, `\r`, `\t`, and `\u003c` (Go's `<`).
+_ESCAPE_LETTERS = re.compile(r"[nrt]|u[0-9a-fA-F]{4}")
+_ESCAPE_AT_END = re.compile(r"\\+(?:[nrt]|u[0-9a-fA-F]{4})$")
+
+
+def _past_escape_letters(text: str, a: int, b: int) -> int:
+    """a, past an escape's letters text[a:b] begins with, its backslash before a: the model began a span
+    on one. In agy's JSON `\r\n` then a UUID was taken as `ne2b8d5f1-…` (nb-01 on DeepSeek, Dec 4), and
+    `\u003cbase64 of 60-byte value, hidden\u003e` as `u003cbase64` (k8s-01 on agy, Dec 4). Something stays."""
+    if a > 0 and text[a - 1] == "\\" and (m := _ESCAPE_LETTERS.match(text, a, b)) and m.end() < b:
+        return m.end()
+    return a
+
+
 def _pieces(text: str, start: int, end: int) -> list[tuple[int, int]]:
     """The pieces of a model span: split at whitespace, and at commas where the piece is a row of
     fields (two or more commas, or a comma after an id)."""
@@ -61,9 +75,10 @@ def _pieces(text: str, start: int, end: int) -> list[tuple[int, int]]:
             if at < m.end():
                 out.append((at, m.end()))
             continue
-        piece = text[_line_number_end(text, m.start(), m.end()):m.end()]
+        at = _past_escape_letters(text, m.start(), m.end())
+        piece = text[_line_number_end(text, at, m.end()):m.end()]
         if piece.count(",") >= 2 or ("," in piece and _IDENTIFIER.fullmatch(piece.split(",", 1)[0])):
-            out += [f.span() for f in _FIELD.finditer(text, m.start(), m.end())]
+            out += [f.span() for f in _FIELD.finditer(text, at, m.end())]
         else:
             out.append(m.span())
     return out
@@ -415,17 +430,15 @@ class Pipeline:
                         a = j + 1
                     else:
                         break
-                elif b - a > 1 and text[a] in "nrt" and a > 0 and text[a - 1] == "\\":
-                    # Begun on an escape's letter, its backslash left out: `\r\n` then a UUID in agy's JSON,
-                    # taken as `ne2b8d5f1-…`, was no UUID to the check below (nb-01 on DeepSeek, Dec 4).
-                    a += 1
+                elif (past := _past_escape_letters(text, a, b)) > a:
+                    a = past  # begun on an escape's letter, its backslash left out
                 else:
                     break
             while b > a:  # an edge, or an escape JSON text leaves after a value (`\"`, `\n`: nb-01, Nov 18)
                 if text[b - 1] in _EDGE:
                     b -= 1
-                elif b - a > 2 and text[b - 2] == "\\" and text[b - 1] in "nrt":
-                    b -= 2
+                elif (end := _ESCAPE_AT_END.search(text, a, b)) and end.start() > a:
+                    b = end.start()
                 else:
                     break
             path = _FILE_PREFIX.match(text, a, b)
@@ -601,6 +614,7 @@ _DUMP_FIELD = re.compile(r"[0-9A-Fa-f]{2,16}:?")
 # a card's or a phone's (`4539 1488 0343 6467 4929 …`, two cards on a line, read as an offset and 14 bytes).
 _LINE_OFFSET = re.compile(r"[ \t]*(?:[0-9A-Fa-f]{6,16}:?|[0-9A-Fa-f]{4,5}:)[ \t]")
 DUMP_LINE_MIN = 8  # bytes a dump's line shows
+SHOWN_DIGITS_MAX = 4  # digits `od -c` shows as characters, in a guess of its bytes, that make it a number of someone's
 
 
 _json_lines_last: tuple = (None, -1, -1, [])
@@ -631,7 +645,11 @@ def _dump_fields(text: str, a: int, b: int) -> bool:
     from ..decoded import _byte_row, _dump_bytes, _od_c, _shown
 
     tokens = text[a:b].split()
-    if not tokens or not all(_DUMP_FIELD.fullmatch(t) for t in tokens):
+    # `od -c`'s characters beside the bytes: a few digits are no one's number (`5 345 217 267`, the 5 of 15号
+    # and the bytes of 号: i18n-01 on opencode, Dec 4); more stay a guess, read as what the dump shows.
+    chars = [t for t in tokens if len(t) == 1 or len(t) == 2 and t[0] == "\\"]
+    if (not tokens or len(chars) == len(tokens) or sum(t.isdigit() for t in chars) >= SHOWN_DIGITS_MAX
+            or not all(_DUMP_FIELD.fullmatch(t) for t in tokens if t not in chars)):
         return False
     lo, hi = text.rfind("\n", 0, a) + 1, text.find("\n", b)
     hi = len(text) if hi < 0 else hi

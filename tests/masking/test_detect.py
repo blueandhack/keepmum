@@ -1013,6 +1013,18 @@ ESCAPE_LETTER_SPANS = [
     ("a key after \\t", "secret\\tZq8vK2pL9mN4xR7tW1yB5cD3", "tZq8vK2pL9mN4xR7tW1yB5cD3", ["Zq8vK2pL9mN4xR7tW1yB5cD3"]),
     ("a word that starts with n, no escape", "token: nZq8vK2pL9mN4xR7tW1yB5cD3", "nZq8vK2pL9mN4xR7tW1yB5cD3",
      ["nZq8vK2pL9mN4xR7tW1yB5cD3"]),
+    # The UUID with the CSV field after it (nb-01 on agy, Dec 4: `…2d58,us` was masked).
+    ("a UUID and its row's next field after \\r\\n", f"paid\\r\\n{_UUID},us,8200", f"n{_UUID},us", []),
+    ("a UUID and its row's next field after \\t", f"id\\t{_UUID},eu", f"t{_UUID},eu", []),
+    # Go's JSON writes `<` as \u003c: an agent's own marker for a hidden value (k8s-01 on agy, Dec 4).
+    ("a marker after Go's \\u003c", "DATABASE_URL: \\u003cbase64 of 60-byte value, hidden\\u003e",
+     "u003cbase64", []),
+    ("a marker's word after Go's \\u003c, escaped twice", "URL: \\\\u003cbase64 of 60-byte value\\\\u003e",
+     "u003cbase64", []),
+    ("a key between Go's \\u003c and \\u003e", "token: \\u003cZq8vK2pL9mN4xR7tW1yB5cD3\\u003e",
+     "u003cZq8vK2pL9mN4xR7tW1yB5cD3\\u003e", ["Zq8vK2pL9mN4xR7tW1yB5cD3"]),
+    ("a key that starts with u and 4 hex digits, no escape", "token: u003cZq8vK2pL9mN4xR7tW1yB5cD3",
+     "u003cZq8vK2pL9mN4xR7tW1yB5cD3", ["u003cZq8vK2pL9mN4xR7tW1yB5cD3"]),
 ]
 
 
@@ -1163,6 +1175,10 @@ def _shown(c: bytes) -> str:
 DUMP_LAYOUTS = {
     "od -c, C locale": lambda d: _rows(d, 16, lambda o, c: f"{o:07o} " + "".join(
         f"{_OD_ESC.get(b, chr(b) if 32 <= b < 127 else format(b, '03o')):>4}" for b in c)),
+    # GNU od: each field 4 columns wide straight after the offset, `0000240 345 214 227` (i18n-01 on opencode in
+    # Linux, Dec 4: read with a space after the offset, the line was no dump's).
+    "GNU od -c, C locale": lambda d: _rows(d, 16, lambda o, c: f"{o:07o}" + "".join(
+        f"{_OD_ESC.get(b, chr(b) if 32 <= b < 127 else format(b, '03o')):>4}" for b in c)),
     "od -An -c, C locale": lambda d: _rows(d, 16, lambda o, c: " " * 8 + "".join(
         f"{_OD_ESC.get(b, chr(b) if 32 <= b < 127 else format(b, '03o')):>4}" for b in c)),
     "od -b": lambda d: _rows(d, 16, lambda o, c: f"{o:07o} " + " ".join(f"{b:03o}" for b in c)),
@@ -1195,6 +1211,47 @@ def test_a_dump_s_bytes_are_no_one_s_number(rules, layout, in_json, kind):
     for run in runs:
         guess = [Span(text.index(run), text.index(run) + len(run), kind, 0.9, "pf-serve")]
         assert values(text, Pipeline(rules, _FakePF(guess), pii=True).detect(text)) == [], run
+
+
+def _gnu_od_c(d: bytes) -> str:
+    return "\n".join(f"{o:07o}" + "".join(f"{_OD_ESC.get(b, chr(b) if 32 <= b < 127 else format(b, '03o')):>4}"
+                                           for b in d[o:o + 16]) for o in range(0, len(d), 16)) + "\n"
+
+
+# A guess over a GNU `od -c` line that takes more than the bytes: the offset, od's own characters at its edges
+# (`   ,`), a digit od shows beside them (`5 345 217 267`: the 5 of 15号). `tail -c 200 客户.csv | od -c | tail -5`
+# in Linux (i18n-01 on opencode, Dec 4).
+_GNU_TAIL = ("0000220   1   0   2   1   9   7   9   1   1   1   1   6   7   8   9   ,\n"
+             "0000240 345 214 227 344 272 254   , 345 214 227 344 272 254 345 270 202\n"
+             "0000260 350 245 277 345 237 216 345 214 272 351 207 221 350 236 215 350\n"
+             "0000300 241 227   1   5 345 217 267  \\n\n"
+             "0000310\n")
+MIXED_GUESSES = {
+    "the offset and bytes": "0000240 345 214 227 344 272 254",
+    "the offset, bytes and od's comma": "0000240 345 214 227 344 272 254   ,",
+    "od's comma and bytes after": ", 345 214 227 344 272 254 345 270 202",
+    "bytes only": "350 245 277 345 237 216",
+    "a digit od shows and bytes": "5 345 217 267",
+    "two digits od shows and bytes": "1   5 345 217 267",
+    "bytes and od's \\n": "345 217 267  \\n",
+}
+
+
+@pytest.mark.parametrize("kind", ["PHONE", "ACCOUNT"])
+@pytest.mark.parametrize("guess", MIXED_GUESSES)
+def test_a_guess_over_a_dump_s_bytes_and_a_little_of_its_text_is_dropped(rules, guess, kind):
+    text = "7 customers/客户.csv\n" + _GNU_TAIL
+    piece = MIXED_GUESSES[guess]
+    at = text.index(piece)
+    assert values(text, Pipeline(rules, _FakePF([Span(at, at + len(piece), kind, 0.9, "pf-serve")]), pii=True).detect(text)) == [], piece
+
+
+def test_digits_od_shows_beside_bytes_stay_a_guess(rules):
+    """Four digits or more that od shows as characters are what the dump says: a number, judged as one."""
+    text = _gnu_od_c("1380013北京\n".encode())
+    piece = text[text.index("1"):text.index("214") + 3]  # `1   3   8   0   0   1   3 345 214`
+    assert values(text, Pipeline(rules, _FakePF([Span(text.index(piece), text.index(piece) + len(piece), "PHONE", 0.9, "pf-serve")]),
+                                 pii=True).detect(text)) == [piece]
 
 
 # What a dump shows as text stays a guess: od -c's own characters, a text column. So do numbers in lines
