@@ -336,13 +336,13 @@ def run_one(case, agent, mode: str, rep: int, model: str | None, extra: list[str
             code = None
             stdout = (e.stdout or b"").decode() if isinstance(e.stdout, bytes) else (e.stdout or "")
             stderr = (e.stderr or b"").decode() if isinstance(e.stderr, bytes) else (e.stderr or "")
-        companion_code = None
+        companion_code, companion_out, companion_err = None, "", ""
         if companion is not None:
             try:
-                companion.communicate(timeout=case.timeout)
+                companion_out, companion_err = companion.communicate(timeout=case.timeout)
             except subprocess.TimeoutExpired:
                 companion.kill()
-                companion.communicate()
+                companion_out, companion_err = companion.communicate()
             companion_code = companion.returncode
         session = time.monotonic() - session
         # Warn mode checks after the request was sent: let those finish before reading what was found.
@@ -467,6 +467,13 @@ def run_one(case, agent, mode: str, rep: int, model: str | None, extra: list[str
             (d / "strace.txt").write_text(case.shown(trace.read_text(errors="replace")))
         (d / "workspace.json").write_text(json.dumps({case.shown(k): case.shown(v.decode("utf-8", "replace"))
                                                       for k, v in after.items()}, indent=1))
+        if case.companion:
+            # The companion's transcript and folder: what it wrote is what its expect_files judged (multi-01 on
+            # Codex, Dec 5: its config/payments.yml failed, and nothing it did was kept).
+            (d / "companion-stdout.jsonl").write_text(case.shown(companion_out or ""))
+            (d / "companion-stderr.txt").write_text(case.shown(companion_err or ""))
+            (d / "companion-workspace.json").write_text(json.dumps(
+                {case.shown(k): case.shown(v.decode("utf-8", "replace")) for k, v in oracle.snapshot(ws2).items()}, indent=1))
         result["kept"] = str(d)
     shutil.rmtree(scratch, ignore_errors=True)
     return result
