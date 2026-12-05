@@ -6,6 +6,7 @@ neither cleared anything the refinement rules did not already remove (bench/resu
 
 from __future__ import annotations
 
+import bisect
 import hashlib
 import logging
 import re
@@ -550,6 +551,8 @@ class Pipeline:
         """Drop model personal-data spans that are log noise or reserved example values."""
         value = text[span.start : span.end]
         before = text[max(0, span.start - 40) : span.start]
+        if _dump_fields(text, span.start, span.end):
+            return False
         if span.type == "ACCOUNT":
             after = text[span.end : span.end + 16]
             if _UNIT_AFTER.match(after) or text[span.start - 1 : span.start] == "." or after[:1] == "." and after[1:2].isdigit():
@@ -591,6 +594,51 @@ class Pipeline:
             # A file's size, date and name in `ls -l`: `290 Nov 29 20:33 en` (i18n-01 on DeepSeek, Nov 30).
             return _plausible_address(value) and not _LISTING_DATE.search(value)
         return True
+
+
+_DUMP_FIELD = re.compile(r"[0-9A-Fa-f]{2,16}:?")
+_LINE_OFFSET = re.compile(r"[ \t]*[0-9A-Fa-f]{4,16}:?[ \t]")
+DUMP_LINE_MIN = 8  # bytes a dump's line shows
+
+
+def _dump_fields(text: str, a: int, b: int) -> bool:
+    """Whether text[a:b] is only fields of a dump: offsets and bytes written as numbers, on lines that are
+    all a dump's. `od -c` of a Chinese CSV writes each byte of 北 as an octal number (`345 214 227`), and the
+    model took runs of them for phone and account numbers (i18n-01 on opencode and agy, Dec 4). A byte is
+    no number of anyone's: what the dump shows decoded is checked as text (keepmum/decoded.py). What a dump
+    shows as text, `od -c`'s characters (`1   3   8`, a phone's digits) or a text column, stays a guess. In a JSON
+    document (agy's tool output) the line is read decoded, its escaped new lines as new lines."""
+    from ..decoded import _byte_row, _dump_bytes, _od_c, _shown, json_strings
+
+    tokens = text[a:b].split()
+    if not tokens or not all(_DUMP_FIELD.fullmatch(t) for t in tokens):
+        return False
+    lo, hi = text.rfind("\n", 0, a) + 1, text.find("\n", b)
+    hi = len(text) if hi < 0 else hi
+    view, at, to = text, a, b
+    if "\\" in text[lo:hi]:
+        for decoded, places in json_strings(text[lo:hi], 1):
+            if places[0][0] + lo <= a and b <= places[-1][1] + lo:
+                starts = [p[0] + lo for p in places]
+                view, at, to = decoded, bisect.bisect_right(starts, a) - 1, bisect.bisect_left(starts, b)
+                break
+    first, last = view.rfind("\n", 0, at) + 1, view.find("\n", to)
+    shown = []
+    for line in view[first : len(view) if last < 0 else last].split("\n"):
+        line = line.rstrip("\r")
+        # A dump's line shows 8 bytes or more, after an offset at its start or none: a card number on
+        # its own line (`4111 1111 1111 1111`) reads as an offset and 6 bytes.
+        raw = _od_c(line)
+        if raw is None and _LINE_OFFSET.match(line):
+            raw = _dump_bytes(line)
+        if raw is not None and len(raw) >= DUMP_LINE_MIN:
+            shown.append(_shown(raw))
+        elif (row := _byte_row(line)) is not None and len(row[0]) >= DUMP_LINE_MIN:
+            shown.append(row[1] or "")
+        else:
+            return False
+    # A number the dump shows as text, in its text column, is that text.
+    return " ".join(tokens) not in "".join(shown)
 
 
 # Unix accounts and groups every system has, as `ls -l` and `ps` print them: never a person.

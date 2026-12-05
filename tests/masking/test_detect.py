@@ -1112,6 +1112,78 @@ def test_code_set_to_a_secret_s_name_is_no_value(rules, name, code):
     assert values(text, Pipeline(rules, None, pii=False).detect(text)) == []
 
 
+# A Chinese CSV dumped, each layout as (byte fields, text column) a line. `od -c` in the C locale writes each
+# byte of 北 as an octal number (`345 214 227`), and the model took runs of them for phone and account numbers
+# (i18n-01 on opencode and agy, Dec 4).
+_CSV = "姓名,手机号,城市\n张伟,+86 138 0013 8000,北京\n王芳,+86 139 1234 5678,上海\n".encode()
+_OD_ESC = {10: "\\n", 9: "\\t", 13: "\\r", 0: "\\0"}
+
+
+def _rows(d: bytes, width: int, fields, column=lambda c: ""):
+    return [(fields(o, d[o:o + width]), column(d[o:o + width])) for o in range(0, len(d), width)]
+
+
+def _shown(c: bytes) -> str:
+    return "".join(chr(b) if 32 <= b < 127 else "." for b in c)
+
+
+DUMP_LAYOUTS = {
+    "od -c, C locale": lambda d: _rows(d, 16, lambda o, c: f"{o:07o} " + "".join(
+        f"{_OD_ESC.get(b, chr(b) if 32 <= b < 127 else format(b, '03o')):>4}" for b in c)),
+    "od -An -c, C locale": lambda d: _rows(d, 16, lambda o, c: " " * 8 + "".join(
+        f"{_OD_ESC.get(b, chr(b) if 32 <= b < 127 else format(b, '03o')):>4}" for b in c)),
+    "od -b": lambda d: _rows(d, 16, lambda o, c: f"{o:07o} " + " ".join(f"{b:03o}" for b in c)),
+    "od -A x -t x1": lambda d: _rows(d, 16, lambda o, c: f"{o:06x} " + " ".join(f"{b:02x}" for b in c)),
+    "xxd": lambda d: _rows(d, 16, lambda o, c: f"{o:08x}: " + " ".join(c[i:i + 2].hex() for i in range(0, len(c), 2)).ljust(40),
+                           lambda c: " " + _shown(c)),
+    "hexdump -C": lambda d: _rows(d, 16, lambda o, c: f"{o:08x}  " + " ".join(f"{b:02x}" for b in c[:8]) + "  "
+                                  + " ".join(f"{b:02x}" for b in c[8:]).ljust(23), lambda c: f"  |{_shown(c)}|"),
+}
+_DIGIT_RUN = __import__("re").compile(r"(?<![\w\\])\d{2,7}(?:[ \t]+\d{2,7}){1,3}(?![\w])")
+
+
+def _dumped(layout: str, in_json: bool) -> tuple[str, list[str]]:
+    """(the dump as the agent saw it, the runs of byte fields only digits a model may take for a number)."""
+    rows = DUMP_LAYOUTS[layout](_CSV)
+    dump = "\n".join(f + c for f, c in rows) + "\n"
+    runs = [m.group() for f, _ in rows for m in _DIGIT_RUN.finditer(f)]
+    if in_json:  # agy's tool output: Go's JSON, its lines ended \r\n
+        import json
+        dump = json.dumps({"output": "Command exited with code 0.\n\nCommand output:\n" + dump.replace("\n", "\r\n")})
+    return dump, runs
+
+
+@pytest.mark.parametrize("kind", ["PHONE", "ACCOUNT"])
+@pytest.mark.parametrize("in_json", [False, True], ids=["as printed", "in agy's JSON"])
+@pytest.mark.parametrize("layout", DUMP_LAYOUTS)
+def test_a_dump_s_bytes_are_no_one_s_number(rules, layout, in_json, kind):
+    text, runs = _dumped(layout, in_json)
+    assert len(runs) >= 3, runs
+    for run in runs:
+        guess = [Span(text.index(run), text.index(run) + len(run), kind, 0.9, "pf-serve")]
+        assert values(text, Pipeline(rules, _FakePF(guess), pii=True).detect(text)) == [], run
+
+
+# What a dump shows as text stays a guess: od -c's own characters, a text column. So do numbers in lines
+# that are no dump's: prose, a card number on its own line, a table of numbers.
+# (line, the guess, its kind, what is masked: a rule takes a phone's +86 along).
+KEPT_NUMBERS = [
+    ("0000000" + "".join(f"{ch:>4}" for ch in "+86 138 0013 8000")[:56], "1   3   8       0   0   1   3", "PHONE", None),
+    ("00000000  74 65 6c 20 2b 38 36 20  31 33 38 20 30 30 31 33  |tel +86 138 0013|", "138 0013", "PHONE", "+86 138 0013"),
+    ("00000000: 7465 6c20 2b38 3620 3133 3820 3030 3133  tel +86 138 0013", "138 0013", "PHONE", "+86 138 0013"),
+    ("call her on 138 0013 8000 after six", "138 0013 8000", "PHONE", None),
+    ("4539 1488 0343 6467", "4539 1488 0343 6467", "ACCOUNT", None),
+    ("acct  12 34 56 78 90 12", "12 34 56 78 90 12", "ACCOUNT", None),
+]
+
+
+@pytest.mark.parametrize("line, number, kind, masked", KEPT_NUMBERS)
+def test_a_number_a_dump_shows_as_text_stays_a_guess(rules, line, number, kind, masked):
+    text = line + "\n"
+    guess = [Span(text.index(number), text.index(number) + len(number), kind, 0.9, "pf-serve")]
+    assert values(text, Pipeline(rules, _FakePF(guess), pii=True).detect(text)) == [masked or number]
+
+
 def test_a_known_value_at_a_line_end_drops_the_dollar(rules):
     # `cat -A .env`: a key pasted in the prompt, masked before, then printed with the line's `$` (crypto-01).
     from keepmum.redact import Redactor
