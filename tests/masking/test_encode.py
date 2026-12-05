@@ -124,6 +124,59 @@ def test_a_respelled_placeholder_is_put_back():
     assert restore_text("keepmum-secret-0011aabb", v) == "keepmum-secret-0011aabb"
 
 
+def _retyped_vault():
+    v = Vault(bytes(range(32)))
+    email = v.placeholder("EMAIL", "margaret.thornbury@gmail.com", ["pf-serve"])
+    return v, email, "KEEPMUM_PERSON_" + email.split("_")[2]
+
+
+def _streamed(text: str, v: Vault) -> str:
+    from keepmum.restore import StreamRestorer
+
+    delta = {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": text}}
+    events = ('event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}\n\n'
+              f"event: content_block_delta\ndata: {json.dumps(delta)}\n\n"
+              'event: content_block_stop\ndata: {"type":"content_block_stop","index":0}\n\n')
+    s = StreamRestorer(v)
+    out = (s.feed(events.encode()) + s.close()).decode()
+    return "".join(json.loads(line[6:])["delta"]["text"] for line in out.splitlines()
+                   if line.startswith("data: ") and "text_delta" in line)
+
+
+# The model copied a placeholder's digits and not its type: `KEEPMUM_PERSON_c1f2ffef` for the vault's
+# `KEEPMUM_EMAIL_c1f2ffef` (data-01 on agy over DeepSeek, Dec 4). The digits are an HMAC of the type and
+# the value: no other placeholder has them, and the value goes back wherever the model wrote it.
+RETYPED_PATHS = {
+    "in text": lambda v, t: restore_text(t, v),
+    "in JSON text": lambda v, t: json.loads(restore_text(json.dumps({"output": t}), v))["output"],
+    "in a command": lambda v, t: restore_tool("Bash", {"command": f"echo '{t}'"}, v, DEFAULT_POLICY, Counter())["command"][6:-1],
+    "in a stream": lambda v, t: _streamed(t, v),
+}
+RETYPED_SPELLINGS = {
+    "as written": lambda ph: ph,
+    "slugged": lambda ph: ph.lower().replace("_", "-"),
+    "hex text after it": lambda ph: ph + "beef",
+}
+
+
+@pytest.mark.parametrize("spelling", RETYPED_SPELLINGS)
+@pytest.mark.parametrize("path", RETYPED_PATHS)
+def test_a_placeholder_with_its_type_miscopied_is_put_back(path, spelling):
+    v, email, retyped = _retyped_vault()
+    written = RETYPED_SPELLINGS[spelling](retyped)
+    after = written[len(retyped):]
+    assert RETYPED_PATHS[path](v, f"mail {written} today") == f"mail margaret.thornbury@gmail.com{after} today"
+
+
+def test_a_placeholder_whose_digits_are_no_one_s_stays():
+    """Other digits, or digits two placeholders share (no HMAC makes that; set by hand): left as written."""
+    v, email, retyped = _retyped_vault()
+    stranger = "KEEPMUM_PERSON_0011aabb"
+    assert restore_text(f"mail {stranger}", v) == f"mail {stranger}"
+    v._values["KEEPMUM_PHONE_" + email.split("_")[2]] = "+44 20 7946 0000"
+    assert restore_text(f"mail {retyped}", v) == f"mail {retyped}"
+
+
 def test_a_mistyped_placeholder_stops_the_command():
     """One digit off: run, the command would create `KEEPMUM_SECRET_….txt`. It is not run, and the
     model is told which placeholder it probably meant."""

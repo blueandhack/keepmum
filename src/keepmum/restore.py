@@ -131,11 +131,18 @@ UNRESOLVED = "unresolved"
 
 def resolve(m, vault: Vault) -> tuple[str, str | None, str]:
     """(the placeholder the vault knows, its value or None, text after it) for a PLACEHOLDER match.
-    A 12-digit match may be an 8-digit placeholder followed by hex text."""
+    A 12-digit match may be an 8-digit placeholder followed by hex text. One the model wrote with
+    another type than the vault's is that placeholder (Vault.retyped)."""
     ph = m.group(0)
     value = vault.value(ph)
-    if value is None and len(m.group(2)) == 12 and vault.value(ph[:-4]) is not None:
+    if value is not None:
+        return ph, value, ""
+    if len(m.group(2)) == 12 and vault.value(ph[:-4]) is not None:
         return ph[:-4], vault.value(ph[:-4]), ph[-4:]
+    if (other := vault.retyped(ph)) is not None:
+        return other, vault.value(other), ""
+    if len(m.group(2)) == 12 and (other := vault.retyped(ph[:-4])) is not None:
+        return other, vault.value(other), ph[-4:]
     return ph, value, ""
 
 

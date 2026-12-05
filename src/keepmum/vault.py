@@ -114,6 +114,8 @@ def canonical(text: str, vault: Vault) -> str:
             return exact
         if len(hex_) == 12 and vault.value(exact[:-4]) is not None:  # 8 digits, then text that is hex
             return exact[:-4] + hex_[8:]
+        if (other := vault.retyped(exact)) is not None:  # respelled, and its type miscopied
+            return other
         return m.group(0)
 
     return SPELLED.sub(fix, text)
@@ -427,6 +429,19 @@ class Vault:
 
     def value(self, placeholder: str) -> str | None:
         return self._values.get(placeholder)
+
+    def retyped(self, placeholder: str) -> str | None:
+        """The placeholder this vault made that `placeholder` (which it did not make) is with its type
+        miscopied: the same hex digits, another type. The digits are an HMAC of the type and the value,
+        so no other placeholder shares them by chance: the model copied them and not the type
+        (`KEEPMUM_PERSON_c1f2ffef` for `KEEPMUM_EMAIL_c1f2ffef`: data-01 on agy over DeepSeek, Dec 4).
+        None when there is none, or more than one."""
+        parts = placeholder.split("_")
+        if len(parts) != 3:
+            return None
+        hex_ = parts[2]
+        found = [ph for ph in self._values if ph.endswith("_" + hex_) and ph != placeholder]
+        return found[0] if len(found) == 1 else None
 
     def near(self, placeholder: str, digits: int = 2) -> str | None:
         """A placeholder this vault made that `placeholder` (which it did not make) is a typo of:
