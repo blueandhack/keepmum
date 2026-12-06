@@ -96,6 +96,8 @@ _URL_SEGMENT = re.compile(r"[A-Za-z0-9_-]{16,}")
 _CHANNEL = re.compile(r"#[a-z][a-z0-9]*(?:[-_.][a-z0-9]+)*")
 _IDENTIFIER = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|[0-9a-fA-F]{7,}|[\d.:_-]+")
 _HEX_RUN = frozenset("0123456789abcdefABCDEF-")
+# A piece of a path that is a word: lowercase, digits, joined by `-`, `_` or `.` (`scratch`, `task-22`, `out.json`).
+_PLAIN_PIECE = re.compile(r"[a-z][a-z0-9]*(?:[-_.][a-z0-9]+)*")
 # An ISO 8601 time, whole: a date, a time, its fraction and zone maybe. A secret is never one.
 _TIMESTAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:[.,]\d{1,9})?)?(?:Z|[+-]\d{2}:?\d{2})?")
 _TIME_RUN = frozenset("0123456789-:.,TZ+")
@@ -507,6 +509,15 @@ class Pipeline:
                 # The secret word must be on the id's own line: `Authorization: Bearer …` a line above
                 # a request id made it a secret (debug-01 on Codex, Nov 18).
                 before = _LINE_BREAK.split(text[max(0, lo - 40) : lo])[-1]
+                if before.endswith("/") or not _KEYWORD_BEFORE.search(before):
+                    continue
+            # A path of ids and words, from no root keepmum knows: agy's own folder, `<appDataDir>/brain/<uuid>/scratch/`,
+            # as the model wrote it in a summary (wf-01 on agy, Dec 5). A key in a path has more in it than an id's
+            # hex and a word's lowercase letters; one a secret word names on its line is still one.
+            pieces = [p for p in value.split("/") if p]
+            if (len(pieces) > 1 and all(_IDENTIFIER.fullmatch(p) or _PLAIN_PIECE.fullmatch(p) for p in pieces)
+                    and any(_IDENTIFIER.fullmatch(p) and len(p.strip("-")) >= 16 for p in pieces)):
+                before = _LINE_BREAK.split(text[max(0, a - 40) : a])[-1]
                 if before.endswith("/") or not _KEYWORD_BEFORE.search(before):
                     continue
             out.append(Span(a, b, span.type, span.confidence, span.source))

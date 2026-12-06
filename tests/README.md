@@ -59,5 +59,6 @@ When a new member turns up, add it to its table and the tests cover it on every 
 | Names a compiler or tool built, which the entropy check must pass over | `GENERATED`, `masking/test_detect.py` |
 | A tool call and its result, paired in each API's shape (arguments as an object or JSON text, a result in parts) | `FORMATS` × `SHAPES`, `masking/test_calls.py` |
 | A quote escaped against the value it quotes (awk's `\047`, `\x27`, `\u0027`, `&#39;`, `%27`, and `"`'s) | `QUOTE_ESCAPES` × `QUOTED_SECRETS`, `masking/test_decoded.py` |
+| A path of ids and words the model took for a secret (`<appDataDir>/brain/<uuid>/scratch`), and keys in paths that stay one | `test_a_path_of_ids_and_words_is_not_a_secret`, `masking/test_detect.py` |
 
 The live cases themselves are in `e2e/cases/`, and what they are judged by is `e2e/oracle.py` (`CHECKS`, in order).

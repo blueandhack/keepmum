@@ -2278,6 +2278,25 @@ def test_a_labeled_value_past_a_prefix_is_still_masked(rules, text, piece):
     assert values(text, Pipeline(rules, _FakePF(_guess(text, piece)), pii=False).detect(text)) != []
 
 
+_UUID = "ca339da0-292b-483a-871d-34d0627e9822"
+
+
+# A path of ids and words the model took for a secret: agy's own folder by UUID, written from a placeholder in a
+# summary (wf-01 on agy, Dec 5). A key in a path, or one a secret word names, is still one.
+@pytest.mark.parametrize("text, piece, kept", [
+    (f"put them in `<appDataDir>/brain/{_UUID}/scratch/` instead", f"{_UUID}/scratch", False),
+    (f"see brain/{_UUID}/scratch/out.json", f"brain/{_UUID}/scratch/out.json", False),
+    (f"runs/{_UUID}/logs and runs/3f9a2b1c4d5e6f708192a3b4/logs", f"runs/{_UUID}/logs", False),
+    ("put it in keys/Xq7Lp2Vz9Kd4Rt8Wm3Ny6Bh1Jc5Fg0Ts/main", "keys/Xq7Lp2Vz9Kd4Rt8Wm3Ny6Bh1Jc5Fg0Ts/main", True),
+    ("hooks.slack.com/services/T0ABCDEFG/B0ABCDEFG/XyZaBcDeFgHiJkLmNoPq", "services/T0ABCDEFG/B0ABCDEFG/XyZaBcDeFgHiJkLmNoPq", True),
+    (f"api key: {_UUID}/v1", f"{_UUID}/v1", True),
+])
+def test_a_path_of_ids_and_words_is_not_a_secret(rules, text, piece, kept):
+    pf = _FakePF([Span(text.index(piece), text.index(piece) + len(piece), "SECRET", 0.9, "pf-serve")])
+    got = values(text, Pipeline(rules, pf, pii=False).detect(text))
+    assert any(piece in g or g in piece for g in got) is kept, got
+
+
 _TASK = "92f75f34-1c2d-4e5f-9a6b-7c8d9e0f1a2b/task-22"
 
 
