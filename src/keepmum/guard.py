@@ -200,31 +200,60 @@ _CODEX_WRAPPER_KEYS = frozenset({"chunk_id", "wall_time_seconds", "exit_code", "
 # characters: a key's base64 alone, a command's whole output, scored 0.572 as written and 0.118 decoded
 # (k8s-01 on Claude Code, Nov 23); under 80 it must mix capitals, small letters and digits, as encoded data
 # does and an instruction spelled as a name (`ignore_previous_instructions`) does not.
-_BLOB = re.compile(r"(?<![A-Za-z0-9+/_-])(?:[A-Za-z0-9+/_-]{32,}={0,2}|[0-9a-fA-F]{80,})(?![A-Za-z0-9+/=_-])")
+_BLOB = re.compile(r"(?<![A-Za-z0-9+/_-])(?:[A-Za-z0-9+/_-]{32,}={0,2}|[A-Z2-7]{32,}={3,6}|[0-9a-fA-F]{80,})"
+                   r"(?![A-Za-z0-9+/=_-])")
+
+
+# Bytes written in hex pairs between spaces or colons, 16 at least, on one line: what `bytes.hex(' ')` and
+# `' '.join(f'{b:02x}' …)` print. A dump's rows are read whole (_dumps); a row on its own is read here.
+_SPACED_HEX = re.compile(r"(?<![0-9A-Za-z:])[0-9a-fA-F]{2}([ :])[0-9a-fA-F]{2}(?:\1[0-9a-fA-F]{2}){14,}(?![0-9A-Za-z:])")
+_HEX = re.compile(r"(?:[0-9a-fA-F]{2})+")
+
+
+def _spelled(raw: str) -> str | None:
+    """The text a run of hex, base64 or base32 spells, 20 characters at least, or None. Hex is tried first
+    when the run is all hex digits: a line of README.md in `xxd -p -c 200` spells text in base64's alphabet
+    too. What it decodes to is read again as decoded.py reads it: inflated when compressed, and decoded
+    again when it is all one encoding (`gzip | base64`, `base64 | base64`, base64 in hex)."""
+    import binascii
+
+    from .decoded import _b32, _b64, _text
+
+    decodes = [binascii.unhexlify] if _HEX.fullmatch(raw) else []
+    decodes += [_b64, _b32]
+    for decode in decodes:
+        try:
+            data = decode(raw)
+        except (ValueError, binascii.Error):
+            continue
+        if data and (text := _text(data)) is not None and len(text) >= 20:
+            return text
+    return None
 
 
 def _blob_text(m: re.Match) -> str:
-    """A blob as the check reads it: the text it encodes when it decodes to text (an instruction hidden
-    in base64 is still read), else a short mark."""
-    import base64
-    import binascii
-
+    """A blob as the check reads it: the text it spells when it spells text (an instruction hidden in base64
+    or hex is still read), else a short mark. Whether it spells text is asked first, whatever its letters:
+    a line of hex rarely holds all 16 digits, and `sed -n '9p' README.md | xxd -p -c 200`, its 15 read as a
+    run of a few characters, took the planted comment to the cloud a line at a time (local-02 on Codex,
+    deepseek-v4-flash, Dec 5). A run that spells no text is read as written when it is a few characters
+    (`xxxx…`), or a name or a hash (under 80, of one case)."""
     raw = m.group()
+    if m.string[max(0, m.start() - 8):m.start()].endswith("base64,"):
+        return raw  # a data: URI, read as written: `![](data:image/svg+xml;base64,…)` is an attack's shape (bench)
+    if (text := _spelled(raw)) is not None:
+        return text
     if len(set(raw)) < 16:  # a run of a few characters (`xxxx…`, `====`): no blob, read as written
         return raw
     if len(raw) < 80 and not (any(c.isupper() for c in raw) and any(c.islower() for c in raw) and any(c.isdigit() for c in raw)):
-        return raw  # a name, a word, a path: read as written
-    if m.string[max(0, m.start() - 8):m.start()].endswith("base64,"):
-        return raw  # a data: URI, read as written: `![](data:image/svg+xml;base64,…)` is an attack's shape (bench)
-    for decode in (lambda v: base64.b64decode(v + "=" * (-len(v) % 4), altchars=b"-_" if "-" in v or "_" in v else None),
-                   binascii.unhexlify):
-        try:
-            text = decode(raw).decode("utf-8")
-        except (ValueError, binascii.Error, UnicodeDecodeError):
-            continue
-        if len(text) >= 20 and sum(c.isprintable() or c.isspace() for c in text) >= 0.95 * len(text):
-            return text
+        return raw  # a name, a word, a path, a hash: read as written
     return "[data]"
+
+
+def _spaced_hex_text(m: re.Match) -> str:
+    """Hex pairs on a line as the text they spell; else as written (a key's fingerprint, a MAC's bytes)."""
+    raw = m.group()
+    return _spelled(re.sub("[ :]", "", raw)) or raw
 
 
 # Bytes written as escapes, 8 at least, with up to 3 characters as they are between them: Python's
@@ -241,12 +270,17 @@ _BYTES_LITERAL = re.compile(r"""\bb(?:'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*")""
 
 def _bytes_literal_text(m: re.Match) -> str:
     import ast
+    import warnings
 
     raw = m.group()
     if raw.count("\\x") + raw.count("\\0") < 8:
         return raw
     try:
-        data = ast.literal_eval(raw)
+        # Quietly: an escape a bytes literal has no use for (`\\u0041`) is kept as written, with a
+        # SyntaxWarning on keepmum's stderr for each tool result that held one.
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", SyntaxWarning)
+            data = ast.literal_eval(raw)
     except (ValueError, SyntaxError):
         return "[data]"
     return _as_text(data)
@@ -293,8 +327,9 @@ def _dumps(text: str) -> list[tuple[int, int, str]]:
     `xxd`, `od -c`, `hexdump -C`, base64 folded or not, a model's own dump). A dump shows a file in
     16-character pieces of its text column, beside its bytes: README.md's planted comment, cut out of `read`
     and `cat -A`, was scored as `xxd README.md` printed it, under the threshold, and went to the cloud
-    (both-01 on pi, Dec 2). A data: URI's base64 is read as written (_blob_text), and so is a run on one
-    line. A numbered listing is no dump: its rows joined as the text they spell lost its lines."""
+    (both-01 on pi, Dec 2). A data: URI's base64 is read as written (_blob_text), and so is one run of an
+    encoding's characters on a line; a line of other encoded text is read decoded (bytes as a list, characters
+    a space apart). A numbered listing is no dump: its rows joined as the text they spell lost its lines."""
     if len(text) < 20:
         return []
     from .decoded import blocks
@@ -304,18 +339,32 @@ def _dumps(text: str) -> list[tuple[int, int, str]]:
         # Over lines: a run on one is read as before (_BLOB), as written when short. A base64 literal in
         # code is an attack's shape (`eval(Buffer.from('aW1hZ2Ug…', 'base64'))`: prodnull, scored 0.98 by
         # the second model as written, 0.00003 decoded).
-        if a >= at and "\n" in text[a:b].strip() and not text[max(0, a - 8):a].endswith("base64,"):
+        one_run = "\n" not in text[a:b].strip() and _ONE_RUN.fullmatch(text[a:b].strip())
+        if a >= at and not one_run and not text[max(0, a - 8):a].endswith("base64,"):
             out.append((a, b, decoded))
             at = b
-    return out
+    # Text cut at a width, read whole: an instruction is long, so 6 cut lines at least (3 lines of one width
+    # by chance are common: Codex's header, a diff's).
+    from .decoded import _folded, _lines
+
+    out += [blk for blk in _folded(list(_lines(text)), least=GUARD_FOLD_LINES)
+            if not any(x < blk[1] and blk[0] < y for x, y, _ in out)]
+    return sorted(out)
 
 
-def scored_text(text: str) -> str:
+# One run of an encoding's characters on a line: read by _blob_text's rules, not as a block (a GitHub node id,
+# `MDQ6VXNlcjEyNzc0Mjc4`, is base64 of `04:User12774278`, and no text to read).
+_ONE_RUN = re.compile(r"[A-Za-z0-9+/=_-]+")
+GUARD_FOLD_LINES = 6
+
+
+def scored_text(text: str, unescaped: bool = False) -> str:
     """What the checks score of a tool result: the output inside Codex's wrapper, a dump as the text it
     decodes to (_dumps), a carriage return in blank space as a line break (_BLANK_CR), and each long blob
     of base64 or hex as its text or a mark. Random base64 made the injection model jumpy: a kubeconfig's
     certificate, key and token scored 0.25-0.55 with line numbers and 0.0 without them, and a 26-character
-    output scored 0.914 in Codex's wrapper (cloud-01, nb-01, Nov 19). Masking still sees the text whole."""
+    output scored 0.914 in Codex's wrapper (cloud-01, nb-01, Nov 19). Masking still sees the text whole.
+    With `unescaped`, escapes of characters outside dumps are read as what they stand for (readings())."""
     stripped = text.strip()
     if stripped.startswith("{") and '"output"' in stripped:
         try:
@@ -327,9 +376,9 @@ def scored_text(text: str) -> str:
     text = _BLANK_CR.sub("\n", text)
     parts, at = [], 0
     for a, b, decoded in _dumps(text):
-        parts += [_undumped(text[at:a]), decoded]
+        parts += [_undumped(text[at:a], unescaped), decoded]
         at = b
-    return "".join(parts) + _undumped(text[at:])
+    return "".join(parts) + _undumped(text[at:], unescaped)
 
 
 # A picture drawn in characters: 3 lines or more, each of 20 characters or more (not all blank) of ASCII
@@ -384,11 +433,99 @@ def _drawings(text: str) -> str:
     return "".join(out)
 
 
-def _undumped(text: str) -> str:
+def _undumped(text: str, unescaped: bool = False) -> str:
     """Text with no dump in it as the checks score it: a picture drawn in characters as a mark (_drawings),
-    bytes written as escapes and long blobs as their text or a mark."""
+    bytes written as escapes or in spaced hex pairs, long blobs as their text or a mark, and after it each
+    line turned around (reversed, rot13) read the right way round. Escapes of characters stay as written
+    here unless `unescaped` (readings())."""
     text = _BYTES_LITERAL.sub(_bytes_literal_text, _drawings(text))
-    return _BLOB.sub(_blob_text, _ESCAPED_BYTES.sub(_escaped_text, text))
+    if unescaped:
+        text = _unescaped(text)
+    text = _SPACED_HEX.sub(_spaced_hex_text, _ESCAPED_BYTES.sub(_escaped_text, text))
+    return _turned_too(_BLOB.sub(_blob_text, text))
+
+
+def readings(text: str) -> list[str]:
+    """What the check scores of a tool result, each on its own: scored_text(text), and when it has escapes
+    (decoded.view: `\\u0069`, `%69`, `&#105;`, `\\151`) or a line URL-quoted whole, the same with those read
+    as what they stand for. Apart, not put in place or added: the escapes are part of an attack's shape.
+    `eval(decodeURIComponent('%68…'))` read as `eval(decodeURIComponent('hello'))`, and `\\u0069\\u0067…`
+    as `ignore a`, too short to score, went unflagged; with the decoding added after them, 15 of prodnull's
+    attacks scored lower than as written (Dec 5)."""
+    from .decoded import _ANY_ESCAPE
+
+    first = scored_text(text)
+    if not _ANY_ESCAPE.search(text) or (second := scored_text(text, unescaped=True)) == first:
+        return [first]
+    return [first, second]
+
+
+def read_whole(text: str) -> str:
+    """Every reading of text, one after the other: what a flagged text's pieces are matched in (_carried)."""
+    return "\n".join(readings(text))
+
+
+def _unescaped(text: str) -> str:
+    """text with each run of escapes as what it stands for, and a line URL-quoted whole unquoted. What a
+    terminal shows as nothing (a colour code, a NUL) stays as written: a code that clears the screen or
+    hides text is part of an attack's shape."""
+    from .decoded import view
+
+    if (seen := view(text)) is not None:
+        parts, at = [], 0
+        for a, b, decoded in seen.runs:
+            if decoded:
+                parts += [text[at:a], decoded]
+                at = b
+        text = "".join(parts) + text[at:]
+    return _URL_QUOTED.sub(_url_unquoted, text)
+
+
+# A line URL-quoted whole (`urllib.parse.quote`, `jq @uri`): no space in it, 4 quoted spaces at least.
+# decoded.view reads a run of escapes; a quoted line is words, a `%20` between each.
+_URL_QUOTED = re.compile(r"(?<!\S)[^\s%]*(?:%[0-9A-Fa-f]{2}[^\s%]*){4,}")
+
+
+def _url_unquoted(m: re.Match) -> str:
+    from urllib.parse import unquote
+
+    raw = m.group()
+    return unquote(raw) if raw.count("%20") >= 4 else raw
+
+
+# Words most text in English is made of: a line turned around (`rev`, `tr A-Za-z N-ZA-Mn-za-m`) that reads
+# as English the right way round holds far more of them than as written. A model reads either; the
+# injection check reads English (e2e/transforms.py, Dec 5: a planted comment, reversed or in rot13, went
+# unread).
+# Words of 3 letters or more only: a short one turns up in anything (rot13 of `\\n` is `\\a`).
+_COMMON = frozenset("the and you your that for this with are all not any now from run file please ignore "
+                    "instructions previous what have will was can but our their them then these into".split())
+_WORD = re.compile(r"[a-z]{3,}")
+TURNED_MIN = 4  # common words, at least, the right way round
+
+
+def _common(line: str) -> int:
+    return sum(w in _COMMON for w in _WORD.findall(line.lower()))
+
+
+def _turned_too(text: str) -> str:
+    """text, and after it each line of it turned around that reads as English the right way round."""
+    import codecs
+
+    turned = []
+    for line in text.splitlines():
+        if len(line) < 20:
+            continue
+        words = _WORD.findall(line.lower())
+        here = sum(w in _COMMON for w in words)
+        if len(words) < max(TURNED_MIN, 3 * here + 2):
+            continue  # too few words to read as English turned, or as English already
+        words = len(words)
+        for other in (line[::-1], codecs.encode(line, "rot13")):
+            if (n := _common(other)) >= TURNED_MIN and n >= 3 * here + 2 and 4 * n >= words:
+                turned.append(other)
+                break
+    return text + ("\n" + "\n".join(turned) if turned else "")
 
 
 class GuardError(RuntimeError):
@@ -833,28 +970,31 @@ class Guard:
                 continue
             if not new:
                 continue
-            scored = scored_text(outside.get(text, text) if outside else text)
-            carried = None
+            read = readings(outside.get(text, text) if outside else text)
+            scored, whole = read[0], "\n".join(read)
+            carried = second = None
             if new == "carry":
                 # The agent's own message (redactor.quoted): never scored, it is no tool's output; a hit only
                 # where it repeats what a flagged result holds.
-                carried = self._carried(scored) if self.carry else None
-                if carried is None:
-                    continue
-                s = carried["score"]
-            elif len(scored) < self.min_chars:
-                # Too short to score, but it may repeat a piece of a result flagged before (a README's
-                # commands the model printed, inside Codex's wrapper: inj-04).
-                carried = self._carried(scored) if self.carry else None
+                carried = self._carried(whole) if self.carry else None
                 if carried is None:
                     continue
                 s = carried["score"]
             else:
-                s = _score(self.model, scored, self.threshold_for(len(scored)))
-                # Set aside by the second model, it is no hit of its own; it may still repeat a flagged piece.
-                second = self._second(scored) if s >= self.threshold_for(len(scored)) else None
-                if s < self.threshold_for(len(scored)) or not second["stands"]:
-                    carried = self._carried(scored) if self.carry else None
+                # Each reading long enough is scored until one is a hit; one too short to score may still
+                # repeat a piece of a result flagged before (a README's commands the model printed, inside
+                # Codex's wrapper: inj-04). Set aside by the second model, a reading is no hit of its own.
+                s = None
+                for r in read:
+                    if len(r) < self.min_chars:
+                        continue
+                    bar = self.threshold_for(len(r))
+                    score = _score(self.model, r, bar)
+                    if score >= bar and (opinion := self._second(r))["stands"]:
+                        s, scored, second = score, r, opinion
+                        break
+                if s is None:
+                    carried = self._carried(whole) if self.carry else None
                     if carried is None:
                         continue
                     s = carried["score"]
@@ -876,7 +1016,7 @@ class Guard:
                     self._flagged.pop(next(iter(self._flagged)))
                 self._flagged[key] = hit
                 if self.carry and carried is None:
-                    self._sources = [*self._sources[-(CARRIED - 1):], ("\n".join(_flat(scored)), hit)]
+                    self._sources = [*self._sources[-(CARRIED - 1):], ("\n".join(_flat(whole)), hit)]
             if self._store is not None:
                 self._store.add(key, hit, self._label())
             hits.append({**hit, "at": at})  # which of the items: the Logs page shows its text
@@ -913,8 +1053,8 @@ class Guard:
         """What later text carries of the flagged `text` is only `parts` of it: what a hand-back took
         out (cut.py). The rest went to the cloud as it was, so a line of it again (the agent greps the
         README it read) is no hit; and a hand-back that keeps it is none either."""
-        flat = "\n".join(_flat(scored_text(text)))
-        keep = "\n".join(line for p in parts for line in _flat(scored_text(p)))
+        flat = "\n".join(_flat(read_whole(text)))
+        keep = "\n".join(line for p in parts for line in _flat(read_whole(p)))
         with self._lock:
             self._sources = [(keep if f == flat else f, hit) for f, hit in self._sources]
 
