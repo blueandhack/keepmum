@@ -1,9 +1,12 @@
 """The rules without the model: provider formats, secrets in flags and prose, and personal data."""
 
 import base64
+import os
+import random
 import secrets
 import string
 import sys
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -185,3 +188,50 @@ def test_runs_mark_a_placeholder_from_a_third_of_the_value(rules):
     assert rules.looks_like_placeholder("xxxxxx") and rules.looks_like_placeholder("abcdefghijkl000000")  # 6 of 18
     assert not rules.looks_like_placeholder("kqzmwbtrhvnxpdgls000000")  # 6 of 23
     assert not rules.looks_like_placeholder("kqzmwbtrhvnxpdgl00000")  # a run of 5 is no run
+
+
+# A key whose random part has no digit and ends at a separator is still a key, not its prefix or frame (rules.py's
+# _PIECE): `dckr_pat_kCNr…` passed for a prefix and was not masked (1 Docker Hub token in about
+# 3,000, Dec 6). Every format above: the digits of its random part (after what its keys share) turned to letters
+# it already has, then cut at each separator; a variant its own rule does not match is no such key.
+def _digit_free(make, rng: random.Random) -> str:
+    fixed = len(os.path.commonprefix([make() for _ in range(4)]))
+    value = make()
+    letters = sorted({c for c in value[fixed:] if c.isalpha()}) or ["x"]
+    return value[:fixed] + "".join(rng.choice(letters) if c.isdigit() else c for c in value[fixed:])
+
+
+# Formats whose random part may end at a `-` or `_`: the ones the frame and prefix checks could take for a prefix.
+SEPARATOR_ENDED = {"docker-hub-token", "gitlab-token", "google-oauth-access-token", "planetscale-token", "vault-token",
+                   "square-access-token", "heroku-api-key", "pypi-token"}
+
+
+def test_a_key_with_no_digit_ending_at_a_separator_is_still_a_key(rules):
+    rng, asked, missed = random.Random(6), Counter(), []
+    for rule, make in PROVIDERS:
+        regex = next(r.regex for r in rules.rules if r.id == rule)
+        for _ in range(50):
+            base = _digit_free(make, rng)
+            for value in {base, base[:-1] + "-", base[:-1] + "_", base[:-2] + "_4", base[:-2] + "-z"}:
+                text = f"export SVC={value}\n"
+                if not any(m.group(m.re.groups and 1) == value for m in regex.finditer(text)):
+                    continue
+                asked[rule] += 1
+                if not any(v == value and k == "SECRET" for v, k, _ in found(rules, text)):
+                    missed.append(value)
+    assert missed == []
+    assert SEPARATOR_ENDED <= set(asked), SEPARATOR_ENDED - set(asked)
+
+
+# What is still a key's prefix or frame, and so no secret, with _PIECE: words in one case or capitalized.
+@pytest.mark.parametrize("value,public", [
+    ("sk_live_", True), ("ghp_", True), ("dckr_pat_", True), ("github_pat_", True), ("FLWSECK_TEST-", True),
+    ("PMAK-", True), ("xoxe.xoxb-1-", True), ("xoxb-12345678901-", True), ("token:ghp_", True),
+    ("STRIPE_SECRET_KEY=sk_live_", True), ("Bearer_", True),
+    ("dckr_pat_" + "kCNrcFfOoMGjKrpeUfpfyIOjGo-", False), ("dckr_pat_" + "ovssflkhglxRN-gVEDIcpuUbqP-", False),
+    ("dckr_pat_" + "zBjPJKJnmkaB_oEHayqrMIyHf_", False), ("glrt-QpWkZmXrTyLs-", False), ("sk_live_" + "AbCdEfGhIjKlMnOp_", False),
+])
+def test_a_prefix_is_words_in_one_case(value, public):
+    from keepmum.detect.rules import is_reference
+
+    assert is_reference(value) is public

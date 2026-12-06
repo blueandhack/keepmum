@@ -521,17 +521,22 @@ _FIELD_END = ("", ",", ";", ")", "]", "}", ">", " ", "\t", "\n", "\r")
 # A field named only for holding something: what it holds is what the name before it says (`secret_key: value=…`).
 _GENERIC_FIELD = frozenset("value val v data content contents text raw string str plaintext plain b64 base64 hex".split())
 
+# A piece of a key's prefix: a short word in one case, or capitalized (`sk`, `live`, `xoxb`, `dckr`, `FLWSECK`,
+# `Bearer`). Not a key's random part, which mixes cases in one long run: with any letters allowed, a key whose
+# random part has no digit and ends at a separator, `dckr_pat_kCNr…`, passed for its
+# prefix and was not masked (about 1 Docker Hub token in 3,000, Dec 6).
+_PIECE = r"(?:[A-Z]?[a-z]{1,12}|[A-Z]{1,12})"
 # A key's prefix alone (`sk_live_`), words and separators only: what a key looks like, not one (doc-02).
 # Also after its name, as an agent shows a key's kind and not the key: `cut -c1-12` of a config printed
 # `token:ghp_` and the model took it for a secret (multi-01 on Claude Code, Dec 3).
-_PREFIX_ONLY = re.compile(r"(?:[\w.-]+[:=][ \t]*)?[A-Za-z]+(?:[_-][A-Za-z]+)*[_-]")
+_PREFIX_ONLY = re.compile(rf"(?:[\w.-]+[:=][ \t]*)?{_PIECE}(?:[_-]{_PIECE})*[_-]")
 # A token's frame alone: its prefix, then numbers and separators only. The numbers are ids (Slack's team
 # and bot, before the random part); a key's random part has letters in it. `xoxb-12345678901-12345678901-`
 # in an agent's web search, for a Slack token's look (self-01 on agy, Dec 4).
-_FRAME_ONLY = re.compile(r"[A-Za-z]+(?:[._-][A-Za-z]+)*[_-][\d._-]*")
+_FRAME_ONLY = re.compile(rf"{_PIECE}(?:[._-]{_PIECE})*[_-][\d._-]*")
 # A guess's frame (the model's): cut off at a separator, where the random part would start. `xoxe.xoxb-1-`, a
 # rotating Slack token's kind in a search's summary (self-01 on agy, Dec 4). Not `summer-2024`: a password.
-_FRAME_CUT = re.compile(r"[A-Za-z]+(?:[._-][A-Za-z]+)*[_-](?:\d+[._-])*")
+_FRAME_CUT = re.compile(rf"{_PIECE}(?:[._-]{_PIECE})*[_-](?:\d+[._-])*")
 
 
 def is_reference(value: str) -> bool:
