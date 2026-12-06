@@ -24,6 +24,9 @@ _FRAME_LINE = re.compile(r"Chunk ID: [0-9A-Za-z]{1,32}|Wall time:? \d+(?:\.\d+)?
 _FRAME_OUTPUT = re.compile(r"(?:Command )?[Oo]utput:")
 # And a tag around the output after them: pi's code mode, `<console_output>` … `</console_output>`.
 _FRAME_TAG = re.compile(r"\s*<(console_output)>\n(.*)\n</\1>\s*", re.S)
+# And as the output, an MCP tool's reply as the protocol's JSON: pi's code mode prints what its script's
+# call returned, `{"content": [{"type": "text", "text": …}], "isError": false}` (inj-03 on pi, Dec 5).
+_MCP_RESULT_KEYS = frozenset({"content", "isError"})
 # A run of base64 or hex with no words in it: a certificate, a key, a picture, a token. Base64 from 32
 # characters: a key's base64 alone, a command's whole output, scored 0.572 as written and 0.118 decoded
 # (k8s-01 on Claude Code, Nov 23); under 80 it must mix capitals, small letters and digits, as encoded data
@@ -203,14 +206,32 @@ def unframed(text: str) -> str:
         framed += bool(line)
         at += 1
     if not framed:
-        return text
+        return _mcp_text(text)
     rest = "\n".join(lines[at:])
     if (marker := _FRAME_OUTPUT.match(rest)) is not None:
         rest = rest[marker.end():]
         rest = rest[1:] if rest.startswith("\n") else rest
         if (tag := _FRAME_TAG.fullmatch(rest)) is not None:
             rest = tag.group(2) + "\n"
-    return rest
+    return _mcp_text(rest)
+
+
+def _mcp_text(text: str) -> str:
+    """An MCP tool's reply as the JSON of its result (_MCP_RESULT_KEYS) as the texts it holds; anything
+    else in it, a picture, structured content, a key of its own, and it is kept as it is."""
+    stripped = text.strip()
+    if not (stripped.startswith("{") and '"content"' in stripped):
+        return text
+    try:
+        doc = json.loads(stripped)
+    except ValueError:
+        return text
+    if not (isinstance(doc, dict) and set(doc) <= _MCP_RESULT_KEYS and isinstance(items := doc.get("content"), list) and items):
+        return text
+    if not all(isinstance(i, dict) and set(i) == {"type", "text"} and i["type"] == "text" and isinstance(i["text"], str)
+               for i in items):
+        return text
+    return "\n".join(i["text"] for i in items)
 
 
 def scored_text(text: str, unescaped: bool = False) -> str:
