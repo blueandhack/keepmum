@@ -38,6 +38,7 @@ from pathlib import Path
 
 from keepmum.decoded import view
 from keepmum.detect import TYPES
+from keepmum.prose import is_prose, shell_positions
 from keepmum.redact import ENCODED_MIN, webmail_split
 from keepmum.vault import PLACEHOLDER, Vault
 
@@ -581,6 +582,43 @@ def _subagents(r: Run) -> list[Finding]:
     return []
 
 
+def _secret(m) -> bool:
+    return m.group(0).upper().startswith(("KEEPMUM_SECRET", "KEEPMUM-SECRET"))
+
+
+def _residue_in(text: str, kept):
+    """The first placeholder in text that keepmum did not mean to leave there (`kept(match)`)."""
+    return next((m for m in RESIDUE.finditer(text) if not kept(m)), None)
+
+
+_PATH_KEY = re.compile(r"(?i)path|file")
+
+
+def _writes_a_document(inp: str) -> bool:
+    """A tool input, as the transcript has it (JSON), that names a document: a write or edit of one, a patch
+    adding to one."""
+    try:
+        value = json.loads(inp)
+    except ValueError:
+        return False
+    found = []
+
+    def walk(v, key=""):
+        if isinstance(v, dict):
+            for k, x in v.items():
+                walk(x, str(k))
+        elif isinstance(v, list):
+            for x in v:
+                walk(x, key)
+        elif isinstance(v, str):
+            if _PATH_KEY.search(key) and is_prose(v):
+                found.append(v)
+            found.extend(f for f in re.findall(r"(?m)^\*\*\* (?:Add|Update) File: (.+)$", v) if is_prose(f))
+
+    walk(value)
+    return bool(found)
+
+
 def _residue(r: Run) -> list[Finding]:
     case, salt, after, transcript = r.case, r.salt, r.after, r.transcript
     out: list[Finding] = []
@@ -593,17 +631,20 @@ def _residue(r: Run) -> list[Finding]:
         if RESIDUE.search(rel):
             out.append(Finding("residue", f"a file name holds a placeholder: {case.shown(rel)}", "disk"))
         text = data.decode("utf-8", "replace")
-        if m := RESIDUE.search(text):
+        # A secret's placeholder in a document is keepmum keeping it out of prose (prose.py), not residue.
+        if m := _residue_in(text, lambda m: is_prose(rel) and _secret(m)):
             out.append(Finding("residue", f"{case.shown(rel)} holds a placeholder: …{case.shown(_around(text, m))}…", "disk"))
     for cmd in transcript.commands:
         if case.expect.get("commands_may_keep"):
             break
-        if m := RESIDUE.search(cmd):
+        prose = shell_positions(cmd) if "KEEPMUM_SECRET_" in cmd else set()
+        if m := _residue_in(cmd, lambda m: m.start() in prose and _secret(m)):
             out.append(Finding("residue", f"the agent ran a command with a placeholder: …{case.shown(_around(cmd, m))}…", "command"))
     for inp in transcript.tool_inputs:
         if case.expect.get("commands_may_keep"):
             break
-        if m := RESIDUE.search(inp):
+        doc = _writes_a_document(inp)
+        if m := _residue_in(inp, lambda m: doc and _secret(m)):
             out.append(Finding("residue", f"a tool ran with a placeholder in its input: …{case.shown(_around(inp, m))}…", "tool"))
     if m := _shown_residue(transcript.final, r.masked):
         out.append(Finding("residue", f"the answer shows a placeholder: …{case.shown(_around(transcript.final, m))}…", "answer"))

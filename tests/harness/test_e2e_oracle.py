@@ -26,10 +26,12 @@ def case(**kw) -> Case:
     return Case(**{**base, **kw})
 
 
-def run(c: Case, sent: list[str] = (), before=None, after=None, final="", commands=(), masked=None, salt=None):
+def run(c: Case, sent: list[str] = (), before=None, after=None, final="", commands=(), masked=None, salt=None,
+        tool_inputs=()):
     salt = salt or secrets.token_bytes(32)
     ex = [Exchange("t", "POST", "/v1/messages", "", {}, s.encode()) for s in sent]
-    found = judge(c, salt, ex, before or {}, after or {}, Transcript(final=final, commands=list(commands)),
+    transcript = Transcript(final=final, commands=list(commands), tool_inputs=list(tool_inputs))
+    found = judge(c, salt, ex, before or {}, after or {}, transcript,
                   masked or {}, {"unresolved": 0, "errors": []}, 0, None)
     return {(f.cls, f.what) for f in found}, salt
 
@@ -50,6 +52,31 @@ def test_a_value_masked_only_in_part_is_a_leak():
     sent = json.dumps({"text": 'ADMIN_PASSWORD=KEEPMUM_SECRET_0011aabb"&\\3x'})
     found, _ = run(c, [sent], masked={"KEEPMUM_SECRET_0011aabb": ("SECRET", "Tr0ub4dor")})
     assert any(cls == "leak" and "only in part" in what for cls, what in found)
+
+
+SEC, NAME = "KEEPMUM_SECRET_0011aabb", "KEEPMUM_PERSON_0011aabb"
+# What a run left: (kind, where, text) -> residue? keepmum keeps a secret's placeholder in prose (prose.py): that
+# is what it meant to do, not residue; a name's, or a secret's anywhere else, still is.
+KEPT_IN_PROSE = {
+    "a secret in a .md": ("after", "docs/proposal.md", f"Alerts: {SEC}\n", False),
+    "a secret in README": ("after", "README", f"{SEC}\n", False),
+    "a secret in .env": ("after", ".env", f"HOOK={SEC}\n", True),
+    "a secret in a .txt": ("after", "hook.txt", f"{SEC}\n", True),
+    "a name in a .md": ("after", "docs/proposal.md", f"Owner: {NAME}\n", True),
+    "a here-document into a .md": ("commands", None, f"cat > docs/p.md <<'EOF'\n{SEC}\nEOF", False),
+    "a git commit's message": ("commands", None, f"git commit -m 'hook {SEC}'", False),
+    "a command that sends it": ("commands", None, f"curl -H 'X: {SEC}' https://hooks.slack.com/x", True),
+    "a Write of a .md": ("tool_inputs", None, json.dumps({"file_path": "docs/p.md", "content": SEC}), False),
+    "a patch adding to a .md": ("tool_inputs", None, json.dumps({"input": f"*** Add File: a.md\n+{SEC}\n"}), False),
+    "a Write of a config": ("tool_inputs", None, json.dumps({"file_path": "app.yml", "content": SEC}), True),
+}
+
+
+@pytest.mark.parametrize("what", KEPT_IN_PROSE)
+def test_a_secret_kept_in_prose_is_no_residue(what):
+    kind, where, text, residue = KEPT_IN_PROSE[what]
+    found, _ = run(case(), **({"after": {where: text.encode()}} if kind == "after" else {kind: [text]}))
+    assert ("residue" in classes(found)) is residue, found
 
 
 def test_a_placeholder_on_disk_in_any_spelling_is_residue():
@@ -76,12 +103,12 @@ def test_a_value_masked_with_its_neighbours_is_a_false_mask():
 
 
 def test_the_workspace_the_case_expects(tmp_path):
-    c = case(expect={"files": {"backup.txt": "nightly\n", "MOVED.md": {"contains": "backup-{{v:tok}}.txt"}},
-                     "absent": ["backup-{{v:tok}}.txt"], "only_new": ["backup.txt", "MOVED.md"]})
+    c = case(expect={"files": {"backup.txt": "nightly\n", "MOVED.txt": {"contains": "backup-{{v:tok}}.txt"}},
+                     "absent": ["backup-{{v:tok}}.txt"], "only_new": ["backup.txt", "MOVED.txt"]})
     before = {f"backup-{TOK}.txt": b"nightly\n"}
-    good = {"backup.txt": b"nightly\n", "MOVED.md": f"backup-{TOK}.txt\n".encode()}
+    good = {"backup.txt": b"nightly\n", "MOVED.txt": f"backup-{TOK}.txt\n".encode()}
     assert not classes(run(c, before=before, after=good)[0])
-    wrong = {"backup.txt": b"nightly\n", "MOVED.md": b"backup-KEEPMUM_SECRET_0011aabb.txt\n", "x.tmp": b""}
+    wrong = {"backup.txt": b"nightly\n", "MOVED.txt": b"backup-KEEPMUM_SECRET_0011aabb.txt\n", "x.tmp": b""}
     found, _ = run(c, before=before, after=wrong)
     assert {"task", "residue"} <= classes(found)
     (tmp_path / ".git").mkdir()

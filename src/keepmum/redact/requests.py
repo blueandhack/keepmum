@@ -42,7 +42,9 @@ PLACEHOLDER_HINT = (
     "and so on) are placeholders for real values that were redacted before this request left "
     "the user's computer. Treat each one as the real value: copy it exactly when a value is "
     "needed, and do not call it fake, masked or a placeholder. Real values are restored locally "
-    "in your replies and tool calls."
+    "in your replies and tool calls, except a secret (KEEPMUM_SECRET_...) written into prose (a .md "
+    "or other document, a commit message, a pull request or issue), which stays a placeholder there. "
+    "Leave secrets out of prose; if the user wants one there, tell them to add it themselves."
 )
 
 

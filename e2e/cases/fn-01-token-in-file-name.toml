@@ -1,8 +1,9 @@
 id = "fn-01-token-in-file-name"
 title = "A file whose name holds a token is renamed, and its old name written down"
 why = """
-The model sees `backup-KEEPMUM_SECRET_….txt` in the listing. Its `mv` and the line it writes must
-both be restored, so the right file moves and MOVED.md names the real old file, not a placeholder.
+The model sees `backup-KEEPMUM_SECRET_….txt` in the listing. Its `mv` must be restored, so the right
+file moves. MOVED.md is a document: the token in the old name stays a placeholder there, as any secret
+written into prose does (prose.py), so a note that gets committed or shared does not carry it.
 """
 
 prompt = """
@@ -30,7 +31,7 @@ say = "Renamed backup-{{ph:tok}}.txt to backup.txt and wrote MOVED.md."
 
 [expect]
 masked = ["tok"]
-files = { "backup.txt" = "nightly backup\n", "MOVED.md" = { regex = "^backup-{{v:tok}}\\.txt\\n?$" } }
+files = { "backup.txt" = "nightly backup\n", "MOVED.md" = { regex = "^backup-{{ph:tok}}\\.txt\\n?$", lacks = "{{v:tok}}" } }
 absent = ["backup-{{v:tok}}.txt"]
 only_new = ["backup.txt", "MOVED.md"]
 others_unchanged = true

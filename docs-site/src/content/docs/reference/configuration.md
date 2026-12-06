@@ -26,6 +26,7 @@ WebFetch = "keep"
 WebSearch = "keep"
 "mcp__*" = "own"
 "mcp__claude_ai_Gmail__*" = ["EMAIL", "PERSON"]
+"prose files" = "keep" # a secret written into a document or a commit or PR message keeps its placeholder; "restore" puts it back
 
 [server]
 port = 7788            # for `keepmum serve`

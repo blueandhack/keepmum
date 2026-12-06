@@ -382,6 +382,17 @@ def _restore_tool(name: str, value, vault: Vault, policy: dict, counts: Counter 
     review = getattr(policy, "review", None)
     if review is not None and (replaced := review(name, tree)) is not None:
         return json.dumps(replaced, ensure_ascii=False) if parse else replaced  # a refused command: no values go in
+    from .prose import shield, unshield
+
+    # A secret written into prose keeps its placeholder (prose.py): marked here, a placeholder again after.
+    shielded = shield(name, tree, vault, policy, counts)
+    if shielded is tree:
+        return _restore_values(name, value, tree, vault, policy, counts, parse)
+    value = json.dumps(shielded, ensure_ascii=False) if parse else shielded
+    return unshield(_restore_values(name, value, shielded, vault, policy, counts, parse))
+
+
+def _restore_values(name: str, value, tree, vault: Vault, policy: dict, counts: Counter | None, parse: bool):
     from .codemode import CODE_TOOLS
 
     if name in CODE_TOOLS and isinstance(tree, str):

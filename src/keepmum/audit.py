@@ -437,9 +437,12 @@ def config_changes(old: dict, new: dict) -> list[dict]:
             # A tool that now gets real values it did not get before weakens.
             from .restore import rule_for
 
-            # A key added or removed: what the next broader rule ("mcp__*", the default) gave.
-            was = rule_for(tool, a)[1]
-            now = rule_for(tool, b)[1]
+            # A key added or removed: what the next broader rule ("mcp__*", the default) gave. Prose keeps
+            # secrets unless set (prose.py).
+            from .prose import PROSE_KEY
+
+            was = a.get(tool, "keep") if tool == PROSE_KEY else rule_for(tool, a)[1]
+            now = b.get(tool, "keep") if tool == PROSE_KEY else rule_for(tool, b)[1]
             out.append({"setting": f"restore.{tool}", "from": a.get(tool), "to": b.get(tool),
                         "weakens": _lets_out_more(was, now)})
     return out
