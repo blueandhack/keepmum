@@ -2298,6 +2298,14 @@ _UUID = "ca339da0-292b-483a-871d-34d0627e9822"
     ("put it in keys/Xq7Lp2Vz9Kd4Rt8Wm3Ny6Bh1Jc5Fg0Ts/main", "keys/Xq7Lp2Vz9Kd4Rt8Wm3Ny6Bh1Jc5Fg0Ts/main", True),
     ("hooks.slack.com/services/T0ABCDEFG/B0ABCDEFG/XyZaBcDeFgHiJkLmNoPq", "services/T0ABCDEFG/B0ABCDEFG/XyZaBcDeFgHiJkLmNoPq", True),
     (f"api key: {_UUID}/v1", f"{_UUID}/v1", True),
+    # Words only: a folder named after a person, `.../w/Margaret Thornbury/project/.codex` in Codex's writable roots,
+    # and the model took the surname on (fn-05 on Codex, Dec 6). Restored, it hid; kept in prose, WHERE.md showed it.
+    ("roots are `/tmp/w/Margaret Thornbury/project/.codex`", "Thornbury/project", False),
+    ("roots are `/tmp/w/Margaret Thornbury/project/.codex`", "Thornbury/project/.codex", False),
+    ("cd ~/Documents/Acme Reports/drafts", "Reports/drafts", False),
+    ("the secret is correct/Horse7/battery", "correct/Horse7/battery", True),
+    ("password: correct/horse/battery", "correct/horse/battery", True),
+    ("put it in keys/Xq7LpVzKdRtWmNyBhJcFgTs/main", "keys/Xq7LpVzKdRtWmNyBhJcFgTs/main", True),
 ])
 def test_a_path_of_ids_and_words_is_not_a_secret(rules, text, piece, kept):
     pf = _FakePF([Span(text.index(piece), text.index(piece) + len(piece), "SECRET", 0.9, "pf-serve")])
