@@ -527,7 +527,10 @@ class Stats:
                               "categories": h.get("categories"), "earlier": h.get("earlier", False),
                               "action": action, "client": client, "provider": provider, **(about or {}),
                               # The second opinion (Guard._second): its score, or why the hit stood without it.
-                              **({"second": h["second"]} if "second" in h else {})})
+                              **({"second": h["second"]} if "second" in h else {}),
+                              # Why it is a hit without its own score: a read of a source flagged earlier in the
+                              # session (taint), or a piece of a flagged result.
+                              **{k: True for k in ("tainted", "carried") if h.get(k)}})
                 text, prompt = (shown[i] if shown and i < len(shown) else (None, None))
                 if text or prompt:
                     self.check_texts[self._check_seq] = {"text": text, "prompt": prompt}

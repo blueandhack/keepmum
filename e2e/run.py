@@ -452,7 +452,8 @@ def run_one(case, agent, mode: str, rep: int, model: str | None, extra: list[str
                    "restarted": restarted.is_set(),
                    # `second`: the injection check's second opinion, its score, or "failed"/"missing" when the
                    # hit stood without it.
-                   "hits": [{k: h.get(k) for k in ("check", "action", "source", "score", "chars", "second")} for h in hits],
+                   "hits": [{k: h.get(k) for k in ("check", "action", "source", "score", "chars", "second", "tainted", "carried")}
+                            for h in hits],
                    "warned": sorted({h.get("check") for h in hits if h.get("action") == "warned"}),
                    # The Tools page: the network tools the agent offered, each with what it says it does.
                    "tools": [s for p in proxies if p.tools is not None for s in p.tools.snapshot(p.policy)],

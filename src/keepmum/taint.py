@@ -25,7 +25,7 @@ import threading
 from collections import OrderedDict
 from typing import NamedTuple
 
-from .calls import answered
+from .calls import answered, text_of
 
 # Programs whose output is what they read: a file named to one of them is read (`sed -n 9p README.md`, its
 # script `9p` among the names is matched against nothing). `ls`, `wc`, `stat`, `file`, `git` are not here:
@@ -250,24 +250,63 @@ def for_text(reads: list[Read], text: str) -> list[Read]:
 
 
 # A session's id, where the agent sends one in the body: Claude Code's metadata.user_id ends in its session,
-# Codex's Responses requests carry prompt_cache_key. Else the conversation's first message the user sent, which
-# every request of it repeats.
+# Codex's Responses requests carry prompt_cache_key; a sub-agent's requests carry its parent's. Else the
+# conversation's first message the user sent, which every request of it repeats: its text, not its parts as
+# sent, as pi and opencode move a cache mark (`cache_control`) from one request to the next, and the same
+# conversation was two sessions (sub-01, Dec 5). A sub-agent of those is a session of its own, joined to its
+# parent's by the task it was given (Taint.joined).
 def session_of(body: dict) -> str:
     meta = body.get("metadata")
     if isinstance(meta, dict) and isinstance(uid := meta.get("user_id"), str) and "session" in uid:
         return "id:" + uid
     if isinstance(key := body.get("prompt_cache_key"), str) and key:
         return "id:" + key
+    content = _first_user(body)
+    if content is None:
+        return ""
+    text = text_of(content)
+    raw = text if text is not None else json.dumps(content, sort_keys=True, ensure_ascii=False, default=str)
+    return "first:" + hashlib.sha256(raw.encode("utf-8", "surrogatepass")).hexdigest()[:32]
+
+
+def _first_user(body: dict):
     for field in ("messages", "input", "contents"):
         items = body.get(field)
         if not isinstance(items, list):
             continue
         for m in items:
             if isinstance(m, dict) and m.get("role") == "user":
-                content = m.get("content", m.get("parts"))
-                raw = json.dumps(content, sort_keys=True, ensure_ascii=False, default=str)
-                return "first:" + hashlib.sha256(raw.encode("utf-8", "surrogatepass")).hexdigest()[:32]
-    return ""
+                return m.get("content", m.get("parts"))
+    return None
+
+
+def first_text(body: dict) -> str:
+    """The text of the conversation's first message from the user: a sub-agent's holds its task."""
+    return text_of(_first_user(body)) or ""
+
+
+# A task the model gives a sub-agent, in its call: Claude Code's Task and opencode's `prompt`, pi's `task`, agy's
+# `Prompt`, Codex's `message`. The sub-agent's first message holds it, behind its agent's words (`Task: …`,
+# `You are a subagent spawned by another session.`, agy's `content=…`).
+TASK_KEYS = frozenset({"prompt", "task", "message", "instructions"})
+TASK_MIN = 20
+TASKS = 256  # tasks kept, the least recent dropped
+
+
+def tasks_in(value) -> list[str]:
+    """The tasks a tool call's input gives a sub-agent (TASK_KEYS), each TASK_MIN characters or more."""
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return []
+    if not isinstance(value, dict):
+        return []
+    return [v for k, v in value.items() if k.lower() in TASK_KEYS and isinstance(v, str) and len(v.strip()) >= TASK_MIN]
+
+
+def _squeezed(text: str) -> str:
+    return " ".join(text.split())
 
 
 SESSIONS = 64  # sessions kept, the least recent dropped
@@ -296,6 +335,37 @@ class Taint:
         self._sessions: OrderedDict[str, OrderedDict[str, dict]] = OrderedDict()
         self._max_sessions, self._max_sources = sessions, sources
         self._lock = threading.Lock()
+        self._tasks: OrderedDict[str, str] = OrderedDict()  # a task given to a sub-agent -> its parent's session
+        self._joined: OrderedDict[str, str] = OrderedDict()  # a session -> the one it is part of (itself if none)
+
+    def delegate(self, session: str, value) -> None:
+        """Remember the tasks a tool call in the model's reply gives a sub-agent (tasks_in), from `session`."""
+        if not session:
+            return
+        with self._lock:
+            parent = self._joined.get(session, session)
+            for task in tasks_in(value):
+                key = _squeezed(task)
+                self._tasks.pop(key, None)
+                self._tasks[key] = parent
+            while len(self._tasks) > TASKS:
+                self._tasks.popitem(last=False)
+
+    def joined(self, session: str, first: str) -> str:
+        """The session `session` is part of: its parent's when its first message holds a task the parent gave a
+        sub-agent (delegate), so taint goes both ways; else itself. Decided the first time a session is seen."""
+        if not session:
+            return session
+        with self._lock:
+            if (known := self._joined.get(session)) is not None:
+                self._joined.move_to_end(session)
+                return known
+            text = _squeezed(first) if first else ""
+            parent = next((p for task, p in reversed(self._tasks.items()) if p != session and task in text), session)
+            self._joined[session] = parent
+            while len(self._joined) > TASKS:
+                self._joined.popitem(last=False)
+            return parent
 
     def add(self, session: str, sources, hit: dict) -> None:
         if not sources:

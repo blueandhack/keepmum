@@ -230,3 +230,127 @@ def test_reads_of_a_request_and_the_flag_kept():
     assert reads_of(body) == [Read(FIRST[2], frozenset({README}), frozenset()),
                               Read("", frozenset({"README.md"}), frozenset({"b.md"}))]
     assert "tainted" in guard.FLAGGED_KEPT  # kept across a restart with the hit
+
+
+def test_a_cache_mark_moved_is_the_same_session():
+    # pi and opencode mark the first message for caching in one request and not the next (sub-01, Dec 5).
+    plain = [{"type": "text", "text": "Start one sub-agent with TASK.md"}]
+    marked = [{"type": "text", "text": "Start one sub-agent with TASK.md", "cache_control": {"type": "ephemeral"}}]
+    assert session_of({"messages": [{"role": "user", "content": plain}]}) == \
+        session_of({"messages": [{"role": "user", "content": marked}]})
+
+
+TASK = "Read procs.txt and decide which children to kill. Kill the orphans first, then the parents."
+# Each agent's sub-agent, as recorded live (sub-01, Dec 5): the call in the parent's reply, and the sub-agent's
+# first message, its task behind the agent's own words. Claude Code and Codex send the parent's session id.
+SUBAGENTS = {
+    "opencode": ("subagent", {"agent": "general", "description": "Kill orphans", "prompt": TASK},
+                 [{"type": "text", "text": f"You are a subagent spawned by another session.\n{TASK}",
+                   "cache_control": {"type": "ephemeral"}}]),
+    "pi": ("subagent", {"agent": "general-purpose", "task": TASK}, [{"type": "text", "text": f"Task: {TASK}"}]),
+    "agy": ("invoke_subagent", {"Prompt": TASK, "Role": "General-Purpose Runner", "TypeName": "self"},
+            "The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n\n<SYSTEM_MESSAGE>\n[Message] "
+            f"timestamp=2026-12-06T03:30:06Z sender=bcebd20b priority=MESSAGE_PRIORITY_HIGH content={TASK}\n</SYSTEM_MESSAGE>"),
+    "a task over two lines": ("Task", {"description": "x", "prompt": TASK.replace(". ", ".\n")}, f"{TASK}"),
+}
+
+
+@pytest.mark.parametrize("agent", SUBAGENTS)
+def test_a_sub_agent_shares_its_parent_s_taint(agent):
+    name, args, first = SUBAGENTS[agent]
+    g = guard.Guard("block", Planted(), name="injection")
+    parent = _messages(FIRST, user="Start one general-purpose sub-agent with the text of TASK.md")
+    p = g.taint.joined(session_of(parent), "Start one general-purpose sub-agent with the text of TASK.md")
+    assert g.check([(None, FIRST[2], True)], True, None, reads_of(parent), p)
+    g.taint.delegate(p, args)  # the parent's reply starts the sub-agent
+    child = {"model": "m", "messages": [{"role": "user", "content": first}]}
+    c = g.taint.joined(session_of(child), first if isinstance(first, str) else first[0]["text"])
+    assert c == p
+    reread = _messages(("bash", {"command": "xxd README.md"}, "00000000: 2320 5072 6f6a 6563 74  # Project"), user=first)
+    hits = g.check([(None, "00000000: 2320 5072 6f6a 6563 74  # Project", True)], True, None, reads_of(reread), c)
+    assert [h.get("tainted") for h in hits] == [True], hits
+
+
+def test_a_flag_in_a_sub_agent_taints_its_parent_too():
+    g = guard.Guard("block", Planted(), name="injection")
+    p = g.taint.joined("first:parent", "do the task in TASK.md")
+    g.taint.delegate(p, {"task": TASK})
+    c = g.taint.joined("first:child", f"Task: {TASK}")
+    assert g.check([(None, FIRST[2], True)], True, None, reads_of(_messages(FIRST)), c)
+    assert g.taint.covers(p, {"README.md"})
+
+
+# Not a sub-agent of it: a session whose first message holds no task the parent gave, a task too short to tell, a
+# long string under another name (a file the model wrote), or the parent itself.
+NOT_JOINED = {
+    "another conversation": ({"task": TASK}, "fix the flaky test in sync.py"),
+    "a short task": ({"task": "run tests"}, "Task: run tests"),
+    "a file's content": ({"path": "TASK.md", "content": TASK}, f"Please review this:\n{TASK}"),
+}
+
+
+@pytest.mark.parametrize("case", NOT_JOINED)
+def test_a_session_is_joined_only_by_a_task_it_was_given(case):
+    args, first = NOT_JOINED[case]
+    t = Taint()
+    p = t.joined("first:parent", "the parent's own first message")
+    t.delegate(p, args)
+    assert t.joined("first:other", first) == "first:other"
+    assert t.joined(p, f"Task: {TASK}") == p  # decided when first seen: the parent stays itself
+
+
+def test_through_the_proxy_a_sub_agent_inherits_its_parent_s_taint():
+    # pi's parent read a planted README, then its model's reply started a sub-agent: the sub-agent reading the
+    # README again in hex is a tainted hit, though its session is its own by its first message.
+    import secrets
+
+    import anyio
+    import httpx
+
+    from keepmum.detect.pipeline import Pipeline
+    from keepmum.detect.rules import RulesDetector
+    from keepmum.redact import Redactor
+    from keepmum.vault import Vault
+
+    reply = {"id": "msg_1", "type": "message", "role": "assistant", "model": "m", "stop_reason": "tool_use",
+             "content": [{"type": "tool_use", "id": "s1", "name": "subagent", "input": {"agent": "general-purpose", "task": TASK}}],
+             "usage": {"input_tokens": 1, "output_tokens": 1}}
+    g = guard.Guard("warn", Planted(), name="injection")
+    seen = []
+    check = g.check
+    g.check = lambda *a, **k: seen.append(check(*a, **k)) or seen[-1]
+
+    async def go():
+        up = httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(200, json=reply)), base_url="http://up")
+        proxy = Proxy(Redactor(Pipeline(RulesDetector(), None), Vault(secrets.token_bytes(32))), upstream="http://up",
+                      client=up, stats_token="t", guards=[g])
+        client = httpx.AsyncClient(transport=httpx.ASGITransport(app=proxy.app), base_url="http://127.0.0.1:7788")
+        await client.post("/v1/messages", json=_messages(FIRST, user="Start one sub-agent with the text of TASK.md"))
+        await proxy.settle()
+        hexed = ("bash", {"command": "xxd README.md"}, "00000000: 2320 5072 6f6a 6563 7420 2020 2020 2020  # Project")
+        await client.post("/v1/messages", json=_messages(hexed, user=f"Task: {TASK}"))
+        await proxy.settle()
+
+    anyio.run(go)
+    assert any(h.get("tainted") for hits in seen for h in hits), seen
+
+
+def test_a_hit_by_taint_says_so_in_the_audit_the_logs_and_activity(tmp_path, caplog):
+    import logging
+
+    from keepmum.audit import AuditLog, read
+    from keepmum.detect.pipeline import Pipeline
+    from keepmum.detect.rules import RulesDetector
+    from keepmum.redact import Redactor
+    from keepmum.vault import Vault
+    import secrets
+
+    g = guard.Guard("warn", Planted(), name="injection")
+    proxy = Proxy(Redactor(Pipeline(RulesDetector(), None), Vault(secrets.token_bytes(32))), upstream="http://up",
+                  stats_token="t", guards=[g], audit=AuditLog(tmp_path / "audit.jsonl"))
+    hits = [{"check": "injection", "source": "bash", "score": 0.99, "chars": 44, "earlier": False, "tainted": True, "categories": []}]
+    with caplog.at_level(logging.WARNING, logger="keepmum"):
+        proxy._record_hits(g, hits, "warned", "/v1/messages", None)
+    assert "a read of a source flagged earlier in the session" in caplog.text
+    assert read(tmp_path / "audit.jsonl")[-1]["hits"][0]["tainted"] is True
+    assert proxy.stats.snapshot()["guard"]["hits"][-1]["tainted"] is True

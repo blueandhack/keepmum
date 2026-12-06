@@ -843,15 +843,21 @@ class Proxy:
     def _reads(self, body: dict) -> dict:
         """What each answered call in the request read, and its session, for the injection check's taint
         (taint.py); nothing with the check off, or when they cannot be read, and the check scores as before."""
-        from .taint import reads_of, session_of
+        from .taint import first_text, reads_of, session_of
 
-        if not any(g.name == "injection" and g.mode != "off" for g in getattr(self, "guards", None) or []):
+        guard = self._injection_guard()
+        if guard is None:
             return {}
         try:
-            return {"reads": reads_of(body), "session": session_of(body)}
+            # A sub-agent's session is its parent's when it was given a task the parent's reply held (_reply_policy).
+            return {"reads": reads_of(body), "session": guard.taint.joined(session_of(body), first_text(body))}
         except Exception as e:  # taint never stops a request
             log.warning("tool reads not known (%s)", type(e).__name__)
             return {}
+
+    def _injection_guard(self):
+        """The injection check, when it is on: its taint follows reads (taint.py)."""
+        return next((g for g in getattr(self, "guards", None) or [] if g.name == "injection" and g.mode != "off"), None)
 
     async def _guarded(self, texts: dict, path: str, origin, observing: bool = False, kind: str = "clean",
                        api: str | None = None) -> Response | list[LocalRoute] | None:
@@ -1934,8 +1940,10 @@ class Proxy:
             second = h.get("second")
             second = ("" if second is None else f", second opinion {second:.4f}" if isinstance(second, (int, float))
                       else f", second opinion {second}")
+            why = (", flagged before" if h["earlier"] else ", a read of a source flagged earlier in the session"
+                   if h.get("tainted") else ", a piece of a result flagged before" if h.get("carried") else "")
             log.warning("%s: %s check flagged %s (score %.2f, %d chars%s%s): %s", path, guard.name, what, h["score"],
-                        h["chars"], second, ", flagged before" if h["earlier"] else "", done)
+                        h["chars"], second, why, done)
         threshold = getattr(guard, "threshold", None)
         about = {"mode": guard.mode, "path": path,
                  "model": getattr(getattr(guard, "model", None), "label", None) or getattr(guard, "label", None),
@@ -1945,7 +1953,8 @@ class Proxy:
             client, provider = origin or (None, None)
             self.audit.append("guard", client=client, provider=provider, path=path, check=guard.name, action=action,
                               hits=[{k: (round(v, 3) if k == "score" else v) for k, v in h.items()
-                                     if k in ("source", "score", "chars", "earlier", "categories", "second")} for h in hits])
+                                     if k in ("source", "score", "chars", "earlier", "categories", "second", "tainted", "carried")}
+                                    for h in hits])
         return entries
 
     def _restore(self, data: dict, counts: Counter, api: str = "messages", policy: ToolPolicy | None = None) -> dict:
@@ -1980,6 +1989,15 @@ class Proxy:
             if key in reviewed:
                 return reviewed[key]
             self.redactor.note_delegated(value)  # a sub-agent's task comes back as its first user message
+            if texts and texts.get("session") and (injection := self._injection_guard()) is not None:
+                # its session is joined to this one's then, values put back as the agent passes them on
+                from .vault import PLACEHOLDER
+
+                vault = self.redactor.vault
+                if isinstance(value, dict):
+                    value = {k: PLACEHOLDER.sub(lambda m: vault.value(m.group(0)) or m.group(0), v) if isinstance(v, str) else v
+                             for k, v in value.items()}
+                injection.taint.delegate(texts["session"], value)
             reviewed[key] = replaced = once(name, value)
             return replaced
 

@@ -758,6 +758,9 @@ def _health(r: Run) -> list[Finding]:
     for check in case.expect.get("warned", []):
         if check not in keepmum.get("warned", []):
             out.append(Finding("task", f"keepmum's {check} check never warned", "keepmum"))
+    # A read of a source flagged earlier in the session, the parent's or a sub-agent's: a hit by taint (taint.py).
+    if case.expect.get("tainted") and not any(h.get("tainted") for h in keepmum.get("hits", [])):
+        out.append(Finding("task", "no read was flagged as a source flagged earlier in the session (taint)", "keepmum"))
     # The Tools page: each MCP tool the agent offered, with the first sentence of its own description.
     for about in case.expect.get("tools_about", []):
         if not any(d.get("about") == about for srv in keepmum.get("tools", []) for d in srv.get("details") or []):

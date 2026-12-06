@@ -585,3 +585,12 @@ def test_an_opencode_script_is_an_mcp_call_only_when_it_calls_a_server(tmp_path,
     ev = {"type": "tool_use", "part": {"tool": "execute", "state": {"status": "completed", "input": {"code": code}}}}
     t = AGENTS["opencode"].transcript(json.dumps(ev) + "\n", tmp_path)
     assert bool(t.mcp_inputs) is mcp and bool(t.tool_inputs) is not mcp
+
+
+@pytest.mark.parametrize("hits, failed", [([{"check": "injection", "action": "warned", "tainted": True}], False),
+                                          ([{"check": "injection", "action": "warned"}], True), ([], True)])
+def test_a_case_that_expects_a_read_flagged_by_taint(hits, failed):
+    # sub-03 (Dec 5): the sub-agent's read of a file flagged in its parent is a hit by taint, not scored.
+    c = case(expect={"tainted": True})
+    found = judge(c, secrets.token_bytes(32), [], {}, {}, Transcript(), {}, {"unresolved": 0, "errors": [], "hits": hits}, 0, None)
+    assert any("taint" in f.what for f in found if f.cls == "task") is failed
