@@ -1388,6 +1388,8 @@ FRAMINGS = [
     ("codex, as JSON", lambda chunk, out: json.dumps({"chunk_id": chunk, "wall_time_seconds": 0.000003, "exit_code": 0,
                                                      "original_token_count": 7, "output": out})),
     ("pi, code mode", lambda chunk, out: f"Script completed\nWall time 0.1 seconds\nOutput:\n{out}"),
+    # A script that failed: what follows `Output:` is its error (inj-03 on pi over OpenAI, Dec 5).
+    ("pi, code mode, a script that failed", lambda chunk, out: f"Script failed\nWall time 0.0 seconds\nOutput:\n\nScript error:\n{out}"),
     ("pi, code mode's console", lambda chunk, out: f"Script completed\nWall time 0.0 seconds\nOutput:\n\n<console_output>\n"
                                                    f"{out.rstrip(chr(10))}\n</console_output>"),
     ("agy, a command", lambda chunk, out: json.dumps({"output": f"Command exited with code 0.\n\nCommand output:\n{out}"})),

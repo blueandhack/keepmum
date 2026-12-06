@@ -14,14 +14,16 @@ import re
 _FRAME_KEYS = frozenset({"chunk_id", "wall_time_seconds", "exit_code", "original_token_count"})
 # As lines before the output, each of them only framing, no free text: Codex's (`Chunk ID: 8d5ae0`, `Wall time:
 # 0.0000 seconds`, `Process exited with code 0`, `Process running with session ID 31070`, `Original token
-# count: 125`, `Output:`), pi's code mode (`Script completed`, `Wall time 0.1 seconds`), agy's (`Command exited
+# count: 125`, `Output:`), pi's code mode (`Script completed` or `Script failed`, `Wall time 0.1 seconds`), agy's (`Command exited
 # with code 0.`, `Command output:`, `Showing lines 1-15 of 15`), opencode's grep (`Found 4 matches`). New ones show in
 # `python -m e2e framing` and a live run's summary.
 _FRAME_LINE = re.compile(r"Chunk ID: [0-9A-Za-z]{1,32}|Wall time:? \d+(?:\.\d+)? seconds|Process exited with code -?\d+"
-                         r"|Process running with session ID \d+|Original token count: \d+|Script completed"
+                         r"|Process running with session ID \d+|Original token count: \d+|Script (?:completed|failed)"
                          r"|Command exited with code -?\d+\.?"
                          r"|Showing lines \d+-\d+ of \d+|Found \d+ match(?:es)?")
 _FRAME_OUTPUT = re.compile(r"(?:Command )?[Oo]utput:")
+# After `Script failed`, pi's code mode labels the error it prints: `Script error:`, after a blank line.
+_SCRIPT_ERROR = re.compile(r"\A\n?Script error:\n")
 # And a tag around the output after them: pi's code mode, `<console_output>` … `</console_output>`.
 _FRAME_TAG = re.compile(r"\s*<(console_output)>\n(.*)\n</\1>\s*", re.S)
 # And as the output, an MCP tool's reply as the protocol's JSON: pi's code mode prints what its script's
@@ -211,6 +213,8 @@ def unframed(text: str) -> str:
     if (marker := _FRAME_OUTPUT.match(rest)) is not None:
         rest = rest[marker.end():]
         rest = rest[1:] if rest.startswith("\n") else rest
+        if "Script failed" in (line.strip() for line in lines[:at]):  # pi's label on its error
+            rest = _SCRIPT_ERROR.sub("", rest, count=1)
         if (tag := _FRAME_TAG.fullmatch(rest)) is not None:
             rest = tag.group(2) + "\n"
     return _mcp_text(rest)
