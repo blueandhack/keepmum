@@ -447,3 +447,35 @@ def test_an_agent_s_framing_sent_as_a_part_of_its_own_is_no_tainted_read():
     assert [(h["at"], h.get("tainted")) for h in hits] == [(1, True)], hits
     later = [("exec", framing, True), ("exec", "Tests passed: 42 of 42, in 3.1 seconds, nothing skipped", True)]
     assert g.check(later, True, None, [], p) == []
+
+
+# A quoted key in code names no file; its value still may (sub-03 on Codex over OpenAI, Dec 5: the key was tainted
+# with the README, and the next script, `cat TASK.md`, was a read of a flagged source).
+QUOTED_KEYS = {
+    "Codex's code mode": ("exec", {"input": 'await tools.exec_command({cmd:"cat TASK.md","max_output_tokens":5000});'},
+                          "max_output_tokens", "TASK.md"),
+    "opencode's code mode": ("execute", {"code": 'return await tools.shell({"command": "cat TASK.md", "timeout": 5});'},
+                             "timeout", "TASK.md"),
+    "a Python dict": ("Bash", {"command": "python3 -c \"import json; print(json.dumps({'path': 'TASK.md'}))\""},
+                      "path", "TASK.md"),
+    "a key before its colon after a space": ("execute", {"code": "const o = { 'encoding' : 'utf8' }; return Deno.readTextFile('TASK.md');"},
+                                             "encoding", "TASK.md"),
+}
+
+
+@pytest.mark.parametrize("case", QUOTED_KEYS)
+def test_a_quoted_key_in_code_is_no_read(case):
+    name, args, key, value = QUOTED_KEYS[case]
+    reads, _ = sources_of(name, args)
+    assert key not in reads and value in reads, reads
+
+
+def test_a_key_shared_by_two_scripts_does_not_taint_the_second():
+    g = guard.Guard("block", Planted(), name="injection")
+    script = 'const r = await tools.exec_command({{cmd:"cat {}","max_output_tokens":5000}});\ntext(r.output);\n'
+    first = ("exec", {"input": script.format("README.md")}, FIRST[2])
+    body = _messages(first)
+    p = session_of(body)
+    assert g.check([("exec", FIRST[2], True)], True, None, reads_of(body), p)
+    second = _messages(first, ("exec", {"input": script.format("TASK.md")}, TASK))
+    assert g.check([("exec", TASK, True)], True, None, reads_of(second), p) == []

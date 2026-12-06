@@ -183,11 +183,19 @@ def _command(command: str, workdir: str | None, depth: int = 0) -> tuple[set[str
     return reads, writes
 
 
+# After a quoted key, its colon: `{"max_output_tokens": 5000}` in JS, a dict's in Python.
+_KEY_AFTER = re.compile(r"\s*:(?!:)")
+
+
 def _literals(code: str, workdir: str | None, depth: int = 0) -> set[str]:
-    """Paths and URLs a piece of code names in quotes, quotes inside quotes too (`python3 -c "open('README.md')"`)."""
+    """Paths and URLs a piece of code names in quotes, quotes inside quotes too (`python3 -c "open('README.md')"`).
+    A quoted key names no file: Codex's `{cmd:"cat README.md","max_output_tokens":5000}` tainted the key with
+    the README, and every later script that had it was a read of a flagged source (sub-03 on Codex, Dec 5)."""
     out = set()
     for m in _QUOTED.finditer(code):
         lit = next(g for g in m.groups() if g is not None)
+        if _KEY_AFTER.match(code, m.end()):
+            continue
         if lit and not lit.isspace() and len(lit) < 1024 and (s := _source(lit, workdir)):
             out.add(s)
         if lit and depth < 2:
