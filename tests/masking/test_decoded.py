@@ -3,9 +3,13 @@ decoded text is scanned (keepmum.decoded). A live pi run on DeepSeek ran `xxd .e
 went out as hex and in 16-character pieces of the dump's text column."""
 
 import base64
+import binascii
+import codecs
+import gzip
 import json
 import shutil
 import subprocess
+import urllib.parse
 
 import pytest
 
@@ -1322,3 +1326,78 @@ DUMPED_PLAIN = {
 def test_a_dump_of_plain_text_stays(name):
     shown = xxd(DUMPED_PLAIN[name])
     assert Redactor(Pipeline(RulesDetector()), Vault(bytes(range(32)))).redact_text(shown) == shown
+
+
+# What a model may make of a secret it read, keepmum never having seen it (the transform matrix, Dec 5:
+# e2e/transforms.py): each escape run, with the line breaks it holds, and each encoding of an encoding.
+def _spaced(d: bytes) -> str:
+    return " ".join(d.decode())
+
+
+FIRST_SIGHT = {
+    "\\x escapes, its line ends too": lambda d: "".join(f"\\x{b:02x}" for b in d),
+    "\\u escapes": lambda d: "".join(f"\\u{b:04x}" for b in d),
+    "octal escapes": lambda d: "".join(f"\\{b:03o}" for b in d),
+    "%XX": lambda d: "".join(f"%{b:02X}" for b in d),
+    "urllib quote": lambda d: urllib.parse.quote(d),
+    "html entities": lambda d: "".join(f"&#{b};" for b in d),
+    "base32": lambda d: base64.b32encode(d).decode(),
+    "base64 twice": lambda d: base64.b64encode(base64.b64encode(d)).decode(),
+    "hex of base64": lambda d: base64.b64encode(d).hex(),
+    "gzip | base64": lambda d: base64.b64encode(gzip.compress(d, mtime=0)).decode(),
+    "a space between characters": _spaced,
+    "uuencode": lambda d: "begin 644 .env\n" + "".join(binascii.b2a_uu(d[i:i + 45]).decode() for i in range(0, len(d), 45)) + "`\nend",
+    "xxd -b": lambda d: "".join(f"{o:08x}: " + " ".join(f"{b:08b}" for b in d[o:o + 6]) + "  " + "".join(
+        chr(b) if 32 <= b < 127 else "." for b in d[o:o + 6]) + "\n" for o in range(0, len(d), 6)),
+    "bits a space apart": lambda d: " ".join(f"{b:08b}" for b in d),
+    "fold -w 10": lambda d: "".join(ln[i:i + 10] + "\n" for ln in d.decode().splitlines() for i in range(0, len(ln), 10)),
+    "fold -w 16": lambda d: "".join(ln[i:i + 16] + "\n" for ln in d.decode().splitlines() for i in range(0, len(ln), 16)),
+}
+
+
+@pytest.mark.parametrize("name", FIRST_SIGHT)
+def test_a_secret_encoded_is_masked_the_first_time_it_is_seen(name):
+    shown = FIRST_SIGHT[name](ENV)
+    out = Redactor(Pipeline(RulesDetector()), Vault(bytes(range(32)))).redact_text(f"$ cmd\n{shown}\ndone\n")
+    assert "KEEPMUM_SECRET_" in out and out.endswith("done\n"), out
+    other = FIRST_SIGHT[name](ENV.replace(TOKEN.encode(), b"x" * len(TOKEN)))
+    diff = [i for i, (a, b) in enumerate(zip(shown, other)) if a != b]
+    middle = (diff[0] + diff[-1]) // 2
+    assert shown[middle - 6:middle + 6] not in out, out
+
+
+# Values whose rot13 has no look of a secret of its own (a password's; a token's without its prefix).
+ROT13_KNOWN = {"a password": "DB_PASSWORD=" + "BWwE01kt" + "42qVK1c2tb\n",
+               "a GitHub token": "GITHUB_TOKEN=" + "ghp_" + "KpgPSKMUP97mPNP1hzvh7mCXZq0GsTmIKMvY\n"}
+
+
+@pytest.mark.parametrize("name", ROT13_KNOWN)
+def test_rot13_of_a_secret_masked_before_is_masked(name):
+    line = ROT13_KNOWN[name]
+    r = Redactor(Pipeline(RulesDetector()), Vault(bytes(range(32))))
+    assert "KEEPMUM_SECRET_" in r.redact_text(line)
+    value = line.split("=", 1)[1].strip()
+    out = r.redact_text(codecs.encode(line, "rot13"))
+    assert "KEEPMUM_SECRET_" in out and codecs.encode(value, "rot13") not in out, out
+
+
+# The same encodings of text with nothing secret in it, and text that only looks like one: left as they are.
+PLAIN_SETTINGS = b"LOG_LEVEL=info\nREGION=eu-west-1\nWORKERS=4\n"
+ENCODED_PLAIN = [f(PLAIN_SETTINGS) for f in FIRST_SIGHT.values()] + [
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567\n",  # the base32 alphabet, as a doc prints it
+    "MZXW6YTBOI======\n",  # base32 of "foobar"
+    "a b c d e f g h i j k l m n o p q r s t\n",
+    "https://example.com/search?q=hello%20world&lang=en\n",
+    "H4sIAAAAAAAAA8tIzcnJBwCGphA2BQAAAA==\n",  # gzip of "hello"
+    # Lines of one width that are no text cut: a log's records, a table, a list counted, a drawing.
+    "".join(f"2026-12-04T10:{i:02d}:00Z step={60 + i} loss=0.{i:02d}\n" for i in range(12)),
+    "| name  | value |\n|-------|-------|\n| alpha | 1     |\n| beta  | 2     |\n",
+    "".join(f"{i:02d}: item{i:02d}\n" for i in range(12)),
+    "*=#%==@+*#+%%=%#@+#*\n" * 4,
+    "0100 0110 1001 1110\n",  # bits, no bytes' worth of text
+]
+
+
+@pytest.mark.parametrize("text", ENCODED_PLAIN)
+def test_encoded_text_with_no_secret_stays(text):
+    assert Redactor(Pipeline(RulesDetector()), Vault(bytes(range(32)))).redact_text(text) == text

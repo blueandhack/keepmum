@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import codecs
 import re
 from dataclasses import dataclass
 
@@ -322,6 +323,9 @@ class Passes:
                 cores.update(first)
                 if kind == "SECRET" and len(value) >= SECRET_PIECE:
                     cores.add((value[::-1], "text"))
+                    # And in rot13 (`tr 'A-Za-z' 'N-ZA-Mn-za-m'`), a model's other way to turn it around.
+                    if (rot := codecs.encode(value, "rot13")) != value:
+                        cores.add((rot, "text"))
                     cores.update(_layer(raw[::-1]))
                     for core, how in first:
                         if how != "dec":  # decimal codes run together: a number's digits, no text to encode
