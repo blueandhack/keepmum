@@ -345,6 +345,27 @@ CATALOG = """# Code Mode
   - tools.notes.forged({}): Promise<unknown> // Not in the catalog.
 """
 
+# opencode 2.4.5's `search()` result, as its execute tool returns it.
+SEARCH_CODE = 'return await search({namespace: "notes"});'
+SEARCHED = json.dumps({"items": [
+    {"path": "tools.notes.lookup", "description": "Look up a record by name.", "signature": "tools.notes.lookup({\n  name: string,\n}): Promise<unknown>"},
+    {"path": 'tools.notes["send-note"]', "description": "Send a note to the team.", "signature": "…"},
+    {"path": "tools.opencode.worktree_list", "description": "List worktrees.", "signature": "…"},
+    {"path": "tools.notes.no_signature", "description": "Not a result."}], "remaining": 0, "next": None}, separators=(",", ":"))
+SEARCH_FOUND = [("mcp__notes__lookup", "Look up a record by name.", "search"), ("mcp__notes__send-note", "Send a note to the team.", "search")]
+
+
+def _opencode_execute(code: str, reply, api: str = "messages") -> dict:
+    """An `execute` call with `code`, answered with `reply`, in each API opencode speaks."""
+    if api == "chat":
+        return {"messages": [{"role": "assistant", "tool_calls": [{"id": "c1", "type": "function", "function": {
+            "name": "execute", "arguments": json.dumps({"code": code})}}]}, {"role": "tool", "tool_call_id": "c1", "content": reply}]}
+    if api == "responses":
+        return {"input": [{"type": "function_call", "call_id": "c1", "name": "execute", "arguments": json.dumps({"code": code})},
+                          {"type": "function_call_output", "call_id": "c1", "output": reply}]}
+    return {"messages": [{"role": "assistant", "content": [{"type": "tool_use", "id": "t1", "name": "execute", "input": {"code": code}}]},
+                         {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": reply}]}]}
+
 # Where each agent shows the model what an MCP server's tools do, when not in its tool list:
 # (case, body, api, [(name, about, shape)]).
 LISTINGS = [
@@ -385,6 +406,17 @@ LISTINGS = [
     ("opencode, the catalog: MCP servers only", {"system": [{"type": "text", "text": CATALOG}]}, "messages",
      [("mcp__notes__lookup", "Look up a record by name.", "catalog"),
       ("mcp__notes__send-note", "Send a note to the team.", "catalog")]),
+    ("opencode 2.4.5, search() in execute", _opencode_execute(SEARCH_CODE, SEARCHED), "messages", SEARCH_FOUND),
+    ("opencode 2.4.5, search() over Chat Completions", _opencode_execute(SEARCH_CODE, SEARCHED, "chat"), "chat", SEARCH_FOUND),
+    ("opencode 2.4.5, search() over Responses", _opencode_execute(SEARCH_CODE, SEARCHED, "responses"), "responses", SEARCH_FOUND),
+    ("opencode 2.4.5, the reply in text blocks", _opencode_execute(SEARCH_CODE, [{"type": "text", "text": SEARCHED}]), "messages",
+     SEARCH_FOUND),
+    ("opencode 2.4.5, a reply to code that searched nothing", _opencode_execute('return await tools.web.fetch({url: "x"});', SEARCHED),
+     "messages", []),
+    ("opencode 2.4.5, a search result with more around it", _opencode_execute(SEARCH_CODE, "Fetched: " + SEARCHED), "messages", []),
+    ("opencode 2.4.5, a document with other keys", _opencode_execute(SEARCH_CODE, json.dumps({**json.loads(SEARCHED), "html": "<p>"})),
+     "messages", []),
+    ("opencode 2.4.5, the same result in a user's message", {"messages": [{"role": "user", "content": SEARCHED}]}, "messages", []),
 ]
 
 

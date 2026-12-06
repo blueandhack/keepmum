@@ -48,6 +48,10 @@ keepmum_files = { "tools.json" = '''
       "exec-listing": {
        "hash": "0000000000000000",
        "trusted": "0000000000000000"
+      },
+      "search": {
+       "hash": "0000000000000000",
+       "trusted": "0000000000000000"
       }
      },
      "trusted": "0000000000000000"
@@ -69,6 +73,10 @@ keepmum_files = { "tools.json" = '''
        "trusted": "0000000000000000"
       },
       "exec-listing": {
+       "hash": "0000000000000000",
+       "trusted": "0000000000000000"
+      },
+      "search": {
        "hash": "0000000000000000",
        "trusted": "0000000000000000"
       }
@@ -93,8 +101,8 @@ calls = [
   { codex = 'text(ALL_TOOLS.filter(x => x.name.startsWith("mcp__notes__")));' },
   { pi = { name = "codemode", input = { code = 'text(await searchTools("notes lookup send_note", {limit: 10}));' } } },
   { agy = { name = "read_file", args = { Path = "{{home}}/.gemini/antigravity-cli/mcp/notes/lookup.json" } } },
-  # opencode's catalog is in its system prompt: any call will do.
-  { opencode = { name = "execute", input = { code = 'return "ready";' } } },
+  # opencode's catalog names the server only ("notes (2 tools, none shown)", 2.4.5): `search()` shows its tools.
+  { opencode = { name = "execute", input = { code = 'return await search({namespace: "notes"});' } } },
 ]
 
 [[script]]

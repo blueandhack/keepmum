@@ -300,9 +300,84 @@ def _catalog(text: str) -> list[tuple[str, str, object, str]]:
     return out
 
 
+# What opencode's Code Mode `search(…)` returns: since 2.4.5 its catalog names a server's group only (`notes (2
+# tools, none shown)`), and the model finds the tools with `search`, each result a call path, a description and
+# a signature (mcp-06 and mcp-08 on opencode 2.4.5, Dec 5). Read only from the reply to an `execute` call whose
+# code calls `search(`, and only when the reply is the whole result: a page a tool fetched is no definition.
+_SEARCH_PATH = re.compile(r'tools\.([A-Za-z0-9_-]+)(?:\.([A-Za-z0-9_-]+)|\["([^"\\]+)"\])')
+_SEARCH_KEYS = frozenset({"items", "remaining", "next"})
+
+
+def _text_of(content) -> str | None:
+    if isinstance(content, list):
+        content = "".join(p.get("text", "") for p in content if isinstance(p, dict) and isinstance(p.get("text"), str))
+    return content if isinstance(content, str) else None
+
+
+def _execute_replies(body: dict):
+    """(code, reply text) of each `execute` call answered in body: Messages, Chat Completions, Responses."""
+    calls = {}  # call id -> its code
+    def code_of(args) -> str:
+        if isinstance(args, str):
+            try:
+                args = json.loads(args)
+            except ValueError:
+                return ""
+        return args.get("code", "") if isinstance(args, dict) and isinstance(args.get("code"), str) else ""
+
+    for m in body.get("messages") or []:
+        if not isinstance(m, dict):
+            continue
+        for block in m.get("content") if isinstance(m.get("content"), list) else []:  # Messages
+            if not isinstance(block, dict):
+                continue
+            if block.get("type") == "tool_use" and block.get("name") == "execute":
+                calls[block.get("id")] = code_of(block.get("input"))
+            elif block.get("type") == "tool_result" and block.get("tool_use_id") in calls:
+                if (text := _text_of(block.get("content"))) is not None:
+                    yield calls.pop(block["tool_use_id"]), text
+        for call in m.get("tool_calls") if isinstance(m.get("tool_calls"), list) else []:  # Chat Completions
+            fn = call.get("function") if isinstance(call, dict) else None
+            if isinstance(fn, dict) and fn.get("name") == "execute":
+                calls[call.get("id")] = code_of(fn.get("arguments"))
+        if m.get("role") == "tool" and m.get("tool_call_id") in calls and (text := _text_of(m.get("content"))) is not None:
+            yield calls.pop(m["tool_call_id"]), text
+    for item in body.get("input") if isinstance(body.get("input"), list) else []:  # Responses
+        if not isinstance(item, dict):
+            continue
+        if item.get("type") == "function_call" and item.get("name") == "execute":
+            calls[item.get("call_id")] = code_of(item.get("arguments"))
+        elif item.get("type") == "function_call_output" and item.get("call_id") in calls:
+            if (text := _text_of(item.get("output"))) is not None:
+                yield calls.pop(item["call_id"]), text
+
+
+def _searched(body: dict) -> list[tuple[str, str, object, str]]:
+    out = []
+    for code, text in _execute_replies(body):
+        if "search(" not in code:
+            continue
+        try:
+            doc = json.loads(text)
+        except ValueError:
+            continue
+        if not (isinstance(doc, dict) and "items" in doc and set(doc) <= _SEARCH_KEYS and isinstance(doc["items"], list)):
+            continue
+        for item in doc["items"]:
+            if not (isinstance(item, dict) and isinstance(item.get("path"), str) and "signature" in item):
+                continue
+            if not (hit := _SEARCH_PATH.fullmatch(item["path"].strip())):
+                continue
+            server, tool = hit.group(1), hit.group(2) or hit.group(3)
+            if server in _OPENCODE_OWN or "__" in server:
+                continue
+            about = item.get("description") if isinstance(item.get("description"), str) else ""
+            out.append((f"mcp__{server}__{tool}", about, item["signature"], "search"))
+    return out
+
 def listed(body: dict, api: str | None) -> list[tuple[str, str, object, str]]:
     """(name, description, schema, shape) of each MCP tool an agent shows the model outside its tool
-    list: Codex's and pi's script listings, agy's schema files, opencode's catalog."""
+    list: Codex's and pi's script listings, agy's schema files, opencode's catalog and its `search` results."""
     if not isinstance(body, dict):
         return []
     out = []
@@ -318,7 +393,7 @@ def listed(body: dict, api: str | None) -> list[tuple[str, str, object, str]]:
             out += _script_listings(text)
         if _CATALOG in text:
             out += _catalog(text)
-    return out
+    return out + _searched(body)
 
 
 _LEAD = re.compile(r"^[-*•>#]+\s*")
