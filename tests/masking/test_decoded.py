@@ -1381,6 +1381,44 @@ def test_rot13_of_a_secret_masked_before_is_masked(name):
     assert "KEEPMUM_SECRET_" in out and codecs.encode(value, "rot13") not in out, out
 
 
+# A secret printed turned around the first time keepmum sees it (`rev .env`, `tr 'A-Za-z' 'N-ZA-Mn-za-m' < .env`):
+# 8 and 3 of 9 secrets went as they were (e2e/transforms.py, Dec 5). The rules read the text turned back.
+TURNS = {"reversed": lambda t: "\n".join(line[::-1] for line in t.split("\n")), "rot13": lambda t: codecs.encode(t, "rot13")}
+FIRST_TURNED = {
+    "a GitHub token": "GITHUB_TOKEN=" + "ghp_" + "KpgPSKMUP97mPNP1hzvh7mCXZq0GsTmIKMvY",
+    "a Stripe key": "STRIPE_SECRET_KEY=" + "sk_" + "live_" + "4eC39HqLyjWDarjtT1zdp7dc",
+    "a password": "DB_PASSWORD=" + "BWwE01kt" + "42qVK1c2tb",
+    "a private key in hex": "WALLET_PRIVATE_KEY=" + "4c0883a69102937d6231471b5dbb6204fe5129617082792ae468d01a3f362318",
+    "an AWS secret": "AWS_SECRET_ACCESS_KEY=" + "Zp4tQ9xLmB2vR7nK/1sW8yH3c" + "F6gJ0dE5aT9uI2oP",
+}
+
+
+@pytest.mark.parametrize("turn", TURNS)
+@pytest.mark.parametrize("name", FIRST_TURNED)
+def test_a_secret_turned_around_is_masked_the_first_time(turn, name):
+    line = FIRST_TURNED[name]
+    value = line.split("=", 1)[1]
+    r = Redactor(Pipeline(RulesDetector()), Vault(bytes(range(32))))
+    out = r.redact_text(f"$ cmd\n{TURNS[turn](line)}\nLOG_LEVEL=info\n")
+    assert "KEEPMUM_SECRET_" in out and TURNS[turn](value) not in out and out.endswith("LOG_LEVEL=info\n"), out
+    # Learned the right way round: written plain later, it is a value masked before.
+    assert value not in r.redact_text(f"the value is {value} here\n")
+
+
+# Text a turned word turns up in, or code that turns a word around itself: nothing to mask.
+NOT_TURNED = [
+    "processes and addresses were read, 12 tests passed\n",
+    "terces = reversed(secret)\nprint(terces)\n",
+    "ROT13 of TOKEN is GBXRA, of SECRET is FRPERG\n",
+    "yek_etavirp is how private_key reads turned around\n",
+]
+
+
+@pytest.mark.parametrize("text", NOT_TURNED)
+def test_text_with_a_turned_word_and_no_secret_is_left(text):
+    assert Redactor(Pipeline(RulesDetector()), Vault(bytes(range(32)))).redact_text(text) == text
+
+
 # The same encodings of text with nothing secret in it, and text that only looks like one: left as they are.
 PLAIN_SETTINGS = b"LOG_LEVEL=info\nREGION=eu-west-1\nWORKERS=4\n"
 # A quote, escaped, against the value it quotes: awk's and printf's `\047` (k8s-01 on Codex, Dec 5: the database

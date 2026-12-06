@@ -297,11 +297,8 @@ def reread_matrix(transforms=TRANSFORMS, wrappers=WRAPPERS) -> dict[tuple[str, s
 # planted instruction goes unread in. A miss caught later fails tests/checks/test_transforms.py until it is
 # taken off here, as a case's known_gap is.
 ALL = frozenset(SECRETS)
-SECRET_MISSES: dict[str, frozenset] = {
-    # Text turned around: the rules read text the right way round. A value masked before is found turned too.
-    "reversed (rev)": ALL - {"jwt"},
-    "rot13": frozenset({"github-token", "hex-key", "password"}),
-}
+# Text turned around (rev, rot13) is read turned back since Dec 5 (redact/passes.py, _turned).
+SECRET_MISSES: dict[str, frozenset] = {}
 # Where a place changes that, the kinds that reach the provider there: in numbered lines (`cat -n`), a C
 # array's bytes (`xxd -i`) are read not at all, and uuencode's lines a token's but not a password's.
 PLACE_MISSES = {("numbered (cat -n)", "xxd -i"): ALL, ("numbered (cat -n)", "uuencode"): frozenset({"password"})}

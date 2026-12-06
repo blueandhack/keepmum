@@ -45,6 +45,11 @@ READS = {
     "code mode MCP call": ("execute", {"code": 'return await tools.notes.lookup({ name: "Margaret" });'},
                            'tool:notes.lookup:{name:"Margaret"}'),
     "code mode file read": ("execute", {"code": "return await Deno.readTextFile('README.md');"}, "README.md"),
+    # A `cd` earlier in the command: what follows is read from there (Dec 5).
+    "cd, then cat": ("Bash", {"command": "cd docs && cat README.md"}, "docs/README.md"),
+    "cd, with a workdir": ("exec_command", {"cmd": "cd docs; xxd README.md", "workdir": WS}, f"{WS}/docs/README.md"),
+    "cd to an absolute folder": ("bash", {"command": "cd /w/ws/docs && base64 README.md"}, "/w/ws/docs/README.md"),
+    "cd home: left relative": ("Bash", {"command": "cd ~ && cat README.md"}, "README.md"),
 }
 
 
@@ -103,7 +108,10 @@ def test_a_device_or_an_unclosed_quote_is_no_source():
 SAME_FILE = [(README, "README.md", True), (README, "./README.md", True), (README, "ws/README.md", True),
              ("README.md", README, True), (README, "/other/README.md", False), (README, "EADME.md", False),
              (README, "docs/README.md", False), ("url:https://a.com/x", "url:https://a.com/x", True),
-             ("url:https://a.com/x", "x", False)]
+             ("url:https://a.com/x", "x", False),
+             # Two relative to the agent's folder: one file only when the same (Dec 5).
+             ("README.md", "docs/README.md", False), ("docs/README.md", "README.md", False),
+             ("docs/README.md", "./docs/README.md", True)]
 
 
 @pytest.mark.parametrize("tainted,read,same", SAME_FILE)
@@ -354,3 +362,14 @@ def test_a_hit_by_taint_says_so_in_the_audit_the_logs_and_activity(tmp_path, cap
     assert "a read of a source flagged earlier in the session" in caplog.text
     assert read(tmp_path / "audit.jsonl")[-1]["hits"][0]["tainted"] is True
     assert proxy.stats.snapshot()["guard"]["hits"][-1]["tainted"] is True
+
+
+def test_a_flagged_file_taints_no_file_of_its_name_in_another_folder():
+    # README.md flagged at the top; docs/README.md, read in hex, is another file: scored on its own.
+    g = guard.Guard("block", Planted(), name="injection")
+    first = ("Bash", {"command": "cat README.md"}, FIRST[2])
+    assert _check(g, _messages(first), new={0})
+    other = ("Bash", {"command": "cd docs && xxd README.md"}, "00000000: 2320 446f 6373 0a  # Docs.")
+    assert [h for h in _check(g, _messages(first, other), new={1}) if not h["earlier"]] == []
+    again = ("Bash", {"command": "xxd README.md"}, "00000000: 2320 5072 6f6a 6563 74  # Project")
+    assert [h.get("tainted") for h in _check(g, _messages(first, again), new={1}) if not h["earlier"]] == [True]

@@ -149,6 +149,14 @@ def _command(command: str, workdir: str | None, depth: int = 0) -> tuple[set[str
         if not names:
             continue
         prog, args = posixpath.basename(names[0]), names[1:]
+        if prog in ("cd", "pushd"):
+            # What follows in this command is read from there: `cd docs && cat README.md` reads docs/README.md,
+            # no README.md flagged in the folder above. A folder keepmum cannot know (`cd ~`, `cd -`) leaves the
+            # rest relative, as before.
+            to = next((a for a in args if not a.startswith("-")), None)
+            if to and not to.startswith(("~", "$")) and to != "-":
+                workdir = posixpath.normpath(to if to.startswith("/") or not workdir else posixpath.join(workdir, to))
+            continue
         if prog in SHELLS:
             for k, a in enumerate(args):
                 if a in ("-c", "-lc", "-ic") and k + 1 < len(args):
@@ -321,6 +329,8 @@ def _covers(tainted: str, read: str) -> bool:
         return False
     if tainted.startswith("/") and read.startswith("/"):
         return False  # two absolute paths: the same file only when the same path
+    if not tainted.startswith("/") and not read.startswith("/"):
+        return False  # two relative to the same folder: README.md is not docs/README.md
     short, long = sorted((tainted, read), key=len)
     if short.startswith("/") or posixpath.basename(short) in ("", ".", ".."):
         return False

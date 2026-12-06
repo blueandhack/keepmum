@@ -32,6 +32,7 @@ PASSES = (
     "_known",         # a value masked before, as written (or escaped: `cat -A`, json.dumps)
     "_same_text",     # a value found in this text, everywhere in it
     "_encoded",       # an encoded block (a dump, base64) whose decoded text holds a value: masked whole
+    "_turned",        # a secret printed turned around (`rev`, rot13), found the first time it is seen
     "_known_encoded", # a value masked before, encoded (base64, base32, hex, decimal; reversed; twice)
     "_known_pieces",  # a piece of a secret masked before, cut off or joined to other characters
     "_spelled",       # a secret masked before with marks between its characters (`['g', 'h', …]`, `\/`)
@@ -53,7 +54,85 @@ def _dumped_keys(rules, decoded: str) -> list:
     return rules._entropy_spans(decoded, DUMPED_KEY_MIN)
 
 
+def _reversed_lines(text: str) -> str:
+    """Each line of text turned around, in its place: the same length, a line where it was."""
+    return "\n".join(line[::-1] for line in text.split("\n"))
+
+
+def _unreversed(text: str, a: int, b: int) -> tuple[int, int] | None:
+    """Where text[a:b] of _reversed_lines(text) is in text: within its line, mirrored. None across lines."""
+    start = text.rfind("\n", 0, a) + 1
+    end = text.find("\n", start)
+    end = len(text) if end < 0 else end
+    if b > end:
+        return None
+    return start + (end - b), start + (end - a)
+
+
+# Text turned around as a model prints a file to get around a mask (e2e/transforms.py: `rev .env` and rot13 sent 8
+# and 3 of 9 secrets as they were, Dec 5), each with where a find in it is in the text.
+TURNS = (
+    ("reversed", _reversed_lines, lambda word: word[::-1], _unreversed),
+    ("rot13", lambda text: codecs.encode(text, "rot13"), lambda word: codecs.encode(word, "rot13"), lambda text, a, b: (a, b)),
+)
+
+
+# The names the assignment rule knows a secret by (rules.toml, secret-assignment), whose own word is as short as
+# `key`: `WALLET_PRIVATE_KEY` turned is `YEK_ETAVIRP_TELLAW` (e2e/transforms.py, Dec 5).
+_SECRET_NAMES = ("password", "passwd", "passphrase", "private_key", "private-key", "privatekey", "api_key", "api-key",
+                 "apikey", "access_key", "access-key", "auth_key", "client_secret", "credential")
+
+
+def _turn_words(rules, name: str, word) -> frozenset[str]:
+    """The secret rules' words, turned (`nekot`, `_phg`), that tell text was turned: 5 letters or more, or a key's
+    prefix with a mark in it. Shorter words turned are in ordinary text: `sess` turned is the `sses` of `processes`,
+    and the personal rules' `tel` is `let`."""
+    cache = getattr(rules, "_turn_words_cache", None)
+    if cache is None:
+        cache = {}
+        try:
+            rules._turn_words_cache = cache
+        except AttributeError:
+            pass
+    if name not in cache:
+        keywords = [k for r in getattr(rules, "rules", ()) if r.type == "SECRET" for k in r.keywords]
+        cache[name] = frozenset(
+            word(k) for k in [*keywords, *_SECRET_NAMES]
+            if word(k) != k and sum(ch.isalpha() for ch in k) >= 3 and (len(k) >= 5 or not k.isalpha()))
+    return cache[name]
+
+
 class Passes:
+    def _turned(self, scan: Scan, spans: list[Span]) -> list[Span]:
+        """A secret printed turned around (`rev`, `tr 'A-Za-z' 'N-ZA-Mn-za-m'`), the first time it is seen: the
+        format rules read the text turned back, when it holds a rule's word so turned (`nekot`, `gbxra`, `_phg`).
+        Each find is masked where it is, and learned the right way round: later, plain, it is known. Not the
+        rules that guess (entropy): turned or not, random text looks the same to them."""
+        from ..detect.rules import GUESSES
+
+        rules = getattr(self.detector, "rules", None) or self.detector
+        own = scan.derived[4]
+        if (finds := own.get("_turned")) is None:  # per text: the history comes back every turn
+            finds = []
+            text = scan.text
+            lowered = text.lower()
+            for name, turn, word, back in TURNS:
+                if not any(w in lowered for w in _turn_words(rules, name, word)):
+                    continue
+                turned = turn(text)
+                for s in rules.detect(turned, personal=False):
+                    if s.source not in GUESSES and (place := back(text, s.start, s.end)) is not None:
+                        finds.append((*place, s.type, s.confidence, s.source, turned[s.start:s.end]))
+            own["_turned"] = finds
+        out = []
+        passed = getattr(self.detector, "pass_types", frozenset())
+        for a, b, kind, confidence, source, value in finds:
+            if kind in passed or any(o.start <= a and b <= o.end and not guessed(o) for o in spans):
+                continue  # let through, or already masked by an exact find
+            out.append(Span(a, b, kind, confidence, "turned"))
+            self.vault.placeholder(kind, value, [source])
+        return out
+
     def _known(self, scan: Scan, spans: list[Span]) -> list[Span]:
         """Each value masked before, where the text shows it: as written, or escaped (`cat -A`,
         json.dumps, git's file names), found decoded and masked as it was written. What the settings let
