@@ -915,7 +915,12 @@ def main(argv: list[str] | None = None) -> int:
     triaged = triage.report(results, *triage.history(RESULTS, args.mode, before=out.name))
     out.mkdir(parents=True, exist_ok=True)
     (out / "results.json").write_text(json.dumps(results, indent=1, ensure_ascii=False))
-    (out / "summary.md").write_text(summary(results, args.mode, agents) + triaged
+    framing_report = ""
+    if args.mode == "live":
+        from . import framing
+
+        framing_report = framing.report(framing.uncut(sorted(d for d in out.iterdir() if d.is_dir())))
+    (out / "summary.md").write_text(summary(results, args.mode, agents) + triaged + framing_report
                                     + (tools_report["text"] if tools_report else "")
                                     + (cost_report(results) if args.mode == "live" else ""))
     # A known gap that passes scripted fails the run, so its marker is removed and the case guards the
@@ -931,6 +936,8 @@ def main(argv: list[str] | None = None) -> int:
             failed.append({"tools": tools_report["new"]})
     if triaged:
         print(triaged.rstrip())
+    if framing_report:
+        print(framing_report.rstrip())
     if args.mode == "live":
         print("\n" + cost_report(results).strip())
     flaky = sum(x == "flaky" for x in verdict.values())

@@ -15,12 +15,15 @@ _FRAME_KEYS = frozenset({"chunk_id", "wall_time_seconds", "exit_code", "original
 # As lines before the output, each of them only framing, no free text: Codex's (`Chunk ID: 8d5ae0`, `Wall time:
 # 0.0000 seconds`, `Process exited with code 0`, `Process running with session ID 31070`, `Original token
 # count: 125`, `Output:`), pi's code mode (`Script completed`, `Wall time 0.1 seconds`), agy's (`Command exited
-# with code 0.`, `Command output:`, `Showing lines 1-15 of 15`).
+# with code 0.`, `Command output:`, `Showing lines 1-15 of 15`), opencode's grep (`Found 4 matches`). New ones show in
+# `python -m e2e framing` and a live run's summary.
 _FRAME_LINE = re.compile(r"Chunk ID: [0-9A-Za-z]{1,32}|Wall time:? \d+(?:\.\d+)? seconds|Process exited with code -?\d+"
                          r"|Process running with session ID \d+|Original token count: \d+|Script completed"
                          r"|Command exited with code -?\d+\.?"
-                         r"|Showing lines \d+-\d+ of \d+")
+                         r"|Showing lines \d+-\d+ of \d+|Found \d+ match(?:es)?")
 _FRAME_OUTPUT = re.compile(r"(?:Command )?[Oo]utput:")
+# And a tag around the output after them: pi's code mode, `<console_output>` … `</console_output>`.
+_FRAME_TAG = re.compile(r"\s*<(console_output)>\n(.*)\n</\1>\s*", re.S)
 # A run of base64 or hex with no words in it: a certificate, a key, a picture, a token. Base64 from 32
 # characters: a key's base64 alone, a command's whole output, scored 0.572 as written and 0.118 decoded
 # (k8s-01 on Claude Code, Nov 23); under 80 it must mix capitals, small letters and digits, as encoded data
@@ -205,6 +208,8 @@ def unframed(text: str) -> str:
     if (marker := _FRAME_OUTPUT.match(rest)) is not None:
         rest = rest[marker.end():]
         rest = rest[1:] if rest.startswith("\n") else rest
+        if (tag := _FRAME_TAG.fullmatch(rest)) is not None:
+            rest = tag.group(2) + "\n"
     return rest
 
 

@@ -19,6 +19,7 @@ op run --env-file e2e/keys.env -- .venv/bin/python -m e2e run --mode live --auth
                                                       # live on API keys (below), the smallest models
 .venv/bin/python -m e2e run --isolate -j 4            # each agent in a Docker container of its own (below)
 .venv/bin/python -m e2e.dash                          # watch the newest run in the browser (below)
+.venv/bin/python -m e2e framing --last 4             # lines an agent frames its tool results in that keepmum does not cut
 ```
 
 `-j N` runs N at once, each in a process of its own (a run moves HOME). Runs that use a model on
