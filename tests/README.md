@@ -57,5 +57,6 @@ When a new member turns up, add it to its table and the tests cover it on every 
 | Where the model puts a wrapped encoding's placeholder (a YAML or `.env` value, a JSON string, an edit, a command, a block scalar, a line of its own) | `WRAPPED_PLACES` × `WRAPPED_ENCODINGS`, `masking/test_encode.py` |
 | Shells nested around a value restore puts back (every two of them, around 45 passwords) | `_WRAPPERS`, `masking/test_encode.py` |
 | Names a compiler or tool built, which the entropy check must pass over | `GENERATED`, `masking/test_detect.py` |
+| A tool call and its result, paired in each API's shape (arguments as an object or JSON text, a result in parts) | `FORMATS` × `SHAPES`, `masking/test_calls.py` |
 
 The live cases themselves are in `e2e/cases/`, and what they are judged by is `e2e/oracle.py` (`CHECKS`, in order).

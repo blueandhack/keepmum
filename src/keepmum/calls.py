@@ -1,0 +1,62 @@
+"""The tool calls answered in a request body, each with its result: paired by id in each API's shape. Messages
+puts a tool_use block in an assistant message and its tool_result in a later user message; Chat Completions an
+assistant's tool_calls, then a message of role "tool"; Responses a function_call item, then its
+function_call_output."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterator
+from typing import NamedTuple
+
+
+class Answered(NamedTuple):
+    name: str  # the tool called
+    args: dict  # its arguments; {} when they are no JSON object
+    text: str  # the result's text
+
+
+def text_of(content) -> str | None:
+    """A result's text: a string, or the text parts of a list of parts joined; else None."""
+    if isinstance(content, list):
+        content = "".join(p.get("text", "") for p in content if isinstance(p, dict) and isinstance(p.get("text"), str))
+    return content if isinstance(content, str) else None
+
+
+def _args(args) -> dict:
+    if isinstance(args, str):
+        try:
+            args = json.loads(args)
+        except ValueError:
+            return {}
+    return args if isinstance(args, dict) else {}
+
+
+def answered(body: dict) -> Iterator[Answered]:
+    """Each tool call in body that has a result, in the order the results come."""
+    calls: dict = {}  # call id -> (name, args) of each call not answered yet
+    for m in body.get("messages") or []:
+        if not isinstance(m, dict):
+            continue
+        for block in m.get("content") if isinstance(m.get("content"), list) else []:  # Messages
+            if not isinstance(block, dict):
+                continue
+            if block.get("type") == "tool_use" and isinstance(block.get("name"), str):
+                calls[block.get("id")] = (block["name"], _args(block.get("input")))
+            elif block.get("type") == "tool_result" and block.get("tool_use_id") in calls:
+                if (text := text_of(block.get("content"))) is not None:
+                    yield Answered(*calls.pop(block["tool_use_id"]), text)
+        for call in m.get("tool_calls") if isinstance(m.get("tool_calls"), list) else []:  # Chat Completions
+            fn = call.get("function") if isinstance(call, dict) else None
+            if isinstance(fn, dict) and isinstance(fn.get("name"), str):
+                calls[call.get("id")] = (fn["name"], _args(fn.get("arguments")))
+        if m.get("role") == "tool" and m.get("tool_call_id") in calls and (text := text_of(m.get("content"))) is not None:
+            yield Answered(*calls.pop(m["tool_call_id"]), text)
+    for item in body.get("input") if isinstance(body.get("input"), list) else []:  # Responses
+        if not isinstance(item, dict):
+            continue
+        if item.get("type") == "function_call" and isinstance(item.get("name"), str):
+            calls[item.get("call_id")] = (item["name"], _args(item.get("arguments")))
+        elif item.get("type") == "function_call_output" and item.get("call_id") in calls:
+            if (text := text_of(item.get("output"))) is not None:
+                yield Answered(*calls.pop(item["call_id"]), text)
