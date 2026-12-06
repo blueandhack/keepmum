@@ -382,7 +382,7 @@ class Stats:
         # The Logs page: what new text held, one entry per masked value. In memory only, never in
         # the history file: a preview is the first and last character of a value.
         self.findings: deque[dict] = deque(maxlen=findings)
-        # The guards (guard.py, harm.py, commands.py): what they flagged. Check, source, score,
+        # The guards (guard/, harm.py, commands.py): what they flagged. Check, source, score,
         # length, categories; no text, so the stats feed stays small.
         self.guard_hits: deque[dict] = deque(maxlen=recent)
         # With [log] context on: each hit's text and the user's prompt, every masked value shown as

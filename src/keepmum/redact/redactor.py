@@ -91,7 +91,7 @@ class Redactor(Passes, Guesses, Requests):
         # so a result the agent resends every turn is scored once.
         self._server_calls: dict[str, str] = {}
         self._provided_seen: OrderedDict[bytes, None] = OrderedDict()
-        # The text of every tool result in the request being masked, for the guard (guard.py):
+        # The text of every tool result in the request being masked, for the guard (guard/):
         # (tool, text, new), where new means this redactor had not seen the text before. Reset
         # with `findings`. The text is the original, before masking, and never leaves the process.
         self.tool_results: list[tuple[str | None, str, bool]] = []

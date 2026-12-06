@@ -667,10 +667,11 @@ def _dump_fields(text: str, a: int, b: int) -> bool:
     """Whether text[a:b] is only fields of a dump: offsets and bytes written as numbers, on lines that are
     all a dump's. `od -c` of a Chinese CSV writes each byte of 北 as an octal number (`345 214 227`), and the
     model took runs of them for phone and account numbers (i18n-01 on opencode and agy, Dec 4). A byte is
-    no number of anyone's: what the dump shows decoded is checked as text (keepmum/decoded.py). What a dump
+    no number of anyone's: what the dump shows decoded is checked as text (keepmum/decoded/). What a dump
     shows as text, `od -c`'s characters (`1   3   8`, a phone's digits) or a text column, stays a guess. In a JSON
     document (agy's tool output) the line is read decoded, its escaped new lines as new lines."""
-    from ..decoded import _byte_row, _dump_bytes, _od_c, _shown
+    from ..decoded.dumps import _byte_row, _dump_bytes, _od_c
+    from ..decoded.text import _shown
 
     tokens = text[a:b].split()
     # `od -c`'s characters beside the bytes: a few digits are no one's number (`5 345 217 267`, the 5 of 15号

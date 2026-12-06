@@ -33,7 +33,7 @@
     keep_days = 90         # how long the audit log keeps entries (`keepmum audit`)
 
     [guard]                # optional checks (`keepmum guard setup injection|harm` first)
-    injection = "off"      # tool results, for planted instructions (guard.py): "warn" logs and sends; "block" refuses
+    injection = "off"      # tool results, for planted instructions (guard/): "warn" logs and sends; "block" refuses
     harm = "off"           # what the user typed, for harmful requests (harm.py): "warn" or "block"
     harm_model = "small"   # "small" (Content Safety Guard, 0.4 GB while in use), or Qwen3Guard "0.6b" (1.1 GB) or "4b" (4.9 GB)
     injection_threshold = 0.222  # the injection check's score to flag (0.05-0.45): higher, fewer false alarms and fewer catches

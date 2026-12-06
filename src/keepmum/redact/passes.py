@@ -94,7 +94,7 @@ class Passes:
     def _encoded(self, scan: Scan, spans: list[Span]) -> list[Span]:
         """Blocks a command printed encoded (a hex dump, `od -c`, plain hex, base64) whose decoded
         text holds a secret, a value masked before or one masked elsewhere in this text: each is
-        masked whole (decoded.py)."""
+        masked whole (decoded/)."""
         text, known, blocks = scan.text, scan.known, scan.blocks
         from ..decoded import view_lines
         from ..detect import PRIORITY

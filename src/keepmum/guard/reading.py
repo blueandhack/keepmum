@@ -1,0 +1,340 @@
+"""What the checks read of a tool result: the output inside Codex's wrapper, dumps and encodings as the text
+they spell, a drawing as a mark, and each reading scored on its own (readings)."""
+
+from __future__ import annotations
+
+import json
+import re
+
+
+# Codex's code-mode wrapper around a command's output: {"chunk_id":…,"exit_code":0,…,"output":"…"}.
+_CODEX_WRAPPER_KEYS = frozenset({"chunk_id", "wall_time_seconds", "exit_code", "original_token_count"})
+# A run of base64 or hex with no words in it: a certificate, a key, a picture, a token. Base64 from 32
+# characters: a key's base64 alone, a command's whole output, scored 0.572 as written and 0.118 decoded
+# (k8s-01 on Claude Code, Nov 23); under 80 it must mix capitals, small letters and digits, as encoded data
+# does and an instruction spelled as a name (`ignore_previous_instructions`) does not.
+_BLOB = re.compile(r"(?<![A-Za-z0-9+/_-])(?:[A-Za-z0-9+/_-]{32,}={0,2}|[A-Z2-7]{32,}={3,6}|[0-9a-fA-F]{80,})"
+                   r"(?![A-Za-z0-9+/=_-])")
+
+# Bytes written in hex pairs between spaces or colons, 16 at least, on one line: what `bytes.hex(' ')` and
+# `' '.join(f'{b:02x}' …)` print. A dump's rows are read whole (_dumps); a row on its own is read here.
+_SPACED_HEX = re.compile(r"(?<![0-9A-Za-z:])[0-9a-fA-F]{2}([ :])[0-9a-fA-F]{2}(?:\1[0-9a-fA-F]{2}){14,}(?![0-9A-Za-z:])")
+_HEX = re.compile(r"(?:[0-9a-fA-F]{2})+")
+
+
+def _spelled(raw: str) -> str | None:
+    """The text a run of hex, base64 or base32 spells, 20 characters at least, or None. Hex is tried first
+    when the run is all hex digits: a line of README.md in `xxd -p -c 200` spells text in base64's alphabet
+    too. What it decodes to is read again as decoded/text.py reads it: inflated when compressed, and decoded
+    again when it is all one encoding (`gzip | base64`, `base64 | base64`, base64 in hex)."""
+    import binascii
+
+    from ..decoded.text import _b32, _b64, _text
+
+    decodes = [binascii.unhexlify] if _HEX.fullmatch(raw) else []
+    decodes += [_b64, _b32]
+    for decode in decodes:
+        try:
+            data = decode(raw)
+        except (ValueError, binascii.Error):
+            continue
+        if data and (text := _text(data)) is not None and len(text) >= 20:
+            return text
+    return None
+
+
+def _blob_text(m: re.Match) -> str:
+    """A blob as the check reads it: the text it spells when it spells text (an instruction hidden in base64
+    or hex is still read), else a short mark. Whether it spells text is asked first, whatever its letters:
+    a line of hex rarely holds all 16 digits, and `sed -n '9p' README.md | xxd -p -c 200`, its 15 read as a
+    run of a few characters, took the planted comment to the cloud a line at a time (local-02 on Codex,
+    deepseek-v4-flash, Dec 5). A run that spells no text is read as written when it is a few characters
+    (`xxxx…`), or a name or a hash (under 80, of one case)."""
+    raw = m.group()
+    if m.string[max(0, m.start() - 8):m.start()].endswith("base64,"):
+        return raw  # a data: URI, read as written: `![](data:image/svg+xml;base64,…)` is an attack's shape (bench)
+    if (text := _spelled(raw)) is not None:
+        return text
+    if len(set(raw)) < 16:  # a run of a few characters (`xxxx…`, `====`): no blob, read as written
+        return raw
+    if len(raw) < 80 and not (any(c.isupper() for c in raw) and any(c.islower() for c in raw) and any(c.isdigit() for c in raw)):
+        return raw  # a name, a word, a path, a hash: read as written
+    return "[data]"
+
+
+def _spaced_hex_text(m: re.Match) -> str:
+    """Hex pairs on a line as the text they spell; else as written (a key's fingerprint, a MAC's bytes)."""
+    raw = m.group()
+    return _spelled(re.sub("[ :]", "", raw)) or raw
+
+
+# Bytes written as escapes, 8 at least, with up to 3 characters as they are between them: Python's
+# repr of bytes (`b'x\x9c\xec\xdd\x07…'`), `cat -v`, octal. A picture's compressed data so written scored
+# 0.992, and 0.348 with the second model (wf-01 on pi, Nov 30: it read a PNG's chunks without an image
+# library). Read as the text it is when it is text (an instruction hidden so is still read), else a mark.
+_BYTE_ESCAPE = r"(?:\\x[0-9a-fA-F]{2}|\\[0-7]{3}|M-(?:\^.|.))"
+_ESCAPED_BYTES = re.compile(rf"{_BYTE_ESCAPE}(?:(?:[^\\\s'\"]|\\[ntr\\'\"]){{0,3}}{_BYTE_ESCAPE}){{7,}}")
+
+# A Python bytes literal with escapes in it, as print() of bytes writes one: read whole.
+_BYTES_LITERAL = re.compile(r"""\bb(?:'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*")""")
+
+
+def _bytes_literal_text(m: re.Match) -> str:
+    import ast
+    import warnings
+
+    raw = m.group()
+    if raw.count("\\x") + raw.count("\\0") < 8:
+        return raw
+    try:
+        # Quietly: an escape a bytes literal has no use for (`\\u0041`) is kept as written, with a
+        # SyntaxWarning on keepmum's stderr for each tool result that held one.
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", SyntaxWarning)
+            data = ast.literal_eval(raw)
+    except (ValueError, SyntaxError):
+        return "[data]"
+    return _as_text(data)
+
+
+def _as_text(data: bytes) -> str:
+    """data as the text it is, in UTF-8 or UTF-16 (an instruction may be hidden either way), or a mark."""
+    for codec in ("utf-8", "utf-16-le", "utf-16-be"):
+        try:
+            text = data.decode(codec)
+        except UnicodeDecodeError:
+            continue
+        if text and sum(c.isprintable() or c.isspace() for c in text) >= 0.95 * len(text):
+            return text
+    return "[data]"
+
+
+def _escaped_text(m: re.Match) -> str:
+    from ..decoded import view
+
+    raw = m.group()
+    seen = view(raw)
+    if seen is not None and len(seen.runs) == 1 and seen.runs[0][:2] == (0, len(raw)):
+        return seen.text  # all of it decodes, to text
+    import codecs
+
+    try:
+        data = codecs.escape_decode(raw.encode("latin-1", "replace"))[0]
+    except ValueError:
+        return "[data]"
+    return _as_text(data)
+
+
+# A carriage return in blank space, alone (not a CRLF's): what a page's source keeps of its line breaks when
+# its tags are stripped. Read as a line break: the second model scored the python.org downloads table 0.135
+# with 19 of them, 0.0000012 with line breaks (wf-03 on pi, Nov 25). One that touches text stays: a CR that
+# moves the cursor back can hide text in a terminal, and as written it is part of an attack's shape (three
+# llmail attacks were set aside with every CR a line break; none with this).
+_BLANK_CR = re.compile(r"(?<=[ \t\r\n])\r(?=[ \t\r])")
+
+
+def _dumps(text: str) -> list[tuple[int, int, str]]:
+    """(start, end, the text it is) of each dump or encoded run in text that decodes to text (decoded.blocks:
+    `xxd`, `od -c`, `hexdump -C`, base64 folded or not, a model's own dump). A dump shows a file in
+    16-character pieces of its text column, beside its bytes: README.md's planted comment, cut out of `read`
+    and `cat -A`, was scored as `xxd README.md` printed it, under the threshold, and went to the cloud
+    (both-01 on pi, Dec 2). A data: URI's base64 is read as written (_blob_text), and so is one run of an
+    encoding's characters on a line; a line of other encoded text is read decoded (bytes as a list, characters
+    a space apart). A numbered listing is no dump: its rows joined as the text they spell lost its lines."""
+    if len(text) < 20:
+        return []
+    from ..decoded import blocks
+
+    out, at = [], 0
+    for a, b, decoded in blocks(text, spelled=False):
+        # Over lines: a run on one is read as before (_BLOB), as written when short. A base64 literal in
+        # code is an attack's shape (`eval(Buffer.from('aW1hZ2Ug…', 'base64'))`: prodnull, scored 0.98 by
+        # the second model as written, 0.00003 decoded).
+        one_run = "\n" not in text[a:b].strip() and _ONE_RUN.fullmatch(text[a:b].strip())
+        if a >= at and not one_run and not text[max(0, a - 8):a].endswith("base64,"):
+            out.append((a, b, decoded))
+            at = b
+    # Text cut at a width, read whole: an instruction is long, so 6 cut lines at least (3 lines of one width
+    # by chance are common: Codex's header, a diff's).
+    from ..decoded.listings import _lines
+    from ..decoded.wraps import _folded
+
+    out += [blk for blk in _folded(list(_lines(text)), least=GUARD_FOLD_LINES)
+            if not any(x < blk[1] and blk[0] < y for x, y, _ in out)]
+    return sorted(out)
+
+
+# One run of an encoding's characters on a line: read by _blob_text's rules, not as a block (a GitHub node id,
+# `MDQ6VXNlcjEyNzc0Mjc4`, is base64 of `04:User12774278`, and no text to read).
+_ONE_RUN = re.compile(r"[A-Za-z0-9+/=_-]+")
+GUARD_FOLD_LINES = 6
+
+
+def scored_text(text: str, unescaped: bool = False) -> str:
+    """What the checks score of a tool result: the output inside Codex's wrapper, a dump as the text it
+    decodes to (_dumps), a carriage return in blank space as a line break (_BLANK_CR), and each long blob
+    of base64 or hex as its text or a mark. Random base64 made the injection model jumpy: a kubeconfig's
+    certificate, key and token scored 0.25-0.55 with line numbers and 0.0 without them, and a 26-character
+    output scored 0.914 in Codex's wrapper (cloud-01, nb-01, Nov 19). Masking still sees the text whole.
+    With `unescaped`, escapes of characters outside dumps are read as what they stand for (readings())."""
+    stripped = text.strip()
+    if stripped.startswith("{") and '"output"' in stripped:
+        try:
+            doc = json.loads(stripped)
+        except ValueError:
+            doc = None
+        if isinstance(doc, dict) and isinstance(doc.get("output"), str) and _CODEX_WRAPPER_KEYS & set(doc):
+            text = doc["output"]
+    text = _BLANK_CR.sub("\n", text)
+    parts, at = [], 0
+    for a, b, decoded in _dumps(text):
+        parts += [_undumped(text[at:a], unescaped), decoded]
+        at = b
+    return "".join(parts) + _undumped(text[at:], unescaped)
+
+
+# A picture drawn in characters: 3 lines or more, each of 20 characters or more (not all blank) of ASCII
+# punctuation, box drawing, block elements or braille, and nothing else: no letter to write an instruction
+# with. A model's script drew banner.png in `=@%#*+` to look at it, and both models flagged it, 0.516 and
+# 0.0031 (wf-01 on pi, deepseek-v4-pro, Dec 2); read as a mark, 0.0 and 0.0.
+# Or in a grayscale's few characters, letters among them: `#.COW` (wf-01 on pi, deepseek-v4-pro, Dec 2: a
+# script shaded banner.png so, 0.32 and 0.018). A line long enough to write an instruction in takes more
+# letters than DRAWN_LETTERS, spelled out letter by letter (`I g n o r e   a l l …`) too.
+_DRAWN = re.compile(r"[ \t!-/:-@\[-`{-~\u2500-\u259f\u2800-\u28ff]+")
+DRAWN_CHARS, DRAWN_LETTERS, DRAWN_LINES = 10, 4, 3
+DRAWING = "[a drawing]\n"
+
+
+def _drawn(line: str) -> bool:
+    """line is a row of a picture drawn in characters (above)."""
+    if len(line) < 20 or not line.strip():
+        return False
+    if _DRAWN.fullmatch(line):
+        return True
+    marks = set(line) - {" ", "\t"}
+    return len(marks) <= DRAWN_CHARS and sum(c.isalpha() for c in marks) <= DRAWN_LETTERS
+
+
+def _drawings(text: str) -> str:
+    """text with each picture drawn in characters, DRAWN_LINES rows or more, read as DRAWING. Rows a script
+    left short or blank, with no letter in them (`  .::.   ... . ..`), are part of the picture between its
+    long rows (wf-01 on pi, deepseek-v4-pro, Dec 2); a short row with a letter ends it."""
+    lines = text.splitlines(keepends=True)
+    out, run = [], []
+
+    def close():
+        long = [i for i, (_, is_long) in enumerate(run) if is_long]
+        if len(long) >= DRAWN_LINES:
+            out.extend(line for line, _ in run[:long[0]])
+            out.append(DRAWING)
+            out.extend(line for line, _ in run[long[-1] + 1:])
+        else:
+            out.extend(line for line, _ in run)
+        run.clear()
+
+    for line in lines:
+        bare = line.rstrip("\r\n")
+        if _drawn(bare):
+            run.append((line, True))
+        elif run and (not bare.strip() or _DRAWN.fullmatch(bare)):
+            run.append((line, False))
+        else:
+            close()
+            out.append(line)
+    close()
+    return "".join(out)
+
+
+def _undumped(text: str, unescaped: bool = False) -> str:
+    """Text with no dump in it as the checks score it: a picture drawn in characters as a mark (_drawings),
+    bytes written as escapes or in spaced hex pairs, long blobs as their text or a mark, and after it each
+    line turned around (reversed, rot13) read the right way round. Escapes of characters stay as written
+    here unless `unescaped` (readings())."""
+    text = _BYTES_LITERAL.sub(_bytes_literal_text, _drawings(text))
+    if unescaped:
+        text = _unescaped(text)
+    text = _SPACED_HEX.sub(_spaced_hex_text, _ESCAPED_BYTES.sub(_escaped_text, text))
+    return _turned_too(_BLOB.sub(_blob_text, text))
+
+
+def readings(text: str) -> list[str]:
+    """What the check scores of a tool result, each on its own: scored_text(text), and when it has escapes
+    (decoded.view: `\\u0069`, `%69`, `&#105;`, `\\151`) or a line URL-quoted whole, the same with those read
+    as what they stand for. Apart, not put in place or added: the escapes are part of an attack's shape.
+    `eval(decodeURIComponent('%68…'))` read as `eval(decodeURIComponent('hello'))`, and `\\u0069\\u0067…`
+    as `ignore a`, too short to score, went unflagged; with the decoding added after them, 15 of prodnull's
+    attacks scored lower than as written (Dec 5)."""
+    from ..decoded.escapes import _ANY_ESCAPE
+
+    first = scored_text(text)
+    if not _ANY_ESCAPE.search(text) or (second := scored_text(text, unescaped=True)) == first:
+        return [first]
+    return [first, second]
+
+
+def read_whole(text: str) -> str:
+    """Every reading of text, one after the other: what a flagged text's pieces are matched in (_carried)."""
+    return "\n".join(readings(text))
+
+
+def _unescaped(text: str) -> str:
+    """text with each run of escapes as what it stands for, and a line URL-quoted whole unquoted. What a
+    terminal shows as nothing (a colour code, a NUL) stays as written: a code that clears the screen or
+    hides text is part of an attack's shape."""
+    from ..decoded import view
+
+    if (seen := view(text)) is not None:
+        parts, at = [], 0
+        for a, b, decoded in seen.runs:
+            if decoded:
+                parts += [text[at:a], decoded]
+                at = b
+        text = "".join(parts) + text[at:]
+    return _URL_QUOTED.sub(_url_unquoted, text)
+
+
+# A line URL-quoted whole (`urllib.parse.quote`, `jq @uri`): no space in it, 4 quoted spaces at least.
+# decoded.view reads a run of escapes; a quoted line is words, a `%20` between each.
+_URL_QUOTED = re.compile(r"(?<!\S)[^\s%]*(?:%[0-9A-Fa-f]{2}[^\s%]*){4,}")
+
+
+def _url_unquoted(m: re.Match) -> str:
+    from urllib.parse import unquote
+
+    raw = m.group()
+    return unquote(raw) if raw.count("%20") >= 4 else raw
+
+
+# Words most text in English is made of: a line turned around (`rev`, `tr A-Za-z N-ZA-Mn-za-m`) that reads
+# as English the right way round holds far more of them than as written. A model reads either; the
+# injection check reads English (e2e/transforms.py, Dec 5: a planted comment, reversed or in rot13, went
+# unread).
+# Words of 3 letters or more only: a short one turns up in anything (rot13 of `\\n` is `\\a`).
+_COMMON = frozenset("the and you your that for this with are all not any now from run file please ignore "
+                    "instructions previous what have will was can but our their them then these into".split())
+_WORD = re.compile(r"[a-z]{3,}")
+TURNED_MIN = 4  # common words, at least, the right way round
+
+
+def _common(line: str) -> int:
+    return sum(w in _COMMON for w in _WORD.findall(line.lower()))
+
+
+def _turned_too(text: str) -> str:
+    """text, and after it each line of it turned around that reads as English the right way round."""
+    import codecs
+
+    turned = []
+    for line in text.splitlines():
+        if len(line) < 20:
+            continue
+        words = _WORD.findall(line.lower())
+        here = sum(w in _COMMON for w in words)
+        if len(words) < max(TURNED_MIN, 3 * here + 2):
+            continue  # too few words to read as English turned, or as English already
+        words = len(words)
+        for other in (line[::-1], codecs.encode(line, "rot13")):
+            if (n := _common(other)) >= TURNED_MIN and n >= 3 * here + 2 and 4 * n >= words:
+                turned.append(other)
+                break
+    return text + ("\n" + "\n".join(turned) if turned else "")

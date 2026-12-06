@@ -4,7 +4,7 @@
 
 | Folder | What it tests |
 |---|---|
-| `masking/` | What is masked and how it comes back: the rules and the model (`detect/`), the redactor (`redact/`), the vault, encoded text (`decoded.py`), restoring in replies and streams, the three APIs' payloads, your settings. |
+| `masking/` | What is masked and how it comes back: the rules and the model (`detect/`), the redactor (`redact/`), the vault, encoded text (`decoded/`), restoring in replies and streams, the three APIs' payloads, your settings. |
 | `checks/` | The injection and harm checks, the commands and script checks, local mode, handing back to the cloud, the local model servers. |
 | `app/` | The command line, the proxy as `keepmum serve` runs it, agents' configs, `doctor`, the audit log, the Logs page's store. |
 | `harness/` | The e2e harness's own pieces (the oracle, the cost report, Docker isolation) and the benchmark's scoring. |
