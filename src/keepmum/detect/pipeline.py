@@ -15,7 +15,7 @@ from collections import Counter, OrderedDict
 
 from . import Span
 from .merge import merge, narrow
-from .rules import RulesDetector, shannon_entropy
+from .rules import ESCAPE_BODY, RulesDetector, shannon_entropy
 
 _PIECE = re.compile(r"\S+")
 _EDGE = "/=:\"'`,;()[]{}<>\\|"
@@ -45,9 +45,9 @@ def _line_number_end(text: str, a: int, b: int) -> int:
     return m.end()
 
 
-# An escape's letters after its backslash: JSON's `\n`, `\r`, `\t`, and `\u003c` (Go's `<`).
-_ESCAPE_LETTERS = re.compile(r"[nrt]|u[0-9a-fA-F]{4}")
-_ESCAPE_AT_END = re.compile(r"\\+(?:[nrt]|u[0-9a-fA-F]{4})$")
+# An escape's body after its backslash (rules.ESCAPE_BODY): JSON's `\n`, `\u003c` (Go's `<`), octal `\047`.
+_ESCAPE_LETTERS = ESCAPE_BODY
+_ESCAPE_AT_END = re.compile(r"\\+(?:" + ESCAPE_BODY.pattern + r")$")
 
 
 def _past_escape_letters(text: str, a: int, b: int) -> int:

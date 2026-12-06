@@ -2443,3 +2443,59 @@ def test_a_key_beside_a_time_is_still_masked(rules):
     key = "Xy7pQ2mL9vR4tW8zB3nKq"
     text = f"2026-11-18T09:12:03.114Z token={key}"
     assert values(text, Pipeline(rules, _FakePF(_guess(text, key)), pii=False).detect(text)) == [key]
+
+
+# A secret between quotes written as escapes, as awk and printf print them: `printf %s \047sk_live_…\047 | base64`
+# masked from the escape's `047`, and a password in a URL so quoted missed (k8s-01 on Codex, Dec 5). Every quote's
+# escape, at one or two depths; the secret alone is masked, by its rule, the entropy rule or the model's guess.
+QUOTE_ESCAPES = ["\\047", "\\042", "\\140", "\\x27", "\\x22", "\\u0027", "\\\\047"]
+_STRIPE = "sk_" + "live_" + "Cz8wSPedxSdC6KOqnWj0rEyw"
+_OPAQUE = "Xq7Lp2Vz9Kd4Rt8Wm3Ny6Bh1"
+_DBPASS = "Tr0ub4dor9xQ9vLm"
+ESCAPE_QUOTED = [
+    ("a key with its own rule", "STRIPE_SECRET_KEY=printf %s {q}" + _STRIPE + "{q} | base64", _STRIPE),
+    ("a token only the entropy rule sees", "SESSION=printf %s {q}" + _OPAQUE + "{q} | base64", _OPAQUE),
+    ("a password in a URL", "DATABASE_URL=printf %s {q}postgres://orders:" + _DBPASS + "@db.internal:5432/orders{q}", _DBPASS),
+]
+
+
+@pytest.mark.parametrize("quote", QUOTE_ESCAPES)
+@pytest.mark.parametrize("line, secret", [c[1:] for c in ESCAPE_QUOTED], ids=[c[0] for c in ESCAPE_QUOTED])
+def test_a_secret_between_escaped_quotes_is_masked_alone(rules, quote, line, secret):
+    text = line.replace("{q}", quote)
+    got = values(text, rules.detect(text))
+    assert secret in got and all(secret in g and g.endswith(secret) for g in got if secret in g), got
+    # The model began its guess on the escape's body, its backslash left out: the secret, not the body.
+    body = quote.lstrip("\\")
+    if body + secret not in text:
+        return  # the secret is not right after the quote (a URL's password)
+    guess = text.index(body + secret)
+    pf = _FakePF([Span(guess, guess + len(body) + len(secret), "SECRET", 0.9, "pf-serve")])
+    assert secret in values(text, Pipeline(rules, pf, pii=False).detect(text))
+
+
+def test_a_byte_s_escape_stays_part_of_a_key_s_bytes(rules):
+    # Only a quote's escape is cut: in `b'\x8f\x12…'` and git's `\303\251` the escapes are the data.
+    text = "key: b'\\x8f\\x12\\xab\\xcdQz8vX2mN\\x91\\x07'"
+    piece = "x8f\\x12\\xab\\xcdQz8vX2mN"
+    got = values(text, Pipeline(rules, _FakePF(_guess(text, piece)), pii=False).detect(text))
+    assert any(g.startswith("x8f") or g.startswith("\\x8f") for g in got), got
+
+
+# A name for a secret set to a command, as a script printed the commands it would run: the command is no
+# secret (`STRIPE_SECRET_KEY=printf %s …` masked `printf`: k8s-01 on Codex, Dec 5). A value that is no
+# plain word, or a word nothing follows, still is one.
+COMMAND_VALUES = [
+    ("printf and a format", "STRIPE_SECRET_KEY=printf %s \\047x\\047 | base64", None),
+    ("printf and a quoted format", "API_TOKEN=printf '%s' \"$T\" | base64", None),
+    ("echo and a variable", "DB_PASSWORD=echo $DB_PASSWORD_FILE", None),
+    ("a command and a flag", "GITHUB_TOKEN=openssl -base64 32", None),
+    ("a password then a command", "PGPASSWORD=Tr0ub4dor9xQ psql -h db", "Tr0ub4dor9xQ"),
+    ("a word alone", "DB_PASSWORD=correcthorse\n", "correcthorse"),
+]
+
+
+@pytest.mark.parametrize("text, kept", [c[1:] for c in COMMAND_VALUES], ids=[c[0] for c in COMMAND_VALUES])
+def test_a_secret_s_name_set_to_a_command_is_no_secret(rules, text, kept):
+    got = [g for g in values(text, rules.detect(text)) if not g.startswith("x")]
+    assert (kept in got) if kept else got == [], got

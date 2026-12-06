@@ -329,7 +329,7 @@ def _blank(text: str, places: list[tuple[int, int]]) -> str:
     return text
 
 
-_JOINER = re.compile(r"\\[A-Za-z](?=[A-Za-z0-9])|(?<![^\s\"'=])-[A-Za-z](?=[A-Za-z0-9_]{12})")
+_JOINER = re.compile(r"\\(?:u[0-9a-fA-F]{4}|x(?:2[27]|60)|04[27]|140|[A-Za-z])(?=[A-Za-z0-9])|(?<![^\s\"'=])-[A-Za-z](?=[A-Za-z0-9_]{12})")
 
 
 _JOINED = re.compile(r"(?<=[A-Za-z])_(?=[A-Za-z])")
@@ -1141,7 +1141,9 @@ _PROSE_WORD = re.compile(r"[A-Z]?[a-z]+(?:[-/][a-z]+)*")
 # directory / 'secret.yaml'`, k8s-01 on Codex, Nov 18). Capitalized too: an error after a file or a
 # command named for a secret starts a sentence (`touch: cannot touch '/etc/passwd': Permission denied`,
 # `passwd: Authentication token manipulation error`; srv-01 on opencode, Dec 1).
-_PROSE_NEXT = re.compile(r" (?:[a-z]|[-+*/%|&] )")
+# Or a command its arguments follow, as a script printed it: `STRIPE_SECRET_KEY=printf %s \047…\047 | base64`
+# (k8s-01 on Codex, Dec 5): a format, a quote, a variable, an escape or a flag after the word.
+_PROSE_NEXT = re.compile(r" (?:[a-z]|[-+*/%|&] |%[-0-9.]*[sdqbxf]|['\"$\\]|-{1,2}[A-Za-z])")
 # A name whose word after its secret's keyword says what about the secret it holds: its state, its age, its
 # rules, where it is or goes. `ACCESS_KEY_STATUS=Active` in a Terraform state's summary was masked as the
 # key (cloud-01 on Codex over DeepSeek, Dec 2). `SECRET_KEY_BASE`, `API_KEY_PROD` hold the secret.
@@ -1178,7 +1180,11 @@ def about_the_secret(key: str) -> bool:
 
 
 _ENTROPY_CANDIDATE = re.compile(r"[A-Za-z0-9+/_-]{20,}={0,2}")
-_ESCAPE_LETTERS = re.compile(r"[nrt]|u[0-9a-fA-F]{4}")  # an escape's letters after its backslash
+# An escape's body after its backslash, which a value written right after one does not begin with: JSON's `\n`,
+# `\r`, `\t` and `\u003c`, and a quote in octal or hex, as awk and printf write one: `printf %s \047sk_live_…\047`
+# was masked from its `047` (k8s-01 on Codex, Dec 5). Not any byte's: in `b'\x8f\x12…'` the escapes are the key.
+ESCAPE_BODY = re.compile(r"[nrt]|u[0-9a-fA-F]{4}|x(?:2[27]|60)|04[27]|140")
+_ESCAPE_LETTERS = ESCAPE_BODY
 _URL_TOKEN_START = re.compile(r"[\s\"'`(<\[]")
 _PIECE = re.compile(r"[^/]+={0,2}")
 

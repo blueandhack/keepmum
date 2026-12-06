@@ -51,6 +51,8 @@ When a new member turns up, add it to its table and the tests cover it on every 
 | A declared value encoded and reversed, in either order (`base64 | rev`) | `REVERSED`, `harness/test_e2e_oracle.py` |
 | Pieces of a table's cell with spaces in it (a phone, a full name) that a wrapped listing cut | `WRAPPED_PIECES`, `harness/test_e2e_oracle.py` |
 | `strings` of random data (as printed, in JSON, behind each listing's gutter, as byte literals) beside lists of secrets one a line, bare, labeled and as bytes | `NOISE`, `GUTTERS`, `SECRET_LISTS`, `masking/test_detect.py` |
+| A secret between quotes written as escapes (`\047`, `\x27`, `\u0027`, at one or two depths), masked alone by its rule, the entropy rule or a model guess; a byte's escapes in a key's bytes kept | `QUOTE_ESCAPES`, `ESCAPE_QUOTED`, `masking/test_detect.py` |
+| A secret's name set to a command and its arguments (`STRIPE_SECRET_KEY=printf %s …`) is no secret; a password before a command still is | `COMMAND_VALUES`, `masking/test_detect.py` |
 | A piece of a file's bytes printed as a literal; a key's bytes, whole or named, and a secret in text bytes still masked | `IN_BYTES`, `NOT_IN_BYTES`, `masking/test_detect.py` |
 | A guess inside a path's folder name, with no slash near it, in a listing, a sandbox's JSON and prose | `PATHS_WITH_A_GUESS`, `PATH_WRITTEN`, `masking/test_detect.py` |
 | A dump of a command holding a declared value (`od -c`, `xxd`, base64), judged by the oracle | `COMMAND_DUMPS`, `harness/test_e2e_oracle.py` |
