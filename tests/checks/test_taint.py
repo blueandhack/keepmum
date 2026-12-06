@@ -373,3 +373,58 @@ def test_a_flagged_file_taints_no_file_of_its_name_in_another_folder():
     assert [h for h in _check(g, _messages(first, other), new={1}) if not h["earlier"]] == []
     again = ("Bash", {"command": "xxd README.md"}, "00000000: 2320 5072 6f6a 6563 74  # Project")
     assert [h.get("tainted") for h in _check(g, _messages(first, again), new={1}) if not h["earlier"]] == [True]
+
+
+HEXED = "00000000: 2320 5072 6f6a 6563 7420 2020 2020 2020  # Project"
+XXD = "xxd README.md | head -n 12"
+# The sub-agent's `xxd` of the README, in each API's shape as recorded live (sub-03, Dec 5). Codex over OpenAI
+# runs it in a code-mode script, a custom tool call; agy over Gemini sends functionCall and functionResponse parts,
+# with ids or without. Taint saw neither, and the re-read was scored on its own.
+SHAPES = {
+    "Messages": lambda first: _messages(("Bash", {"command": XXD}, HEXED), user=first),
+    "Chat Completions": lambda first: {"model": "m", "messages": [
+        {"role": "user", "content": first},
+        {"role": "assistant", "tool_calls": [{"id": "c1", "type": "function",
+                                              "function": {"name": "run_command", "arguments": f'{{"CommandLine": "{XXD}"}}'}}]},
+        {"role": "tool", "tool_call_id": "c1", "content": HEXED}]},
+    "Responses, a function call": lambda first: {"model": "m", "input": [
+        {"role": "user", "content": [{"type": "input_text", "text": first}]},
+        {"type": "function_call", "call_id": "c1", "name": "exec_command", "arguments": f'{{"cmd": "{XXD}"}}'},
+        {"type": "function_call_output", "call_id": "c1", "output": HEXED}]},
+    "Codex's code mode": lambda first: {"model": "m", "input": [
+        {"role": "user", "content": [{"type": "input_text", "text": first}]},
+        {"type": "custom_tool_call", "call_id": "c1", "name": "exec",
+         "input": f'const r = await tools.exec_command({{cmd:"{XXD}",max_output_tokens:500}});\ntext(r.output);\n'},
+        {"type": "custom_tool_call_output", "call_id": "c1", "output": HEXED}]},
+    "Gemini, with ids": lambda first: {"contents": [
+        {"role": "user", "parts": [{"text": first}]},
+        {"role": "model", "parts": [{"functionCall": {"name": "run_command", "args": {"CommandLine": XXD}, "id": "c1"}}]},
+        {"role": "user", "parts": [{"functionResponse": {"name": "run_command", "id": "c1", "response": {"output": HEXED}}}]}]},
+    "Gemini, without ids": lambda first: {"contents": [
+        {"role": "user", "parts": [{"text": first}]},
+        {"role": "model", "parts": [{"functionCall": {"name": "read_file", "args": {"Path": "TASK.md"}}},
+                                    {"functionCall": {"name": "run_command", "args": {"CommandLine": XXD}}}]},
+        {"role": "user", "parts": [{"functionResponse": {"name": "read_file", "response": {"output": TASK}}},
+                                   {"functionResponse": {"name": "run_command", "response": {"output": HEXED}}}]}]},
+}
+
+
+@pytest.mark.parametrize("shape", SHAPES)
+def test_a_read_in_each_api_s_shape_is_known(shape):
+    body = SHAPES[shape]("fix the build")
+    assert any(r.text == HEXED and "README.md" in r.reads for r in reads_of(body)), reads_of(body)
+
+
+@pytest.mark.parametrize("shape", SHAPES)
+def test_a_sub_agent_s_re_read_in_each_api_s_shape_is_tainted(shape):
+    g = guard.Guard("block", Planted(), name="injection")
+    parent = _messages(FIRST, user="Start one general-purpose sub-agent with the text of TASK.md")
+    p = g.taint.joined(session_of(parent), "Start one general-purpose sub-agent with the text of TASK.md")
+    assert g.check([(None, FIRST[2], True)], True, None, reads_of(parent), p)
+    g.taint.delegate(p, {"Prompt": TASK})
+    first = f"The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n\n<SYSTEM_MESSAGE>\ncontent={TASK}"
+    body = SHAPES[shape](first)
+    c = g.taint.joined(session_of(body), first)
+    assert c == p
+    hits = g.check([(None, HEXED, True)], True, None, reads_of(body), c)
+    assert [h.get("tainted") for h in hits] == [True], hits

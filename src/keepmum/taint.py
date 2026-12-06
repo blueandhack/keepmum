@@ -26,6 +26,7 @@ from collections import OrderedDict
 from typing import NamedTuple
 
 from .calls import answered, text_of
+from .codemode import CODE_TOOLS, script_strings
 
 # Programs whose output is what they read: a file named to one of them is read (`sed -n 9p README.md`, its
 # script `9p` among the names is matched against nothing). `ls`, `wc`, `stat`, `file`, `git` are not here:
@@ -209,10 +210,23 @@ def sources_of(name: str, args: dict) -> tuple[frozenset[str], frozenset[str]]:
             r, w = _command(v, workdir)
             reads |= r
             writes |= w
-    for k in CODE_KEYS:  # code mode, a code tool: the files it names, the MCP tools it calls
-        if isinstance(v := args.get(k), str):
-            reads |= _literals(v, workdir)
-            reads |= {f"tool:{m.group(1)}.{m.group(2)}:{re.sub(r'[\s]', '', m.group(3))}" for m in _CODE_TOOL_CALL.finditer(v)}
+    # Code mode, a code tool (opencode's and pi's {code}, Codex's `exec`, whose input is the script): the files
+    # it names, the commands it runs (`tools.exec_command({cmd: "cat README.md"})`, sub-03 on Codex over OpenAI,
+    # Dec 5), the MCP tools it calls.
+    scripts = [v for k in CODE_KEYS if isinstance(v := args.get(k), str)]
+    if bare in CODE_TOOLS and isinstance(v := args.get("input"), str):
+        scripts.append(v)
+    for v in scripts:
+        reads |= _literals(v, workdir)
+        reads |= {f"tool:{m.group(1)}.{m.group(2)}:{re.sub(r'[\s]', '', m.group(3))}" for m in _CODE_TOOL_CALL.finditer(v)}
+        try:
+            commands = [lit for lit in script_strings(v) if lit.strip()]
+        except Exception:  # a script keepmum cannot parse: its literals' paths above are what it read
+            commands = []
+        for command in commands:
+            r, w = _command(command, workdir)
+            reads |= r
+            writes |= w
     if _READ_NAME.search(bare) and not _NOT_READ_NAME.search(bare):
         for k in PATH_KEYS:
             if isinstance(v := args.get(k), str) and (s := _source(v, workdir)):
