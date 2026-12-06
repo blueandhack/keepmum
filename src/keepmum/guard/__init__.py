@@ -57,7 +57,7 @@ from ..detect.pfserve import data_dir
 from ..llamacpp import INSTALL_HINT, Server, find_server
 from ..taint import Read, Taint, for_text
 from .flagged import FLAGGED_KEPT, FlaggedStore, _key, flagged_file  # noqa: F401  (FLAGGED_KEPT, flagged_file: re-exported)
-from .reading import DRAWING, _dumps, read_whole, readings, scored_text  # noqa: F401  (DRAWING, _dumps, scored_text: re-exported)
+from .reading import DRAWING, _dumps, read_whole, readings, scored_text, unframed  # noqa: F401  (DRAWING, _dumps, scored_text: re-exported)
 
 
 # The GGUF keepmum runs: keepmum's fine-tune of Horizon-Labs' release on coding-agent tool output, with half of
@@ -541,6 +541,11 @@ class Guard:
         hits = []
         hit_keys: set[bytes] = set()  # the same text twice in one request (typed again, resent) is one hit
         for at, (source, text, new) in enumerate(items):
+            if text.strip() and not unframed(text).strip():
+                # Only an agent's framing: Codex over OpenAI sends a code-mode result's `Script completed`, `Wall
+                # time …`, `Output:` as a part of its own. The same in every result, it holds nothing read: no
+                # piece of a tainted read's result, no hit to come back (sub-03 on Codex, Dec 5).
+                continue
             key = _key(text, self._salt)
             if key in hit_keys:
                 continue

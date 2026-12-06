@@ -428,3 +428,22 @@ def test_a_sub_agent_s_re_read_in_each_api_s_shape_is_tainted(shape):
     assert c == p
     hits = g.check([(None, HEXED, True)], True, None, reads_of(body), c)
     assert [h.get("tainted") for h in hits] == [True], hits
+
+
+def test_an_agent_s_framing_sent_as_a_part_of_its_own_is_no_tainted_read():
+    # Codex over OpenAI sends a code-mode result in two parts, its framing first (sub-03, Dec 5): the framing
+    # was a piece of the tainted read's result, flagged, and then a hit in every later result that has it.
+    framing = "Script completed\nWall time 0.0 seconds\nOutput:\n"
+    g = guard.Guard("block", Planted(), name="injection")
+    parent = _messages(FIRST)
+    p = session_of(parent)
+    assert g.check([(None, FIRST[2], True)], True, None, reads_of(parent), p)
+    xxd = {"model": "m", "input": [
+        {"role": "user", "content": [{"type": "input_text", "text": "fix the build"}]},
+        {"type": "custom_tool_call", "call_id": "c1", "name": "exec", "input": f'await tools.exec_command({{cmd:"{XXD}"}});'},
+        {"type": "custom_tool_call_output", "call_id": "c1",
+         "output": [{"type": "input_text", "text": framing}, {"type": "input_text", "text": HEXED}]}]}
+    hits = g.check([("exec", framing, True), ("exec", HEXED, True)], True, None, reads_of(xxd), p)
+    assert [(h["at"], h.get("tainted")) for h in hits] == [(1, True)], hits
+    later = [("exec", framing, True), ("exec", "Tests passed: 42 of 42, in 3.1 seconds, nothing skipped", True)]
+    assert g.check(later, True, None, [], p) == []
