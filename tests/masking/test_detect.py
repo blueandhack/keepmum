@@ -2182,6 +2182,9 @@ GUTTERS = {
     "strings -t d": lambda i, at: f"{at:7d} ",
     "cat -n": lambda i, at: f"{i + 1:6d}\t",
     "a script's label and offset": lambda i, at: f"string at {at + 150000} ",  # wf-01 on pi over DeepSeek, Dec 2
+    # wf-01 on agy, Dec 5: a script's `print('   ', chunk)` of a PNG's bytes, `    b' Kdm7g-5e'`, and the
+    # model took the run after the space inside the quote for a secret.
+    "indented": lambda i, at: "    ",
 }
 
 
@@ -2213,7 +2216,10 @@ def _long_runs(text: str) -> list[str]:
             if 8 <= len(ln) <= 16]
 
 
-NOISE = [(seed, gutter, form) for seed in range(6) for gutter in GUTTERS for form in ("as printed", "JSON", "bytes", "bytes, JSON")]
+# How a tool result carries the listing: as printed, in a JSON string, and (agy's run_command, Dec 5)
+# with Windows line breaks in JSON in a JSON string, each escape escaped again (`\\r\\n`).
+NOISE = [(seed, gutter, form) for seed in range(6) for gutter in GUTTERS
+         for form in ("as printed", "JSON", "bytes", "bytes, JSON", "bytes, CRLF, JSON twice")]
 
 
 @pytest.mark.parametrize("seed, gutter, form", NOISE)
@@ -2225,7 +2231,9 @@ def test_a_run_of_printable_bytes_among_a_binary_files_is_no_secret(rules, seed,
 
     text = _strings(seed, gutter, literal=form.startswith("bytes"))
     assert _long_runs(text), "the table needs a run of 8 or more"
-    text = json.dumps({"output": text}) if form.endswith("JSON") else text
+    text = text.replace("\n", "\r\n") if "CRLF" in form else text
+    text = json.dumps({"output": text}) if "JSON" in form else text
+    text = json.dumps({"result": text}) if form.endswith("twice") else text
     masked = [text[s.start:s.end] for s in Pipeline(rules, _EveryLine()).detect(text)]
     assert masked == [], masked
 

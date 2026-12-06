@@ -824,15 +824,18 @@ def synopsis_option(text: str, start: int, end: int) -> bool:
 # line, mostly as short as it lets through (`-n 4`), the odd one longer by chance. The model took one of
 # 8, `DIrkQv}@`, for a secret, among 27 shorter it also took (wf-01 on deepseek-v4-pro, Dec 2). A secret has
 # a length it was made with: a list of passwords or recovery codes is of 8 characters or more a line.
-_NOISE_LINE = re.compile(r"(?:\\r)?\\n|\r?\n|\r")
+_NOISE_LINE = re.compile(r"(?:\\+r)?\\+n|\r?\n|\r")  # a line break escaped once or more (JSON in JSON)
 _A_WORD = re.compile(r"[a-z]{4}")
 _JSON_ESCAPE = re.compile(r"\\(.)")
 _JSON_OPENER = re.compile(r'.*[:\[,{]\s*"')
 
 
-def _unescaped(text: str) -> str:
-    """JSON text's escapes read, but a byte's stays an escape (backslash, x, two hex digits): one byte to _shown."""
-    return _JSON_ESCAPE.sub(lambda m: "\t" if m[1] == "t" else "\\x" if m[1] == "x" else m[1], text)
+def _unescaped(text: str, depth: int = 1) -> str:
+    """JSON text's escapes read, depth times for JSON in JSON, but a byte's stays an escape (backslash, x,
+    two hex digits): one byte to _shown."""
+    for _ in range(depth):
+        text = _JSON_ESCAPE.sub(lambda m: "\t" if m[1] == "t" else "\\x" if m[1] == "x" else m[1], text)
+    return text
 
 
 # A run printed as a literal: Python's `b'L$?_)Z'` for each run a script found (wf-01 on pi over DeepSeek, Dec 2).
@@ -891,6 +894,16 @@ def _gutter(gutter: str) -> re.Pattern:
                               for i, p in enumerate(parts)))
 
 
+_LITERAL_LINE = re.compile(r"""[bB]?(['"])(.*)\1,?""")
+
+
+def _literal_inside(line: str) -> str:
+    """A line that is one quoted literal, a script's `print(chunk)` of bytes (`b' Kdm7g-5e'`), as what it quotes:
+    its spaces are the bytes', no gutter (wf-01 on agy, Dec 5: a PNG's runs, one inside a space, went masked)."""
+    m = _LITERAL_LINE.fullmatch(line)
+    return m.group(2) if m and m.group(2).strip() else line
+
+
 def in_binary_noise(text: str, start: int, end: int) -> bool:
     """text[start:end] is a run of printable bytes among a binary file's, one a line (`strings`): the
     whole of a short line, among NOISE_NEIGHBOURS lines or more, most of them short and wordless too,
@@ -901,15 +914,21 @@ def in_binary_noise(text: str, start: int, end: int) -> bool:
         return False
     lo, hi = max(0, start - 600), min(len(text), end + 600)
     lines, own, at = [], None, lo
-    for m in [*_NOISE_LINE.finditer(text, lo, hi), None]:
+    breaks = list(_NOISE_LINE.finditer(text, lo, hi))
+    # Escaped once a line break is `\n`, twice `\\n` (agy's run_command, Dec 5), three times 4 backslashes.
+    depth = max((m[0].count("\\") // (2 if "r" in m[0] else 1)).bit_length() for m in breaks) if breaks else 1
+    depth = max(depth, 1)
+    for m in [*breaks, None]:
         stop = m.start() if m else hi
         if at <= start < stop + 1 and own is None:
             own = len(lines)
-        lines.append(_unescaped(text[at:stop]).strip())
+        lines.append(_literal_inside(_unescaped(text[at:stop], depth).strip()))
         at = m.end() if m else hi
     # Its line, but for a gutter the lines around it share, up to a space before it.
-    line, value = (lines[own] if own is not None else ""), _unescaped(value)
+    line, value = (lines[own] if own is not None else ""), _unescaped(value, depth)
     at = line.find(value)
+    if at < 0 and (inside := re.sub(r"""^[bB]?['"]|['"]$""", "", value)) != value:
+        value, at = inside, line.find(inside)  # its line read as what it quotes (_literal_inside)
     if at < 0:
         return False
     near = [ln for ln in lines[max(0, own - 12):own] + lines[own + 1:own + 13] if ln]
