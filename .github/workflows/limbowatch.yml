@@ -1,6 +1,6 @@
 name: Limbowatch
 
-# Daily: the dependencies in the lockfiles (uv.lock, mac/Package.resolved) against security advisories
+# Weekly (Mondays): the dependencies in the lockfiles (uv.lock, mac/Package.resolved) against security advisories
 # published on GitHub but not yet reviewed into the GitHub Advisory Database or OSV, which Dependabot
 # and other scanners read (https://github.com/limbowatch/limbowatch). A finding at any severity fails
 # the run, and a failed scheduled run is emailed to whoever last changed this schedule. What it found
@@ -8,7 +8,7 @@ name: Limbowatch
 # By hand: gh workflow run limbowatch.yml
 on:
   schedule:
-    - cron: "41 6 * * *"
+    - cron: "41 6 * * 1"
   workflow_dispatch:
 
 permissions:
