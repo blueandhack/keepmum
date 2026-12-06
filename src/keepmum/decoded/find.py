@@ -9,7 +9,7 @@ from .dumps import (
     _dump_bytes, _od_c, _record_runs, _row_bytes, _uu_line,
 )
 from .jsondoc import json_strings
-from .listings import NUMBERED_TEXT_MIN, _LABEL, _lines, _text_column, _uncounted, _undecorated, _unnumbered, _unviewed
+from .listings import NUMBERED_TEXT_MIN, _LABEL, _lines, _text_column, _uncounted, _undecorated, _unnumbered, _unviewed, _viewed
 from .text import _HEX_ONLY, _b32, _b64, _text
 from .wraps import _SQUEEZE_LINE, _folded, _wraps
 
@@ -70,6 +70,11 @@ def blocks(text: str, spelled: bool = True) -> list[tuple[int, int, str]]:
     readings = runs + (_undecorated(text, space=False)[0] if spaced else [])
     for bare, keep in readings:
         out = _read_also(text, out, bare, keep, columns=spelled)
+    # A file view, read as the file is: every line without its number (_viewed), not only a dump's. Its
+    # numbers are no part of the file: what the lines with them were read as gives way (`xxd -i` numbered read
+    # as bytes with the numbers among them, `xxd -b` as its text column alone).
+    if (view := _viewed(text)) is not None:
+        out = _read_also(text, out, *view, columns=spelled, prefer=True)
     # Counted characters that encode nothing are read as the text they spell: a key a character a line.
     unlabelled = _LABEL.sub(lambda m: " " * len(m.group()), text)
     counted = _unnumbered(text) + (_unnumbered(unlabelled) if unlabelled != text else [])
@@ -95,9 +100,10 @@ def _from_first_character(text: str, block: tuple[int, int, str]) -> tuple[int, 
     return a, b, decoded
 
 
-def _read_also(text: str, out: list, bare: str, keep: list[int], found: list | None = None, columns: bool = True) -> list:
+def _read_also(text: str, out: list, bare: str, keep: list[int], found: list | None = None, columns: bool = True,
+               prefer: bool = False) -> list:
     """out with the blocks of bare (text undecorated; found, when given) that are not read already, in
-    text's places."""
+    text's places; with prefer, a block of bare takes the place of those it holds whole, of its lines too."""
     for a, b, s in _blocks(bare, columns) if found is None else found:
         # A block of whole lines takes them whole, the marks before them too: what was read in the lines
         # as they are (a row's piece) is then inside it. It ends where its last character is: a table's
@@ -105,8 +111,11 @@ def _read_also(text: str, out: list, bare: str, keep: list[int], found: list | N
         # YAML key, would bring it along).
         lo = keep[a] if a and bare[a - 1] != "\n" else text.rfind("\n", 0, keep[a]) + 1
         a, b = lo, keep[b - 1] + 1
-        inside = [blk for blk in out if a <= blk[0] and blk[1] <= b]
-        if any(blk[:2] == (a, b) for blk in inside) or any(x < b and a < y for x, y, d in out if (x, y, d) not in inside):
+        # With prefer, what was read of its lines is inside it: from the first line's start to the last's end.
+        la, lb = (text.rfind("\n", 0, a) + 1, (text.find("\n", b) + 1 or len(text) + 1) - 1) if prefer else (a, b)
+        inside = [blk for blk in out if la <= blk[0] and blk[1] <= lb]
+        if (not prefer and any(blk[:2] == (a, b) for blk in inside)) or any(blk[2] == s for blk in inside) \
+                or any(x < b and a < y for x, y, d in out if (x, y, d) not in inside):
             continue  # read already, as it is: that reading stands
         out = [blk for blk in out if blk not in inside] + [(a, b, s)]
     return out

@@ -299,13 +299,13 @@ def reread_matrix(transforms=TRANSFORMS, wrappers=WRAPPERS) -> dict[tuple[str, s
 ALL = frozenset(SECRETS)
 # Text turned around (rev, rot13) is read turned back since Dec 5 (redact/passes.py, _turned).
 SECRET_MISSES: dict[str, frozenset] = {}
-# Where a place changes that, the kinds that reach the provider there: in numbered lines (`cat -n`), a C
-# array's bytes (`xxd -i`) are read not at all, and uuencode's lines a token's but not a password's.
-PLACE_MISSES = {("numbered (cat -n)", "xxd -i"): ALL, ("numbered (cat -n)", "uuencode"): frozenset({"password"})}
-NUMBERED = frozenset({"numbered (cat -n)"})
-# The injection check reads a numbered listing as lines (decoded.blocks(spelled=False)): these, numbered, it
-# does not read as the text they are.
-INJECTION_MISSES: dict[str, frozenset] = {"xxd -i": NUMBERED, "xxd -b": NUMBERED, "uuencode": NUMBERED, "fold -w 10": NUMBERED}
+# Where a place changes that, the kinds that reach the provider there. Numbered lines (`cat -n`) are read
+# without their numbers since Dec 6 (decoded.listings._viewed): a C array's bytes (`xxd -i`) and uuencode's
+# lines among them are read as written.
+PLACE_MISSES: dict[tuple[str, str], frozenset] = {}
+# Places where the injection check does not read a command's output as the text it is: none since Dec 6 (in a
+# numbered listing, `xxd -i`, `xxd -b`, uuencode and `fold -w 10` were not).
+INJECTION_MISSES: dict[str, frozenset] = {}
 
 
 def expected_leak(kind: str, transform: str, wrapper: str = "plain") -> bool:

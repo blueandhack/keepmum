@@ -176,10 +176,12 @@ def _dumps(text: str) -> list[tuple[int, int, str]]:
             at = b
     # Text cut at a width, read whole: an instruction is long, so 6 cut lines at least (3 lines of one width
     # by chance are common: Codex's header, a diff's).
-    from ..decoded.listings import _lines
+    from ..decoded.listings import _lines, _unviewed, _viewed
     from ..decoded.wraps import _folded
 
-    out += [blk for blk in _folded(list(_lines(text)), least=GUARD_FOLD_LINES)
+    # A file view's lines without their numbers: `fold -w 10` read by a numbered read tool is still text cut.
+    lines = [_unviewed(item) for item in _lines(text)] if _viewed(text) is not None else list(_lines(text))
+    out += [blk for blk in _folded(lines, least=GUARD_FOLD_LINES)
             if not any(x < blk[1] and blk[0] < y for x, y, _ in out)]
     return sorted(out)
 

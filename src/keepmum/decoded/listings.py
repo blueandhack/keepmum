@@ -18,6 +18,38 @@ def _unviewed(item: tuple[int, int, str]) -> tuple[int, int, str]:
     return (start + m.end(), end, line[m.end():]) if m else item
 
 
+VIEW_LINES_MIN = 3  # lines of a file view, numbered one by one, for it to be read without its numbers (_viewed),
+# but for a short view numbered from a padded 1, as `cat -n` and a read tool number (`     1\t…`): one uuencoded
+# line (e2e transforms, Dec 6). A table's row (`12\tname`) is no view.
+
+
+def _viewed(text: str) -> tuple[str, list[int]] | None:
+    """A file view (`cat -n`, Claude Code's Read, agy's read_file) without its numbers: (its text so, where each
+    of its characters sits in text), when each line has a view's number (_VIEW_NUMBER), one more than the line
+    before's; else None. Its lines are then read as the file's: a dump of any layout (`xxd -i`'s C array, `xxd
+    -b`, uuencode) is decoded as written, which its lines with numbers before them were not (e2e transforms,
+    Dec 6). An empty last line (the view's end) is no line of it."""
+    lines = list(_lines(text))
+    if lines and not lines[-1][2]:
+        lines.pop()
+    if not lines or len(lines) < VIEW_LINES_MIN and not re.match(r"[ \t]+1(?:\t|→)", lines[0][2]):
+        return None
+    bare, keep, last = [], [], None
+    for start, end, line in lines:
+        m = _VIEW_NUMBER.match(line)
+        if m is None:
+            return None
+        n = int(line[:m.end()].strip(" \t:→"))
+        if last is not None and n != last + 1:
+            return None
+        last = n
+        if bare:
+            keep.append(start - 1)  # the line break before this line
+        bare.append(line[m.end():])
+        keep.extend(range(start + m.end(), end))
+    return "\n".join(bare), keep
+
+
 # A number that counts lines, before each: `nl`'s (`  0  R0lU…`), awk's `NR") "`, `1. `.
 _LINE_COUNT = re.compile(r"[ \t]*(\d{1,9})(?:[.)][ \t]*|[ \t]+)(?=\S)")
 
