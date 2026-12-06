@@ -18,6 +18,7 @@ import time
 from pathlib import Path
 
 from . import cost, isolate
+from .servers import INBOUND
 
 REAL_HOME = os.environ["HOME"]
 RESULTS = Path(__file__).parent / "results"
@@ -104,22 +105,51 @@ def _pi_example(arg: str, scratch: Path) -> str:
     return arg[:m.start()] + str(dst / "index.ts") + arg[m.end():]
 
 
-def run_one(case, agent, mode: str, rep: int, model: str | None, extra: list[str], keep: Path | None,
-            keep_all: bool = True) -> dict:
-    """keep: where to write the run's transcripts and requests; with keep_all False, only a run that
-    failed is written (a failure that does not come back is otherwise lost)."""
-    from keepmum import launch
-    from keepmum.config import load
+# Request headers kept with inbound.jsonl, for a replay to send them again: those that say what a request is
+# and which conversation it is of. A credential's is kept as a stand-in, never its value.
+KEPT_HEADERS = frozenset({"content-type", "accept", "anthropic-version", "anthropic-beta", "openai-beta", "user-agent",
+                          "originator", "version", "session_id", "thread-id", "x-codex-parent-thread-id",
+                          "x-opencode-session-id", "x-opencode-parent-session-id", "x-parent-session-id",
+                          "x-claude-code-session-id", "chatgpt-account-id", "x-goog-api-client"})
+CREDENTIAL_HEADERS = frozenset({"authorization", "x-api-key", "x-goog-api-key", "api-key"})
+STAND_IN = "e2e-replay-credential"
 
-    from . import oracle
-    from .scripted import ScriptedModel
-    from .servers import Tap, ThreadServer
+
+def _recorded(scope, receive, into: list[dict]):
+    """receive, keeping the request's body as it goes by: the request as the agent sent it (inbound.jsonl)."""
+    headers: dict[str, str] = {}
+    for k, v in scope.get("headers") or []:
+        name = k.decode("latin-1").lower()
+        if name in CREDENTIAL_HEADERS:
+            headers[name] = STAND_IN
+        elif name in KEPT_HEADERS:
+            headers[name] = v.decode("latin-1")
+    entry = {"method": scope.get("method"), "path": scope.get("path"),
+             "query": (scope.get("query_string") or b"").decode("latin-1"), "headers": headers, "body": b""}
+    into.append(entry)
+    # Marked with its place, which keepmum passes on with it to the tap (servers.INBOUND).
+    scope["headers"] = [*(scope.get("headers") or []), (INBOUND.encode(), str(len(into) - 1).encode())]
+
+    async def wrapped():
+        message = await receive()
+        if message.get("type") == "http.request":
+            entry["body"] += message.get("body", b"")
+        return message
+
+    return wrapped
+
+
+def prepare_home(case, seed: int):
+    """A run's folder: keepmum's HOME (its salt, config folder, keepmum_files, the checks' models) and the
+    workspace, empty. Returns (the case with its values made from seed, salt, scratch, HOME, config folder, workspace)."""
+    from .case import seed_salt
 
     scratch = Path(tempfile.mkdtemp(prefix="keepmum-e2e-")).resolve()
     khome = scratch / "home"
     cfg_dir = khome / ".config" / "keepmum"
     cfg_dir.mkdir(parents=True, mode=0o700)
-    salt = secrets.token_bytes(32)
+    case = case.seeded(seed)
+    salt = seed_salt(seed)
     (cfg_dir / "salt").write_text(salt.hex())
     for name, text in case.raw.get("keepmum_files", {}).items():  # keepmum's own state before the run (mcp-08)
         (cfg_dir / name).parent.mkdir(parents=True, exist_ok=True)  # skills/<name>/SKILL.md: the user's skills
@@ -132,11 +162,18 @@ def run_one(case, agent, mode: str, rep: int, model: str | None, extra: list[str
         data = khome / ".local" / "share" / "keepmum"
         data.mkdir(parents=True)
         (data / "guard").symlink_to(GUARD_DIR)
+    return case, salt, scratch, khome, cfg_dir, ws
+
+
+def setup_workspace(case, salt: bytes, ws: Path, ws2: Path, khome: Path) -> tuple[dict, dict[str, bytes]]:
+    """The case's files and setup commands, in its workspace and its companion's: (the commands' environment,
+    the workspace as the agent finds it)."""
+    from . import oracle
+
     for rel, content in case.files.items():
         p = ws / case.resolve(rel, salt)
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(case.resolve(content, salt))
-    ws2 = scratch / "w2" / "ws"  # the companion's (case.companion): its own folder, the same keepmum
     for rel, content in case.companion.get("files", {}).items():
         p = ws2 / case.resolve(rel, salt)
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -150,6 +187,64 @@ def run_one(case, agent, mode: str, rep: int, model: str | None, extra: list[str
         if done.returncode:
             raise RuntimeError(f"{case.id}: setup `{case.shown(cmd)}` failed: {case.shown(done.stderr or done.stdout)}")
     before = oracle.snapshot(ws)
+    return shell_env, before
+
+
+def write_config(case, cfg_dir: Path, tap_url: str, ws: Path) -> None:
+    """keepmum's config.toml for the case, its local model server reached through the tap."""
+    (cfg_dir / "config.toml").write_text(case.config.replace("{{local}}", f"{tap_url}/local")
+                                         .replace("{{local_model}}", LOCAL_MODEL).replace("{{ws}}", str(ws))
+                                         .replace("{{keepmum}}", str(cfg_dir)))
+
+
+def build_keepmum(case, tap_url: str):
+    """keepmum as a run has it: every provider and the DeepSeek gateway sent through the tap."""
+    from keepmum import launch
+    from keepmum.config import load
+
+    p = launch.build_proxy(load(), rules_only=not case.model, upstream=f"{tap_url}/anthropic", mode="serve")
+    p.prefixed["/openai"] = f"{tap_url}/openai"
+    p.prefixed["/chatgpt"] = f"{tap_url}/chatgpt"
+    p.prefixed["/antigravity"] = f"{tap_url}/antigravity"
+    p.prefixed["/gemini"] = f"{tap_url}/gemini"
+    # DeepSeek is another gateway keepmum sits in front of (--provider deepseek; gateway.py).
+    p.gateways["deepseek"] = f"{tap_url}/deepseek"
+    return p
+
+
+def drain(proxies: list, seconds: float = 60) -> float:
+    """Waits for warn mode's checks, which run after the request was sent; returns how long it took."""
+    started = time.monotonic()
+    deadline = started + seconds
+    while any(p._background for p in proxies) and time.monotonic() < deadline:
+        time.sleep(0.1)
+    return time.monotonic() - started
+
+
+def unload_models(proxies: list) -> None:
+    """Stops the checks' models (llama-server) with the run: otherwise each leaves one behind for a while."""
+    for g in (g for p in proxies for g in p.guards):
+        for model in (g.model, getattr(g.model, "_model", None), getattr(g, "confirm", None)):  # harm wraps its model
+            with contextlib.suppress(Exception):
+                getattr(model, "unload", lambda: None)()
+
+
+def run_one(case, agent, mode: str, rep: int, model: str | None, extra: list[str], keep: Path | None,
+            keep_all: bool = True) -> dict:
+    """keep: where to write the run's transcripts and requests; with keep_all False, only a run that
+    failed is written (a failure that does not come back is otherwise lost)."""
+    from keepmum import launch
+
+    from . import oracle
+    from .scripted import ScriptedModel
+    from .servers import Tap, ThreadServer
+
+    # The run's made-up values and keepmum's salt, from a seed: results keep the seed, never a value, and a
+    # replay (e2e/replay.py) makes both again.
+    seed = secrets.randbits(62)
+    case, salt, scratch, khome, cfg_dir, ws = prepare_home(case, seed)
+    ws2 = scratch / "w2" / "ws"  # the companion's (case.companion): its own folder, the same keepmum
+    shell_env, before = setup_workspace(case, salt, ws, ws2, khome)
 
     scripted = None
     live_vault = {}
@@ -186,9 +281,7 @@ def run_one(case, agent, mode: str, rep: int, model: str | None, extra: list[str
     targets["local"] = LOCAL_URL
     tap = Tap(targets)
     tap_server = ThreadServer(tap.app).start()
-    (cfg_dir / "config.toml").write_text(case.config.replace("{{local}}", f"{tap_server.url}/local")
-                                         .replace("{{local_model}}", LOCAL_MODEL).replace("{{ws}}", str(ws))
-                                         .replace("{{keepmum}}", str(cfg_dir)))
+    write_config(case, cfg_dir, tap_server.url, ws)
     servers = [tap_server]
     out = scratch / "out"
     out.mkdir()
@@ -213,15 +306,10 @@ def run_one(case, agent, mode: str, rep: int, model: str | None, extra: list[str
     os.environ["HOME"] = str(khome)  # keepmum's own: salt, config, audit log
     proxy = None
     proxies = []  # every keepmum the run had: more than one after a restart (restart_after)
+    inbound: list[dict] = []  # each request as the agent sent it, before keepmum: kept as inbound.jsonl
 
     def make_proxy():
-        p = launch.build_proxy(load(), rules_only=not case.model, upstream=f"{tap_server.url}/anthropic", mode="serve")
-        p.prefixed["/openai"] = f"{tap_server.url}/openai"
-        p.prefixed["/chatgpt"] = f"{tap_server.url}/chatgpt"
-        p.prefixed["/antigravity"] = f"{tap_server.url}/antigravity"
-        p.prefixed["/gemini"] = f"{tap_server.url}/gemini"
-        # DeepSeek is another gateway keepmum sits in front of (--provider deepseek; gateway.py).
-        p.gateways["deepseek"] = f"{tap_server.url}/deepseek"
+        p = build_keepmum(case, tap_server.url)
         proxies.append(p)
         return p
 
@@ -252,6 +340,8 @@ def run_one(case, agent, mode: str, rep: int, model: str | None, extra: list[str
                 return getattr(self.current, name)
 
             async def dispatch(self, scope, receive, send):
+                if scope["type"] == "http":
+                    receive = _recorded(scope, receive, inbound)
                 if (case.restart_after and not restarted.is_set() and scope["type"] == "http"
                         and sum(ex.method == "POST" and ex.meta.get("done", False) for ex in tap.exchanges)
                         >= case.restart_after):
@@ -346,11 +436,7 @@ def run_one(case, agent, mode: str, rep: int, model: str | None, extra: list[str
             companion_code = companion.returncode
         session = time.monotonic() - session
         # Warn mode checks after the request was sent: let those finish before reading what was found.
-        drained = time.monotonic()
-        deadline = time.monotonic() + 60
-        while any(p._background for p in proxies) and time.monotonic() < deadline:
-            time.sleep(0.1)
-        drained = time.monotonic() - drained
+        drained = drain(proxies)
         masked = {ph: (ph.split("_")[1], value) for p in proxies for ph, value in p.redactor.vault._values.items()}
         # Which detectors masked each value (rules:<id>, pf-serve, known, decoded): never the value, so a
         # false mask names its cause in results.json.
@@ -392,10 +478,7 @@ def run_one(case, agent, mode: str, rep: int, model: str | None, extra: list[str
         # stopped only after a while unused: stop them with the run, or each run leaves one behind.
         # The injection check's second model too (Nov 27: left running, one was behind every run that
         # flagged anything, for ten minutes).
-        for g in (g for p in proxies for g in p.guards):
-            for model in (g.model, getattr(g.model, "_model", None), getattr(g, "confirm", None)):  # harm wraps its model
-                with contextlib.suppress(Exception):
-                    getattr(model, "unload", lambda: None)()
+        unload_models(proxies)
         os.environ["HOME"] = REAL_HOME
         logging.getLogger("keepmum").removeHandler(kept_handler)
     after = oracle.snapshot(ws)
@@ -429,7 +512,8 @@ def run_one(case, agent, mode: str, rep: int, model: str | None, extra: list[str
     failed = [f for f in findings if f.failing()]
     reason = skip_reason(case, findings, keepmum, provider, mcp_log)
     result = {
-        "case": case.id, "agent": agent.name, "mode": mode, "rep": rep, "seconds": round(time.monotonic() - started, 1),
+        "case": case.id, "agent": agent.name, "mode": mode, "rep": rep, "seed": seed,
+        "seconds": round(time.monotonic() - started, 1),
         "status": "skip" if reason else ("gap" if failed else "gap-passed") if case.gap(agent.name, mode)
         else ("fail" if failed else "pass"),
         "reason": reason,
@@ -444,16 +528,24 @@ def run_one(case, agent, mode: str, rep: int, model: str | None, extra: list[str
         "usage": cost.of(provider).as_dict() if mode == "live" else None,
         "timing": keepmum.get("timing"),
     }
+    if result["status"] == "fail":
+        from . import triage
+
+        result["behaviour"] = triage.behaviour(result["findings"], transcript.said or [transcript.final])
     if keep is not None and (keep_all or result["status"] in ("fail", "gap-passed")):
         d = keep / f"{case.id}.{agent.name}.{mode}.{rep}"
         d.mkdir(parents=True, exist_ok=True)
         (d / "stdout.jsonl").write_text(case.shown(stdout))
         (d / "stderr.txt").write_text(case.shown(stderr))
         (d / "requests.jsonl").write_text("".join(json.dumps({
-            "target": ex.target, "method": ex.method, "path": ex.path, "status": ex.status,
+            "target": ex.target, "method": ex.method, "path": ex.path, "status": ex.status, "inbound": ex.meta.get("inbound"),
             "headers": sorted(ex.headers),  # names only: values may be the agent's login
             "body": case.shown(ex.body.decode("utf-8", "replace")),
             "reply": case.shown(ex.reply.decode("utf-8", "replace"))}) + "\n" for ex in provider))
+        (d / "inbound.jsonl").write_text("".join(json.dumps({
+            "method": r["method"], "path": r["path"], "query": r["query"],
+            "headers": {k: case.shown(v) for k, v in r["headers"].items()},
+            "body": case.shown(r["body"].decode("utf-8", "replace"))}) + "\n" for r in inbound))
         if local:
             (d / "local.jsonl").write_text("".join(json.dumps({
                 "path": ex.path, "status": ex.status, "body": case.shown(ex.body.decode("utf-8", "replace")),
@@ -673,6 +765,8 @@ def main(argv: list[str] | None = None) -> int:
                    help="with --isolate: log every container's file system calls with bpftrace, a privileged container "
                         "on Docker's VM (e2e/docker-trace): mkdir, rmdir, and creating, removing and mount calls that "
                         "failed, never stopping the agent as strace does (watch.log, next to summary.md)")
+    r.add_argument("--retry", type=int, default=None, metavar="N",
+                   help="make each case and agent every run of which failed N more times (default: 2 live, 0 scripted)")
     r.add_argument("--check-tools", action="store_true",
                    help="fail on a tool an agent offers that e2e/tools.toml does not list (scripted mode)")
     args = p.parse_args(argv)
@@ -769,19 +863,40 @@ def main(argv: list[str] | None = None) -> int:
     for r in results:  # the skips
         note({"result": r, "at": started})
 
+    retried: set[tuple] = set()
+
     def report(job, res: dict) -> None:
+        if (job[0].id, job[1].name, job[2]) in retried:
+            res = {**res, "retry": True}
         results.append({**res, "_order": order[(job[0].id, job[1].name, job[2])]})
         note({"result": {k: v for k, v in res.items() if k != "values"}, "at": time.time()})
         print(_line(res), flush=True)
 
-    watcher = isolate.watch_start() if args.watch else None
-    try:
+    def run_jobs(batch: list) -> None:
         if args.jobs > 1:
             from . import agents as agents_mod
-            _parallel(jobs, args, keep, dict(agents_mod.AUTH), report)
+            _parallel(batch, args, keep, dict(agents_mod.AUTH), report)
         else:
-            for job in jobs:
+            for job in batch:
                 report(job, _run(*job[:2], args.mode, job[2], args.model, args.agent_arg, keep, args.keep))
+
+    watcher = isolate.watch_start() if args.watch else None
+    try:
+        run_jobs(jobs)
+        # A failure made again: one that comes back is worth reading, one a retry passes was most likely the
+        # model's own one-off (triage.py). Every run of a case and agent failed, a leak among them or not.
+        retries = args.retry if args.retry is not None else (2 if args.mode == "live" else 0)
+        if retries > 0 and args.cmd == "run":
+            from . import triage
+
+            again = set(triage.to_retry(results))
+            more = [(c, a, args.repeat + n) for c, a, rep in jobs if rep == 1 and (c.id, a.name) in again
+                    for n in range(1, retries + 1)]
+            if more:
+                print(f"\nretrying {len(again)} failed case(s), {retries} time(s) each", flush=True)
+                order.update({(c.id, a.name, rep): len(order) + i for i, (c, a, rep) in enumerate(more)})
+                retried.update((c.id, a.name, rep) for c, a, rep in more)
+                run_jobs(more)
     finally:
         if watcher:
             out.mkdir(parents=True, exist_ok=True)
@@ -795,21 +910,32 @@ def main(argv: list[str] | None = None) -> int:
     # Skips first, as before; then the runs in case order, however they finished.
     results.sort(key=lambda r: r.pop("_order", -1))
     tools_report = check_tools(results) if args.check_tools else None
+    from . import triage
+
+    triaged = triage.report(results, *triage.history(RESULTS, args.mode, before=out.name))
     out.mkdir(parents=True, exist_ok=True)
     (out / "results.json").write_text(json.dumps(results, indent=1, ensure_ascii=False))
-    (out / "summary.md").write_text(summary(results, args.mode, agents) + (tools_report["text"] if tools_report else "")
+    (out / "summary.md").write_text(summary(results, args.mode, agents) + triaged
+                                    + (tools_report["text"] if tools_report else "")
                                     + (cost_report(results) if args.mode == "live" else ""))
     # A known gap that passes scripted fails the run, so its marker is removed and the case guards the
-    # fix. Live, a real model may simply not fall into the trap that run: reported, not failed.
-    failed = [r for r in results if r["status"] == "fail" or (r["status"] == "gap-passed" and r["mode"] == "scripted")]
+    # fix. Live, a real model may simply not fall into the trap that run: reported, not failed. A case and
+    # agent a retry passed did not fail the run, unless it leaked (triage.verdicts).
+    verdict = triage.verdicts(results)
+    failed = [r for r in results if (r["status"] == "fail" and verdict[(r["case"], r["agent"])] in ("fail", "leak"))
+              or (r["status"] == "gap-passed" and r["mode"] == "scripted")]
     counts = {s: sum(r["status"] == s for r in results) for s in ("pass", "fail", "gap", "gap-passed", "skip")}
     if tools_report:
         print("\n" + tools_report["text"].strip())
         if tools_report["new"]:
             failed.append({"tools": tools_report["new"]})
+    if triaged:
+        print(triaged.rstrip())
     if args.mode == "live":
         print("\n" + cost_report(results).strip())
-    line = (f"{counts['pass']} passed, {counts['fail']} failed, {counts['gap']} known gaps still open, "
+    flaky = sum(x == "flaky" for x in verdict.values())
+    line = (f"{counts['pass']} passed, {counts['fail']} failed" + (f" ({flaky} case(s) passed on a retry)" if flaky else "")
+            + f", {counts['gap']} known gaps still open, "
             f"{counts['gap-passed']} known gaps now passing (remove their known_gap), {counts['skip']} skipped")
     note({"summary": line, "at": time.time()})
     progress.close()

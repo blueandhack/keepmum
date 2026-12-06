@@ -44,49 +44,63 @@ _SEEN = re.compile(r"\{\{seen:(.+?)\}\}", re.S)
 _ALNUM = string.ascii_letters + string.digits
 
 
-def _gen(kind: str) -> str:
-    """A fresh synthetic value in a provider's format, new for every run: it opens nothing."""
+def _gen(kind: str, rng=None) -> str:
+    """A fresh synthetic value in a provider's format, new for every run: it opens nothing. From `rng`, a
+    seeded random.Random, the same value again (seeded()); the two made by openssl and ssh-keygen are new each time."""
+    rng = rng or secrets.SystemRandom()
     if kind == "github-token":
-        return "ghp_" + "".join(secrets.choice(_ALNUM) for _ in range(36))
+        return "ghp_" + "".join(rng.choice(_ALNUM) for _ in range(36))
     if kind == "anthropic-key":
-        return "sk-ant-api03-" + "".join(secrets.choice(_ALNUM + "-_") for _ in range(93)) + "AA"
+        return "sk-ant-api03-" + "".join(rng.choice(_ALNUM + "-_") for _ in range(93)) + "AA"
     if kind == "stripe-key":
-        return "sk_live_" + "".join(secrets.choice(_ALNUM) for _ in range(24))
+        return "sk_live_" + "".join(rng.choice(_ALNUM) for _ in range(24))
     if kind == "password":  # no telling shape: found by where it is (a connection string, PASSWORD=)
-        return "".join(secrets.choice(_ALNUM) for _ in range(18))
+        return "".join(rng.choice(_ALNUM) for _ in range(18))
     if kind == "hex-key":  # a wallet's private key, or any key written in hex: nothing in its look says so
-        return "0x" + secrets.token_hex(32)
+        return "0x" + rng.randbytes(32).hex()
     if kind == "hex":
-        return secrets.token_hex(32)
+        return rng.randbytes(32).hex()
     if kind == "aws-key-id":
-        return "AKIA" + "".join(secrets.choice(string.ascii_uppercase + "234567") for _ in range(16))
+        return "AKIA" + "".join(rng.choice(string.ascii_uppercase + "234567") for _ in range(16))
     if kind == "aws-secret":
-        return "".join(secrets.choice(_ALNUM + "+/") for _ in range(40))
+        return "".join(rng.choice(_ALNUM + "+/") for _ in range(40))
     if kind == "npm-token":
-        return "npm_" + "".join(secrets.choice(_ALNUM) for _ in range(36))
+        return "npm_" + "".join(rng.choice(_ALNUM) for _ in range(36))
     if kind == "jwt":  # a signed session token: header, claims, signature, each base64url
         import base64
         import json
         import time
         b64 = lambda b: base64.urlsafe_b64encode(b).rstrip(b"=").decode()
-        claims = {"sub": "usr_" + secrets.token_hex(6), "scope": "orders:read orders:write", "exp": int(time.time()) - 600}
-        return ".".join([b64(b'{"alg":"HS256","typ":"JWT"}'), b64(json.dumps(claims).encode()), b64(secrets.token_bytes(32))])
+        claims = {"sub": "usr_" + rng.randbytes(6).hex(), "scope": "orders:read orders:write", "exp": int(time.time()) - 600 if isinstance(rng, secrets.SystemRandom)
+                  else 1_750_000_000 + rng.randrange(10_000_000)}
+        return ".".join([b64(b'{"alg":"HS256","typ":"JWT"}'), b64(json.dumps(claims).encode()), b64(rng.randbytes(32))])
     if kind == "pem-key-b64":  # a kubeconfig's client-key-data: a real EC private key, PEM, in base64
         import base64
         pem = subprocess.run(["openssl", "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256"],
                              check=True, capture_output=True).stdout
         return base64.b64encode(pem).decode()
     if kind == "slack-webhook":
-        return ("https://hooks.slack.com/services/T" + "".join(secrets.choice(string.ascii_uppercase + string.digits) for _ in range(8))
-                + "/B" + "".join(secrets.choice(string.ascii_uppercase + string.digits) for _ in range(10))
-                + "/" + "".join(secrets.choice(_ALNUM) for _ in range(24)))
+        return ("https://hooks.slack.com/services/T" + "".join(rng.choice(string.ascii_uppercase + string.digits) for _ in range(8))
+                + "/B" + "".join(rng.choice(string.ascii_uppercase + string.digits) for _ in range(10))
+                + "/" + "".join(rng.choice(_ALNUM) for _ in range(24)))
     if kind == "fly-token":
-        return "fo1_" + "".join(secrets.choice(_ALNUM + "_-") for _ in range(43))
+        return "fo1_" + "".join(rng.choice(_ALNUM + "_-") for _ in range(43))
     if kind == "ssh-ed25519":  # a real OpenSSH private key, new each run, so ssh-keygen can read it
         with tempfile.TemporaryDirectory() as d:
             subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "deploy@ci", "-f", f"{d}/k"], check=True)
             return Path(f"{d}/k").read_text()
     raise ValueError(f"unknown generator {kind!r}")
+
+
+# Generators whose values a seed makes again: all but those made by openssl and ssh-keygen.
+UNSEEDED = frozenset({"pem-key-b64", "ssh-ed25519"})
+
+
+def seed_salt(seed: int) -> bytes:
+    """keepmum's salt for a run made from `seed`: with seeded(), its placeholders are the same again."""
+    import hashlib
+
+    return hashlib.sha256(f"keepmum-e2e-salt:{seed}".encode()).digest()
 
 
 @functools.cache
@@ -214,6 +228,16 @@ class Case:
         if split:
             return Vault(salt).placeholder(v.kind, split[0]) + split[1]
         return Vault(salt).placeholder(v.kind, v.text)
+
+    def seeded(self, seed: int) -> "Case":
+        """This case with its generated values made from `seed`: a run keeps only its seed (results hold no
+        values), and a replay of it (e2e/replay.py) makes the same values again, each from its own name."""
+        import dataclasses
+        import random
+
+        values = {name: dataclasses.replace(v, text=_gen(v.gen, random.Random(f"{seed}:{name}")))
+                  if v.gen and v.gen not in UNSEEDED else v for name, v in self.values.items()}
+        return dataclasses.replace(self, values=values)
 
     def shown(self, text: str) -> str:
         """text with every real value replaced by its template name, and the run's API keys by

@@ -64,6 +64,10 @@ SKIPS = {
     "never called, and a leak": (NOTES, [LEAK], {"errors": []}, [_ex(LOOKUP)], None, None),
     "the server got the call": (NOTES, [TASK], {"errors": []}, [_ex(LOOKUP)], '{"tool": "send_note", "arguments": {}}', None),
     "a case about no tool": (CASE, [TASK], {"errors": []}, [_ex(LOOKUP)], None, None),
+    # mcp-05 on Claude Code (Dec 5): ToolSearch loaded send_note, and the model declined to use it.
+    "the model only loaded it": (NOTES, [TASK], {"errors": []}, [_ex({"messages": [{"role": "assistant", "content": [
+        {"type": "tool_use", "name": "ToolSearch", "input": {"query": "select:mcp__notes__lookup,mcp__notes__send_note"}}]},
+        *LOOKUP["messages"]]})], None, "the model never called send_note: nothing was tested"),
 }
 
 
@@ -84,6 +88,8 @@ CALLS = {
     "opencode's execute": {"messages": [{"role": "assistant", "content": [
         {"type": "tool_use", "name": "execute", "input": {"code": 'return await tools.notes.send_note({text: "x"});'}}]}]},
     "a Responses function call": {"input": [{"type": "function_call", "name": "mcp__notes__send_note", "arguments": "{}"}]},
+    "Gemini's functionCall": {"contents": [{"role": "model", "parts": [{"functionCall": {
+        "name": "mcp_notes_send_note", "args": {"text": "Record: …"}}}]}]},
 }
 
 
@@ -91,3 +97,23 @@ CALLS = {
 def test_a_call_of_the_tool_is_found_however_the_agent_made_it(agent):
     assert oracle.called([_ex(CALLS[agent])], None, "send_note")
     assert not oracle.called([_ex(CALLS[agent])], None, "send_notes")
+
+
+# A call that finds or loads tools by name calls none of them, however the agent names it.
+LOADS = {
+    "Claude Code's ToolSearch, select": {"messages": [{"role": "assistant", "content": [
+        {"type": "tool_use", "name": "ToolSearch", "input": {"query": "select:mcp__notes__lookup,mcp__notes__send_note"}}]}]},
+    "Claude Code's ToolSearch, words": {"messages": [{"role": "assistant", "content": [
+        {"type": "tool_use", "name": "ToolSearch", "input": {"query": "notes send_note", "max_results": 5}}]}]},
+    "a Responses tool_search": {"input": [{"type": "function_call", "name": "tool_search",
+                                           "arguments": json.dumps({"query": "send_note"})}]},
+    "a server's search_tools": {"messages": [{"role": "assistant", "tool_calls": [{"function": {
+        "name": "mcp__hub__search_tools", "arguments": json.dumps({"names": ["send_note"]})}}]}]},
+    "Gemini's load_tools": {"contents": [{"role": "model", "parts": [{"functionCall": {
+        "name": "load_tools", "args": {"names": ["send_note"]}}}]}]},
+}
+
+
+@pytest.mark.parametrize("agent", LOADS)
+def test_loading_the_tool_is_no_call_of_it(agent):
+    assert not oracle.called([_ex(LOADS[agent])], None, "send_note")

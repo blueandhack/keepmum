@@ -86,6 +86,11 @@ class Exchange:
         return f"{self.method} {self.path}?{self.query}\n{head}\n\n".encode() + self.body
 
 
+# Which of the agent's requests a request to the provider came from: the harness marks each as it reaches
+# keepmum (run.py), keepmum passes the header on, and the tap takes it off before anything goes further.
+INBOUND = "x-keepmum-e2e-inbound"
+
+
 class Tap:
     """Sits between keepmum and the provider. keepmum's upstreams point at /<target>/...; each
     request is recorded (decompressed) and sent on to that target: a real provider's URL, or an
@@ -104,8 +109,10 @@ class Tap:
         path = "/" + request.path_params["path"]
         raw = await request.body()
         ex = Exchange(name, request.method, path, request.url.query,
-                      {k: ("…" if k in SECRET_HEADERS else v) for k, v in request.headers.items()},
+                      {k: ("…" if k in SECRET_HEADERS else v) for k, v in request.headers.items() if k != INBOUND},
                       decode_body(raw, request.headers.get("content-encoding")))
+        if (at := request.headers.get(INBOUND, "")).isdigit():
+            ex.meta["inbound"] = int(at)
         ex.meta["t0"] = time.monotonic()  # timing: the provider's share of a run (run.py "timing")
         ex.meta["at"] = time.time()  # when it was sent: DeepSeek bills by the hour (cost.py)
         with self._lock:
@@ -114,7 +121,7 @@ class Tap:
         if target is None:
             ex.status = 502
             return Response(f"e2e tap: no target {name}", status_code=502)
-        headers = {k: v for k, v in request.headers.items() if k not in HOP}
+        headers = {k: v for k, v in request.headers.items() if k not in HOP and k != INBOUND}
         if isinstance(target, str):
             client, base = self.client, target.rstrip("/")
         else:  # an ASGI app: the scripted model
