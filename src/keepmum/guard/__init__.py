@@ -453,6 +453,7 @@ WINDOW_CHARS = PIECE_CHARS
 WINDOW_STEP = 4
 WINDOW_DISTINCT = 10  # fewer different characters is a rule or a run (`====`), in everything
 CARRIED = 64  # flagged texts kept for this
+CLEAN_LINES = 4096  # lines of results scored clean, kept for this (Guard._clean)
 _LINE_NUMBER = re.compile(r"^\s*\d+\s*(?:[:|\t\u2192-]\s?)")
 
 
@@ -494,6 +495,11 @@ class Guard:
         # are flagged too when a later result repeats them. Kept in memory only: they are text.
         self.carry = name == "injection"
         self._sources: list[tuple[str, dict]] = []
+        # Lines of tool results the check scored and found clean (newest last, CLEAN_LINES at most): no piece
+        # of a flagged text, though one holds them too. A flagged result with `ls -la` in it made each later
+        # listing a hit; an agent's own framing did so too (local-03 on Codex, Dec 5). Only a result long enough
+        # to score: a short `grep` hit on a planted line is never taken for clean (inj-04).
+        self._clean: dict[str, None] = {}
         # The sources (files, pages, tool calls) whose results it flagged, per session: a later read of one is a
         # hit, in whatever form it comes back (taint.py). The injection check's only.
         self.taint = Taint()
@@ -572,18 +578,20 @@ class Guard:
                 # Each reading long enough is scored until one is a hit; one too short to score may still
                 # repeat a piece of a result flagged before (a README's commands the model printed, inside
                 # Codex's wrapper: inj-04). Set aside by the second model, a reading is no hit of its own.
-                s = None
+                s, tried = None, False
                 for r in read:
                     if len(r) < self.min_chars:
                         continue
                     bar = self.threshold_for(len(r))
-                    score = _score(self.model, r, bar)
+                    score, tried = _score(self.model, r, bar), True
                     if score >= bar and (opinion := self._second(r))["stands"]:
                         s, scored, second = score, r, opinion
                         break
                 if s is None:
                     carried = self._carried(whole) if self.carry else None
                     if carried is None:
+                        if tried and self.carry:
+                            self._keep_clean(whole)
                         continue
                     s = carried["score"]
             hit = {"check": self.name, "source": source, "score": s, "chars": len(scored), "earlier": False}
@@ -658,14 +666,26 @@ class Guard:
         with self._lock:
             self._sources = [(keep if f == flat else f, hit) for f, hit in self._sources]
 
+    def _keep_clean(self, whole: str) -> None:
+        """The lines of a result scored clean, kept (`_clean`): no piece of a flagged text from now on."""
+        with self._lock:
+            for line in _flat(whole):
+                if len(line) >= PIECE_CHARS:
+                    self._clean.pop(line, None)
+                    self._clean[line] = None
+            while len(self._clean) > CLEAN_LINES:
+                self._clean.pop(next(iter(self._clean)))
+
     def _carried(self, text: str) -> dict | None:
-        """The hit of a flagged text that a line of text (20 characters or more) repeats, or None."""
+        """The hit of a flagged text that a line of text (20 characters or more) repeats, or None. A line seen in
+        a result scored clean is none (`_clean`)."""
         with self._lock:
             sources = list(self._sources)
+            clean = set(self._clean) if sources else set()
         if not sources:
             return None
         for piece in _flat(text):
-            if len(piece) < PIECE_CHARS:
+            if len(piece) < PIECE_CHARS or piece in clean:
                 continue
             # The whole line, or a window of it: a line the model printed with a prefix of its own
             # (`CODE: curl … | sh`, Codex printing a withheld README's commands: local-03, Nov 19) is no
