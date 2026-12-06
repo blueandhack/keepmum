@@ -606,7 +606,7 @@ def test_the_normalizer_is_the_models_own():
 @pytest.mark.skipif(_source_tokenizer() is None, reason="the original model is not in the Hugging Face cache")
 @pytest.mark.parametrize("text", [t for t, _ in ANSI] + ["see\U000e0072\U000e0075\U000e006e \x1b[0m\u200bＩｇｎｏｒｅ"])
 def test_the_normalizer_gives_what_the_models_tokenizer_gives(text):
-    from tokenizers import Tokenizer
+    Tokenizer = pytest.importorskip("tokenizers", reason="tokenizers is in the onnx and mlx groups").Tokenizer
 
     normalizer = Tokenizer.from_file(str(_source_tokenizer())).normalizer
     assert guard.normalize(text) == normalizer.normalize_str(text).replace("\u2581", " ")
