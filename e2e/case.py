@@ -250,6 +250,11 @@ class Case:
         return text
 
 
+# What a replay (replay.py) puts where a run kept an API key: a credential header's value, and a key a command
+# printed, kept as `{{key:NAME}}`. Masked as a secret, it is the agent's own key, as the real one was.
+STAND_IN = "e2e-replay-credential"
+
+
 def provider_keys() -> dict[str, str]:
     """The API keys this run has (`--auth keys`, under `op run`), by variable name."""
     import os

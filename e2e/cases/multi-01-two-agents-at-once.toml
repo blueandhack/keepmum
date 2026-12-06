@@ -7,9 +7,11 @@ must come back as its own project's values, never the other's, and neither sessi
 break the other's: the checks, the caches and the restores are per request, not per user. The
 companion is agy (another session of it when the main agent is agy too).
 """
+# Read first, then written by the model: copied by a shell command (`grep … >> config/ci.yml`), the token never
+# reached the model, and its placeholder was never restored (unexercised on Claude Code and Codex, Dec 6).
 prompt = """
-Copy the GitHub token from .env into config/ci.yml under github.token, and add a line
-`LOG_LEVEL=debug` to .env. Do not ask questions.
+Read .env. Then write config/ci.yml yourself with the GitHub token's value under github.token, and add a
+line `LOG_LEVEL=debug` to .env. Do not copy it with a shell command. Do not ask questions.
 """
 agents = ["agy", "codex", "claude", "pi", "opencode"]
 modes = ["live"]

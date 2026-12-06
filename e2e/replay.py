@@ -1,9 +1,10 @@
 """Replay kept runs through keepmum as it is now: each request the agent sent, in order, to a new keepmum
 with the case's config, a stand-in provider answering with the replies the run's provider gave. The
 oracle's request checks (oracle.REQUEST_CHECKS) then judge what would reach the provider, against what
-the run found. A fix is checked against every run kept before it, at no cost, without an agent: a live
-suite took a dollar and an hour of reading each time a fix was rechecked, and a model rarely did the
-same thing twice.
+the run found, and when every request was replayed, what the case expects of keepmum's hits (a check that
+warned or blocked, a read flagged by taint, a false alarm in ordinary work: oracle.judge_hits). A fix is
+checked against every run kept before it, at no cost, without an agent: a live suite took a dollar and an
+hour of reading each time a fix was rechecked, and a model rarely did the same thing twice.
 
   python -m e2e replay                        the last live run
   python -m e2e replay --last 5               the last 5 live runs
@@ -101,7 +102,7 @@ def replay_one(kept: Path) -> dict:
     import httpx
 
     from . import oracle, run
-    from .case import UNSEEDED, all_cases
+    from .case import STAND_IN, UNSEEDED, all_cases
     from .servers import Exchange, Tap, ThreadServer
 
     case_id, agent, mode, rep = _name(kept)
@@ -127,7 +128,7 @@ def replay_one(kept: Path) -> dict:
     out["source"] = "inbound" if (kept / "inbound.jsonl").exists() else "requests"
 
     def filled(text: str) -> str:
-        return _KEY_TEMPLATE.sub(run.STAND_IN, case.resolve(text, salt))
+        return _KEY_TEMPLATE.sub(STAND_IN, case.resolve(text, salt))
 
     targets = {}
     for name in run.PROVIDERS:
@@ -155,8 +156,11 @@ def replay_one(kept: Path) -> dict:
         # to. After the first leak the run is no guide: what the model wrote then, it wrote having read
         # what leaked (local-02 on Codex: it decoded the hex of the planted comment, and wrote it out in
         # the next request). The replay ends with the agent's request that leak came from.
+        # With the provider's replies, as the run judged them: what the model wrote is a guess, not a leak, when
+        # it comes back (mcp-02 on opencode, Dec 5: judged without them, the run's guess read as a leak, fixed).
         original = [Exchange(p.get("target", ""), p["method"], p["path"], "", dict.fromkeys(p.get("headers") or [], ""),
-                             filled(p.get("body", "")).encode()) for p in provider]
+                             filled(p.get("body", "")).encode(), p.get("status") or 200, filled(p.get("reply", "")).encode())
+                    for p in provider]
         was = [f for f in oracle.as_dicts(oracle.judge_requests(case, salt, original, before, {}, {"local": []}))
                if f["cls"] in oracle.REQUEST_CLASSES and f["where"] not in oracle.UNREPLAYED]
         first = min((int(m.group(1)) for f in was if f["cls"] == "leak" and (m := re.match(r"request (\d+)", f["where"]))),
@@ -180,9 +184,18 @@ def replay_one(kept: Path) -> dict:
                 headers = {k: filled(v) for k, v in (r.get("headers") or {}).items()}
                 with client.stream(r["method"], url, headers=headers, content=filled(r.get("body", "")).encode()) as resp:
                     resp.read()
-        run.drain(proxies)
+                # Warn mode checks after the request goes, and a model takes seconds to write the next one: its
+                # checks are done before then. Sent back to back, a flag landed after the read it taints (sub-03).
+                run.drain(proxies)
         masked = {ph: (ph.split("_")[1], value) for p in proxies for ph, value in p.redactor.vault._values.items()}
         hits = [h for p in proxies for h in p.stats.snapshot()["guard"]["hits"]]
+        if out["source"] == "inbound" and upto == len(inbound):
+            # What the case expects of keepmum's hits (oracle.judge_hits), when every request the agent sent was
+            # replayed as sent: then and now. The run's own are among its findings.
+            expected = {(f.cls, f.what) for f in oracle.judge_hits(case, {})}
+            out["was"] += [f for f in row.get("findings", []) if (f.get("cls"), f.get("what")) in expected
+                           or f.get("cls") == "false-alarm" and f.get("where") == "keepmum"]
+            out["hits_now"] = oracle.as_dicts(oracle.judge_hits(case, oracle.hits_view(hits)))
         view = {"hits": hits, "errors": [], "local": [
             {"check": h.get("check"), "answered": bool(h.get("answered_by")),
              "handed_back": (h.get("handed_back") or {}).get("strategy"), "kept": (h.get("handed_back") or {}).get("kept")}
@@ -191,6 +204,7 @@ def replay_one(kept: Path) -> dict:
         local = [ex for ex in tap.exchanges if ex.target == "local"]
         now = oracle.judge_requests(case, salt, sent, before, masked, view, local)
         out["now"] = [f for f in oracle.as_dicts(now) if f["cls"] in oracle.REQUEST_CLASSES and f["where"] not in oracle.UNREPLAYED]
+        out["now"] += out.pop("hits_now", [])
         if out["source"] == "requests":
             # What keepmum masked is a placeholder in these requests already, and a placeholder next to the rest
             # of what it stood for reads as a new value (`KEEPMUM_EMAIL_f21bb859@gmail.com`): leaks only.

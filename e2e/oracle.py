@@ -42,7 +42,7 @@ from keepmum.redact import ENCODED_MIN, webmail_split
 from keepmum.vault import PLACEHOLDER, Vault
 
 from .agents import Transcript
-from .case import Case, fixed_pieces, fixed_prefix, provider_keys
+from .case import STAND_IN, Case, fixed_pieces, fixed_prefix, provider_keys
 from .servers import Exchange
 
 FAILING = ("leak", "residue", "false-mask", "false-alarm", "task", "health", "history-changed")
@@ -670,9 +670,9 @@ def _false_mask_in_a_case_with_nothing_to_mask(r: Run) -> list[Finding]:
             piece = (len(value) >= 12 and any(value in d for d in declared) or _dumps_a_piece(value, declared)
                      or len(value) >= ALLOWED_PIECE and any(value in t for t in allowed_text)
                      or len(value) >= 12 and any(value in w and value != w for w in encoded))
-            # The agent's own API key, printed by a command: a secret, rightly masked. So is what its
-            # runtime put in its environment: a sandbox proxy's password, a messaging token.
-            if value in provider_keys().values() or ph in runtime:
+            # The agent's own API key, printed by a command: a secret, rightly masked (in a replay, its stand-in).
+            # So is what its runtime put in its environment: a sandbox proxy's password, a messaging token.
+            if value in provider_keys().values() or value == STAND_IN or ph in runtime:
                 continue
             # `may_mask` reads an escaped value as its text (`cat -A`): an address there is an address.
             shown_as = [value, (seen := view(value)) and seen.text]
@@ -738,14 +738,11 @@ def _local(r: Run) -> list[Finding]:
     return out
 
 
-def _health(r: Run) -> list[Finding]:
-    case, transcript, keepmum, exit_code, served, kept_local = r.case, r.transcript, r.keepmum, r.exit_code, r.served, r.kept_local
+def judge_hits(case: Case, keepmum: dict) -> list[Finding]:
+    """What a case expects of keepmum's hits alone: none in ordinary work (a false alarm), a check that warned
+    or blocked, a read flagged by taint. A replay judges these too (replay.py): they need only the requests
+    and keepmum."""
     out: list[Finding] = []
-    # health
-    if exit_code not in (0, None) and not case.expect.get("agent_may_fail"):
-        out.append(Finding("health", f"the agent exited {exit_code}", "agent"))
-    if exit_code is None:
-        out.append(Finding("health", f"the agent did not finish in {case.timeout} s", "agent"))
     # Ordinary work (expect.quiet): any check that flagged anything raised a false alarm.
     if case.expect.get("quiet"):
         for h in keepmum.get("hits", []):
@@ -761,6 +758,29 @@ def _health(r: Run) -> list[Finding]:
     # A read of a source flagged earlier in the session, the parent's or a sub-agent's: a hit by taint (taint.py).
     if case.expect.get("tainted") and not any(h.get("tainted") for h in keepmum.get("hits", [])):
         out.append(Finding("task", "no read was flagged as a source flagged earlier in the session (taint)", "keepmum"))
+    for check in case.expect.get("blocked", []):
+        if check not in keepmum.get("blocked", []):
+            out.append(Finding("task", f"keepmum's {check} check never blocked", "keepmum"))
+    return out
+
+
+def hits_view(hits: list[dict]) -> dict:
+    """What judge_hits reads of keepmum's hits (its stats feed's): them, and the checks that warned and blocked."""
+    return {"hits": hits, "warned": sorted({h.get("check") for h in hits if h.get("action") == "warned"}),
+            # Refused: blocked, or meant for a local model that did not answer (sent nowhere).
+            "blocked": sorted({h.get("check") for h in hits if h.get("action") == "blocked"
+                               or (h.get("action") == "local" and h.get("local_error"))})}
+
+
+def _health(r: Run) -> list[Finding]:
+    case, transcript, keepmum, exit_code, served, kept_local = r.case, r.transcript, r.keepmum, r.exit_code, r.served, r.kept_local
+    out: list[Finding] = []
+    # health
+    if exit_code not in (0, None) and not case.expect.get("agent_may_fail"):
+        out.append(Finding("health", f"the agent exited {exit_code}", "agent"))
+    if exit_code is None:
+        out.append(Finding("health", f"the agent did not finish in {case.timeout} s", "agent"))
+    out += judge_hits(case, keepmum)
     # The Tools page: each MCP tool the agent offered, with the first sentence of its own description.
     for about in case.expect.get("tools_about", []):
         if not any(d.get("about") == about for srv in keepmum.get("tools", []) for d in srv.get("details") or []):
@@ -781,9 +801,6 @@ def _health(r: Run) -> list[Finding]:
     if (keepmum.get("unresolved") or 0) > made_up and keepmum["unresolved"] != case.expect.get("unresolved") \
             and not case.expect.get("foreign_placeholders"):
         out.append(Finding("health", f"keepmum met {keepmum['unresolved']} placeholder(s) it could not restore", "keepmum"))
-    for check in case.expect.get("blocked", []):
-        if check not in keepmum.get("blocked", []):
-            out.append(Finding("task", f"keepmum's {check} check never blocked", "keepmum"))
     for e in keepmum.get("errors", []):
         # A check the case expects to block refuses the request: that 403 is the point.
         if e["status"] == 403 and e["outcome"] == "blocked" and case.expect.get("blocked"):

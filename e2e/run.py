@@ -18,6 +18,7 @@ import time
 from pathlib import Path
 
 from . import cost, isolate
+from .case import STAND_IN
 from .servers import INBOUND
 
 REAL_HOME = os.environ["HOME"]
@@ -112,7 +113,6 @@ KEPT_HEADERS = frozenset({"content-type", "accept", "anthropic-version", "anthro
                           "x-opencode-session-id", "x-opencode-parent-session-id", "x-parent-session-id",
                           "x-claude-code-session-id", "chatgpt-account-id", "x-goog-api-client"})
 CREDENTIAL_HEADERS = frozenset({"authorization", "x-api-key", "x-goog-api-key", "api-key"})
-STAND_IN = "e2e-replay-credential"
 
 
 def _recorded(scope, receive, into: list[dict]):
@@ -454,12 +454,10 @@ def run_one(case, agent, mode: str, rep: int, model: str | None, extra: list[str
                    # hit stood without it.
                    "hits": [{k: h.get(k) for k in ("check", "action", "source", "score", "chars", "second", "tainted", "carried")}
                             for h in hits],
-                   "warned": sorted({h.get("check") for h in hits if h.get("action") == "warned"}),
+                   "warned": oracle.hits_view(hits)["warned"],
                    # The Tools page: the network tools the agent offered, each with what it says it does.
                    "tools": [s for p in proxies if p.tools is not None for s in p.tools.snapshot(p.policy)],
-                   # Refused: blocked, or meant for a local model that did not answer (sent nowhere).
-                   "blocked": sorted({h.get("check") for h in hits if h.get("action") == "blocked"
-                                      or (h.get("action") == "local" and h.get("local_error"))}),
+                   "blocked": oracle.hits_view(hits)["blocked"],
                    "errors": [{"path": e.get("path"), "status": e.get("status"), "outcome": e.get("outcome")}
                               for e in events if (e.get("status") or 0) >= 400],
                    # Hits local mode acted on: whether a local model answered, and what was handed back.

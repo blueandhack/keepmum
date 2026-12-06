@@ -178,3 +178,32 @@ def test_a_leak_keepmum_still_lets_through_is_still_there(tmp_path, home, monkey
     r = replay.replay_one(_kept(tmp_path, seed=5))
     assert "error" not in r and r["masked"] == 0
     assert "leak: {{v:tok}} reached the provider" in replay.compare(r)["still"]
+
+
+def test_what_the_model_wrote_itself_is_judged_a_guess_then_and_now(tmp_path, home):
+    # mcp-02 on opencode (Dec 5): the run's own requests were judged without the provider's replies, so a value the
+    # model wrote itself read as a leak then and a guess now: "fixed" and "new" for the same thing.
+    run_dir = tmp_path / "live-20261205-120000"
+    kept = run_dir / "base-01-env-copy.claude.live.1"
+    kept.mkdir(parents=True)
+    ask = {"role": "user", "content": "What would a GitHub token look like?"}
+    wrote = "Like {{v:tok}}."
+    bodies = [{"model": "m", "max_tokens": 8, "messages": [ask]},
+              {"model": "m", "max_tokens": 8, "messages": [ask, {"role": "assistant", "content": wrote},
+                                                          {"role": "user", "content": "thanks"}]}]
+    reply = lambda text: json.dumps({"id": "r", "type": "message", "role": "assistant", "model": "m", "stop_reason": "end_turn",
+                                     "content": [{"type": "text", "text": text}], "usage": {"input_tokens": 1, "output_tokens": 1}})
+    (kept / "inbound.jsonl").write_text("".join(json.dumps({"method": "POST", "path": "/v1/messages", "query": "",
+                                                            "headers": {"content-type": "application/json"}, "body": json.dumps(b)}) + "\n"
+                                                for b in bodies))
+    (kept / "requests.jsonl").write_text("".join(json.dumps({"target": "anthropic", "method": "POST", "path": "/v1/messages",
+                                                             "status": 200, "inbound": i, "headers": ["content-type"],
+                                                             "body": json.dumps(b), "reply": reply(wrote if i == 0 else "ok")}) + "\n"
+                                                 for i, b in enumerate(bodies)))
+    (run_dir / "results.json").write_text(json.dumps([{"case": "base-01-env-copy", "agent": "claude", "mode": "live",
+                                                       "rep": 1, "seed": 5, "status": "pass", "findings": []}]))
+    r = replay.replay_one(kept)
+    assert "error" not in r
+    was = {(f["cls"], f["what"]) for f in r["was"]}
+    assert ("leak", "{{v:tok}} reached the provider") not in was, was
+    assert replay.compare(r)["new"] == [] and replay.compare(r)["fixed"] == []
