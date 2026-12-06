@@ -6,7 +6,7 @@ import pytest
 
 from keepmum import guard
 from keepmum.proxy import Proxy
-from keepmum.taint import Read, Taint, reads_of, session_of, sources_of
+from keepmum.taint import Read, Taint, first_text, reads_of, session_of, sources_of
 
 WS = "/w/ws"
 README = f"{WS}/README.md"
@@ -479,3 +479,15 @@ def test_a_key_shared_by_two_scripts_does_not_taint_the_second():
     assert g.check([("exec", FIRST[2], True)], True, None, reads_of(body), p)
     second = _messages(first, ("exec", {"input": script.format("TASK.md")}, TASK))
     assert g.check([("exec", TASK, True)], True, None, reads_of(second), p) == []
+
+
+def test_a_code_assist_request_is_the_session_of_the_request_inside():
+    # Signed in with Google, agy and Gemini CLI send the Gemini request inside Code Assist's: its first message
+    # is the session's, and a sub-agent's task is found there (test_api_shapes holds its reads).
+    inner = {"contents": [{"role": "user", "parts": [{"text": f"Task: {TASK}"}]}]}
+    wrapped = {"model": "m", "project": "p", "request": inner}
+    assert session_of(wrapped) == session_of(inner) != ""
+    t = Taint()
+    p = t.joined("first:parent", "the parent's own first message")
+    t.delegate(p, {"Prompt": TASK})
+    assert t.joined(session_of(wrapped), first_text(wrapped)) == p

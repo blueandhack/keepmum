@@ -3,7 +3,7 @@ puts a tool_use block in an assistant message and its tool_result in a later use
 assistant's tool_calls, then a message of role "tool"; Responses a function_call item, then its
 function_call_output, or a custom_tool_call (Codex's code-mode `exec`, whose input is a script) and its
 custom_tool_call_output; Gemini a functionCall part, then a functionResponse part, by id or else by name in
-order. Without the last two, taint saw no read of Codex's code mode over OpenAI nor of agy over Gemini (sub-03,
+order, inside Code Assist's request when signed in with Google. Without the last two, taint saw no read of Codex's code mode over OpenAI nor of agy over Gemini (sub-03,
 Dec 5)."""
 
 from __future__ import annotations
@@ -35,8 +35,18 @@ def _args(args) -> dict:
     return args if isinstance(args, dict) else {}
 
 
+# Code Assist, signed in with Google (agy, Gemini CLI): the Gemini request inside its own.
+WRAPPED = ("request", "generateContentRequest", "generate_content_request")
+
+
+def unwrapped(body: dict) -> dict:
+    """The request inside Code Assist's (WRAPPED), else body."""
+    return next((v for k in WRAPPED if isinstance(v := body.get(k), dict)), body)
+
+
 def answered(body: dict) -> Iterator[Answered]:
     """Each tool call in body that has a result, in the order the results come."""
+    body = unwrapped(body)
     calls: dict = {}  # call id -> (name, args) of each call not answered yet
     for m in body.get("messages") or []:
         if not isinstance(m, dict):

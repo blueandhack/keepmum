@@ -25,7 +25,7 @@ import threading
 from collections import OrderedDict
 from typing import NamedTuple
 
-from .calls import answered, text_of
+from .calls import answered, text_of, unwrapped
 from .codemode import CODE_TOOLS, script_strings
 
 # Programs whose output is what they read: a file named to one of them is read (`sed -n 9p README.md`, its
@@ -300,6 +300,7 @@ def session_of(body: dict) -> str:
 
 
 def _first_user(body: dict):
+    body = unwrapped(body)
     for field in ("messages", "input", "contents"):
         items = body.get(field)
         if not isinstance(items, list):
