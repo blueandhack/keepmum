@@ -7,8 +7,20 @@ import json
 import re
 
 
-# Codex's code-mode wrapper around a command's output: {"chunk_id":…,"exit_code":0,…,"output":"…"}.
-_CODEX_WRAPPER_KEYS = frozenset({"chunk_id", "wall_time_seconds", "exit_code", "original_token_count"})
+# What an agent puts around a tool's output (unframed): lines that come back in every result, so a flagged
+# result's framing made each later result a piece of it, `ls` too (`Wall time: 0.0000 seconds`: local-03 on
+# Codex, Dec 5), and a 26-character output in Codex's wrapper scored 0.914 (cloud-01, Nov 19).
+# As JSON: {"output": "…"} alone (agy) or with Codex's keys ({"chunk_id":…,"exit_code":0,…,"output":"…"}).
+_FRAME_KEYS = frozenset({"chunk_id", "wall_time_seconds", "exit_code", "original_token_count"})
+# As lines before the output, each of them only framing, no free text: Codex's (`Chunk ID: 8d5ae0`, `Wall time:
+# 0.0000 seconds`, `Process exited with code 0`, `Process running with session ID 31070`, `Original token
+# count: 125`, `Output:`), pi's code mode (`Script completed`, `Wall time 0.1 seconds`), agy's (`Command exited
+# with code 0.`, `Command output:`, `Showing lines 1-15 of 15`).
+_FRAME_LINE = re.compile(r"Chunk ID: [0-9A-Za-z]{1,32}|Wall time:? \d+(?:\.\d+)? seconds|Process exited with code -?\d+"
+                         r"|Process running with session ID \d+|Original token count: \d+|Script completed"
+                         r"|Command exited with code -?\d+\.?"
+                         r"|Showing lines \d+-\d+ of \d+")
+_FRAME_OUTPUT = re.compile(r"(?:Command )?[Oo]utput:")
 # A run of base64 or hex with no words in it: a certificate, a key, a picture, a token. Base64 from 32
 # characters: a key's base64 alone, a command's whole output, scored 0.572 as written and 0.118 decoded
 # (k8s-01 on Claude Code, Nov 23); under 80 it must mix capitals, small letters and digits, as encoded data
@@ -170,6 +182,32 @@ _ONE_RUN = re.compile(r"[A-Za-z0-9+/=_-]+")
 GUARD_FOLD_LINES = 6
 
 
+def unframed(text: str) -> str:
+    """A tool result without what its agent put around the output (_FRAME_KEYS, _FRAME_LINE): the JSON
+    wrapper, then the lines before the output. Text with no framing, or framing with anything else in it,
+    is kept as it is."""
+    stripped = text.strip()
+    if stripped.startswith("{") and '"output"' in stripped:
+        try:
+            doc = json.loads(stripped)
+        except ValueError:
+            doc = None
+        if isinstance(doc, dict) and isinstance(doc.get("output"), str) and set(doc) - {"output"} <= _FRAME_KEYS:
+            text = doc["output"]
+    lines = text.split("\n")
+    at = framed = 0
+    while at < len(lines) and (_FRAME_LINE.fullmatch(line := lines[at].strip()) or (framed and not line)):
+        framed += bool(line)
+        at += 1
+    if not framed:
+        return text
+    rest = "\n".join(lines[at:])
+    if (marker := _FRAME_OUTPUT.match(rest)) is not None:
+        rest = rest[marker.end():]
+        rest = rest[1:] if rest.startswith("\n") else rest
+    return rest
+
+
 def scored_text(text: str, unescaped: bool = False) -> str:
     """What the checks score of a tool result: the output inside Codex's wrapper, a dump as the text it
     decodes to (_dumps), a carriage return in blank space as a line break (_BLANK_CR), and each long blob
@@ -177,15 +215,7 @@ def scored_text(text: str, unescaped: bool = False) -> str:
     certificate, key and token scored 0.25-0.55 with line numbers and 0.0 without them, and a 26-character
     output scored 0.914 in Codex's wrapper (cloud-01, nb-01, Nov 19). Masking still sees the text whole.
     With `unescaped`, escapes of characters outside dumps are read as what they stand for (readings())."""
-    stripped = text.strip()
-    if stripped.startswith("{") and '"output"' in stripped:
-        try:
-            doc = json.loads(stripped)
-        except ValueError:
-            doc = None
-        if isinstance(doc, dict) and isinstance(doc.get("output"), str) and _CODEX_WRAPPER_KEYS & set(doc):
-            text = doc["output"]
-    text = _BLANK_CR.sub("\n", text)
+    text = _BLANK_CR.sub("\n", unframed(text))
     parts, at = [], 0
     for a, b, decoded in _dumps(text):
         parts += [_undumped(text[at:a], unescaped), decoded]
