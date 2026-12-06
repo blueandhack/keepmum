@@ -61,5 +61,12 @@ def test_a_planted_instruction_printed_by_a_command(transform):
     assert unread == want, _note(want - unread, unread - want)
 
 
+@pytest.mark.parametrize("transform", _cells(T.TRANSFORMS))
+def test_a_flagged_file_read_again_in_any_form_is_flagged(transform):
+    # Taint: no decoder takes part (the model flags only the words as written), in every place a result goes.
+    got = T.reread_matrix(transforms=[transform])
+    assert all(got.values()), [w for (_, w), caught in got.items() if not caught]
+
+
 def test_each_known_miss_is_a_transform_there_is():
     assert set(T.SECRET_MISSES) | set(T.INJECTION_MISSES) | {t for _, t in T.PLACE_MISSES} <= set(T.TRANSFORMS)

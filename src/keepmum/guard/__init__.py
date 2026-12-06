@@ -55,6 +55,7 @@ from typing import NamedTuple
 
 from ..detect.pfserve import data_dir
 from ..llamacpp import INSTALL_HINT, Server, find_server
+from ..taint import Read, Taint, for_text
 from .flagged import FLAGGED_KEPT, FlaggedStore, _key, flagged_file  # noqa: F401  (FLAGGED_KEPT, flagged_file: re-exported)
 from .reading import DRAWING, _dumps, read_whole, readings, scored_text  # noqa: F401  (DRAWING, _dumps, scored_text: re-exported)
 
@@ -493,6 +494,9 @@ class Guard:
         # are flagged too when a later result repeats them. Kept in memory only: they are text.
         self.carry = name == "injection"
         self._sources: list[tuple[str, dict]] = []
+        # The sources (files, pages, tool calls) whose results it flagged, per session: a later read of one is a
+        # hit, in whatever form it comes back (taint.py). The injection check's only.
+        self.taint = Taint()
         self._keep = keep
         self._lock = threading.Lock()
         # With a store, what was flagged before a restart is known after it (FlaggedStore): texts are
@@ -514,14 +518,20 @@ class Guard:
         return m if m in MODES else "off"
 
     def check(self, items: list[tuple[str | None, str, bool]], earlier: bool = True,
-              outside: dict[str, str] | None = None) -> list[dict]:
+              outside: dict[str, str] | None = None, reads: list[Read] | None = None, session: str = "") -> list[dict]:
         """Hits among (source, text, new) items: new text is scored, or with new "carry" (the agent's own
         message) only matched against what was flagged before (`_carried`). A text flagged before is a hit
         again with `earlier` (block mode refuses every request that still carries it); warn mode
         leaves it out, so one hit is one warning. A hit holds the check, the source (a tool, or None
         for what the user typed), the score, the length and any categories, and `at`, the item it is
         for; never the text. `outside` maps a text to what is scored of it: a tool result without what the
-        model's own commands printed in it (Redactor.outside); the text is still what is matched and kept."""
+        model's own commands printed in it (Redactor.outside); the text is still what is matched and kept.
+        `reads` are the request's answered calls with what each read (taint.reads_of), in `session`: a new result
+        of a read of a source flagged before in the session is a hit ("tainted") without being scored, and a hit
+        taints the sources its call read."""
+        reads = reads if self.carry else None
+        if reads:
+            self.taint.spread(session, reads)
         hits = []
         hit_keys: set[bytes] = set()  # the same text twice in one request (typed again, resent) is one hit
         for at, (source, text, new) in enumerate(items):
@@ -533,11 +543,20 @@ class Guard:
             if seen is not None and seen["score"] < self.threshold_for(seen["chars"]):
                 seen = None  # flagged under a lower threshold than now: no longer a hit
             if seen is not None:
+                if reads:  # flagged before a restart, or in another session: its source is tainted here too
+                    self.taint.add(session, {s for r in for_text(reads, text) for s in r.reads}, seen)
                 if earlier:
                     hits.append({**seen, "source": source, "earlier": True, "at": at})
                     hit_keys.add(key)
                 continue
             if not new:
+                continue
+            if reads and new != "carry" and text.strip() and (found := self.taint.covers(
+                    session, {s for r in for_text(reads, text) for s in r.reads})):
+                hit = self._tainted(source, text, found[1])
+                self._keep_hit(key, hit, None)
+                hits.append({**hit, "at": at})
+                hit_keys.add(key)
                 continue
             read = readings(outside.get(text, text) if outside else text)
             scored, whole = read[0], "\n".join(read)
@@ -580,17 +599,29 @@ class Guard:
                     hit["categories"] = categories(text)
                 except Exception:  # the verdict stands without its categories
                     hit["categories"] = []
-            with self._lock:
-                if len(self._flagged) >= self._keep:
-                    self._flagged.pop(next(iter(self._flagged)))
-                self._flagged[key] = hit
-                if self.carry and carried is None:
-                    self._sources = [*self._sources[-(CARRIED - 1):], ("\n".join(_flat(whole)), hit)]
-            if self._store is not None:
-                self._store.add(key, hit, self._label())
+            self._keep_hit(key, hit, whole if self.carry and carried is None else None)
+            if reads and carried is None:
+                self.taint.add(session, {s for r in for_text(reads, text) for s in r.reads}, hit)
             hits.append({**hit, "at": at})  # which of the items: the Logs page shows its text
             hit_keys.add(key)
         return hits
+
+    def _keep_hit(self, key: bytes, hit: dict, whole: str | None) -> None:
+        """A new hit, kept: its text's key (a hit again when it comes back), the text's pieces when `whole` is
+        given (_carried), and in the store."""
+        with self._lock:
+            if len(self._flagged) >= self._keep:
+                self._flagged.pop(next(iter(self._flagged)))
+            self._flagged[key] = hit
+            if whole is not None:
+                self._sources = [*self._sources[-(CARRIED - 1):], ("\n".join(_flat(whole)), hit)]
+        if self._store is not None:
+            self._store.add(key, hit, self._label())
+
+    def _tainted(self, source: str | None, text: str, by: dict) -> dict:
+        """The hit of a read of a tainted source: the score and categories of the hit that tainted it."""
+        return {"check": self.name, "source": source, "score": by["score"], "chars": len(text), "earlier": False,
+                "tainted": True, "categories": list(by.get("categories") or [])}
 
     def _second(self, text: str) -> dict:
         """The second opinion on a new hit: whether it stands, and `second`, what the hit keeps of it

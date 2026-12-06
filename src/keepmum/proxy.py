@@ -827,7 +827,7 @@ class Proxy:
             result = (masked, Counter(self.redactor.counts), self.redactor.fresh, found_by(self.redactor.findings),
                       {"injection": self.redactor.tool_results, "quoted": self.redactor.quoted, "harm": self.redactor.user_texts,
                        "shown": self.redactor.shown, "typed_in": self.redactor.typed_in, "outside": self.redactor.outside,
-                       "aside": self.redactor.aside})
+                       "aside": self.redactor.aside, **self._reads(body)})
             self.redactor.tool_results, self.redactor.user_texts, self.redactor.shown = [], [], {}
             self.redactor.outside = {}
             self.redactor.quoted = []
@@ -839,6 +839,19 @@ class Proxy:
             except Exception as e:  # the registry never stops a request
                 log.warning("tool list not recorded (%s)", type(e).__name__)
         return result
+
+    def _reads(self, body: dict) -> dict:
+        """What each answered call in the request read, and its session, for the injection check's taint
+        (taint.py); nothing with the check off, or when they cannot be read, and the check scores as before."""
+        from .taint import reads_of, session_of
+
+        if not any(g.name == "injection" and g.mode != "off" for g in getattr(self, "guards", None) or []):
+            return {}
+        try:
+            return {"reads": reads_of(body), "session": session_of(body)}
+        except Exception as e:  # taint never stops a request
+            log.warning("tool reads not known (%s)", type(e).__name__)
+            return {}
 
     async def _guarded(self, texts: dict, path: str, origin, observing: bool = False, kind: str = "clean",
                        api: str | None = None) -> Response | list[LocalRoute] | None:
@@ -860,7 +873,8 @@ class Proxy:
                 continue
             if mode in ("block", "local") and not observing:
                 try:
-                    hits = await anyio.to_thread.run_sync(guard.check, items, True, (texts or {}).get("outside"))
+                    hits = await anyio.to_thread.run_sync(guard.check, items, True, (texts or {}).get("outside"),
+                                                          (texts or {}).get("reads"), (texts or {}).get("session", ""))
                 except Exception as e:  # it cannot vouch for what it did not check
                     log.error("blocked %s: %s check failed (%s)", path, guard.name, type(e).__name__)
                     failed = failed or api_error(500, "api_error", f"the {guard.name} check failed, so this request was not "
@@ -895,6 +909,11 @@ class Proxy:
                     + ", so this request was not sent. Rephrase it (rewind, or /clear), or run "
                     "`keepmum guard harm warn` to send such requests with a warning.")
         sources = ", ".join(sorted({h["source"] or "a tool" for h in hits}))
+        if all(h.get("tainted") for h in hits):
+            return (f"what {sources} returned reads a file, page or tool result the injection check flagged earlier in "
+                    "this session (read again, in whatever form), so this request was not sent. Remove that result "
+                    "from the conversation (rewind, or /clear), or run `keepmum guard injection warn` to send such "
+                    "requests with a warning.")
         return (f"the injection check found a likely prompt injection in what {sources} returned, so this "
                 "request was not sent. Remove that result from the conversation (rewind, or /clear), or run "
                 "`keepmum guard injection warn` to send such requests with a warning.")
@@ -1825,7 +1844,8 @@ class Proxy:
                            texts: dict | None = None) -> None:
         """Warn mode, after the request is sent: record new hits; a failure is logged and nothing more."""
         try:
-            hits = await anyio.to_thread.run_sync(guard.check, items, False, (texts or {}).get("outside"))
+            hits = await anyio.to_thread.run_sync(guard.check, items, False, (texts or {}).get("outside"),
+                                                  (texts or {}).get("reads"), (texts or {}).get("session", ""))
         except Exception as e:
             log.warning("%s: %s check did not run (%s)", path, guard.name, type(e).__name__)
             return

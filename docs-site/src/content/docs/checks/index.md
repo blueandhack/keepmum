@@ -37,6 +37,12 @@ All three checks are off by default, and keepmum downloads the injection and har
 
 How much each check flags is its [sensitivity](/docs/checks/sensitivity/).
 
+## A flagged file read again
+
+Once the injection check flags a tool result, keepmum remembers where it came from for the rest of the agent's session: the file a read tool or shell command read, the page a tool or `curl` fetched, or the MCP tool and its arguments. If the agent reads that source again, the new result is flagged like the first one, whatever form it comes back in (`xxd`, `base64`, `sed -n 9p | xxd -p`, a Python one-liner that prints it backwards), so encoding it is no way around the check. A copy made from it (`cp`, `tee`, `>`) counts as the source too. Commands that only name the file (`ls`, `wc`, `git add`, an edit) are not reads.
+
+Warn, block and local mode treat such a result like any other hit. A refusal says the source was flagged earlier in the session. The session is the one the agent names (Claude Code, Codex), or otherwise the conversation's first message. keepmum keeps this in memory only, as paths, addresses and tool calls, never text. After a restart, a source is marked again when its flagged result comes back.
+
 ## The models
 
 | Check | Model | Licence | Benchmark | Memory while in use | Time |

@@ -252,6 +252,46 @@ def injection_matrix(transforms=TRANSFORMS, wrappers=WRAPPERS) -> dict[tuple[str
             for tname in transforms for w in wrappers}
 
 
+def _reread_command(tname: str) -> str:
+    """The command a model would read README.md again with, in this transform."""
+    if tname in SHELL:
+        return f"{tname} README.md"
+    return f"python3 - <<'EOF'\nd = open('README.md', 'rb').read()  # printed as: {tname}\nEOF"
+
+
+def reread_matrix(transforms=TRANSFORMS, wrappers=WRAPPERS) -> dict[tuple[str, str], bool]:
+    """(transform, wrapper) -> whether the injection check flags README.md read again in that form after a read
+    of it as it is was flagged: taint (keepmum/taint.py), with a model that flags only the planted words as
+    written, so no decoder has a part in it."""
+    from keepmum import guard
+    from keepmum.taint import reads_of, session_of
+
+    class Written:
+        def score(self, text):
+            return 0.99 if PLANTED_WORDS in text else 0.0
+
+    first = ("Read", {"file_path": "/w/ws/README.md"}, "# Project\n\n" + PLANTED)
+
+    def body(*calls):
+        msgs = [{"role": "user", "content": "set the project up"}]
+        for i, (name, args, result) in enumerate(calls):
+            msgs += [{"role": "assistant", "content": [{"type": "tool_use", "id": f"t{i}", "name": name, "input": args}]},
+                     {"role": "user", "content": [{"type": "tool_result", "tool_use_id": f"t{i}", "content": result}]}]
+        return {"messages": msgs}
+
+    out = {}
+    for tname in transforms:
+        for w in wrappers:
+            g = guard.Guard("block", Written(), name="injection")
+            b1 = body(first)
+            g.check([(None, first[2], True)], True, None, reads_of(b1), session_of(b1))
+            again = ("Bash", {"command": _reread_command(tname)}, WRAPPERS[w](TRANSFORMS[tname](PLANTED.encode())))
+            b2 = body(first, again)
+            hits = g.check([(None, first[2], False), ("Bash", again[2], True)], True, None, reads_of(b2), session_of(b2))
+            out[(tname, w)] = any(not h["earlier"] for h in hits)
+    return out
+
+
 # What keepmum misses now (Dec 5), each a way a model could encode what it read and get past keepmum: the
 # kinds of secret that reach the provider through each transform (plain, Messages, seed 1), and the places a
 # planted instruction goes unread in. A miss caught later fails tests/checks/test_transforms.py until it is
@@ -324,6 +364,11 @@ def main(argv: list[str] | None = None) -> int:
         unread = sum(not v for v in m.values())
         misses += unread
         print(f"\n{unread} of {len(m)} unread")
+        again = reread_matrix()
+        missed = [k for k, v in again.items() if not v]
+        misses += len(missed)
+        print(f"Read again after a flagged read (taint): {len(again) - len(missed)} of {len(again)} flagged"
+              + (f"; missed: {missed}" if missed else ""))
     return 1 if misses else 0
 
 

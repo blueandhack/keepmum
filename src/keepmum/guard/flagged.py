@@ -22,7 +22,7 @@ def flagged_file() -> Path:
 
 
 # What a flagged row keeps of its hit: never the text.
-FLAGGED_KEPT = ("check", "source", "score", "chars", "categories", "carried", "second")
+FLAGGED_KEPT = ("check", "source", "score", "chars", "categories", "carried", "second", "tainted")
 
 
 class FlaggedStore:
