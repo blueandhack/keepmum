@@ -58,5 +58,6 @@ When a new member turns up, add it to its table and the tests cover it on every 
 | Shells nested around a value restore puts back (every two of them, around 45 passwords) | `_WRAPPERS`, `masking/test_encode.py` |
 | Names a compiler or tool built, which the entropy check must pass over | `GENERATED`, `masking/test_detect.py` |
 | A tool call and its result, paired in each API's shape (arguments as an object or JSON text, a result in parts) | `FORMATS` × `SHAPES`, `masking/test_calls.py` |
+| A quote escaped against the value it quotes (awk's `\047`, `\x27`, `\u0027`, `&#39;`, `%27`, and `"`'s) | `QUOTE_ESCAPES` × `QUOTED_SECRETS`, `masking/test_decoded.py` |
 
 The live cases themselves are in `e2e/cases/`, and what they are judged by is `e2e/oracle.py` (`CHECKS`, in order).

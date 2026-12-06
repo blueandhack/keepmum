@@ -116,11 +116,17 @@ def _runs(text: str):
         # quoted with its `/` kept), and on one side at least a letter or digit.
         inside = (a > 0 and b < len(text) and not text[a - 1].isspace() and not text[b].isspace()
                   and (text[a - 1].isalnum() or text[b].isalnum()) and text[a] != "=")
+        # A quote, escaped, against a value on one side: awk's and printf's `\047` around what they print
+        # (`\047postgres://orders:…@db\047`). Read as written, its digits ran into the value: a rule found no
+        # word's start, and the password went out (k8s-01 on Codex, deepseek-v4-flash, Dec 5), and a key went
+        # masked with the `047` before it.
+        quote = (len(out) == 1 and out in "'\"`" and text[a] != "="
+                 and ((a > 0 and text[a - 1].isalnum()) or (b < len(text) and text[b].isalnum())))
         # Printable, line breaks and tabs aside: a file's lines escaped end each in one (`\\u000a`, `%0A`,
         # `&#10;`, `\\012`), and one voided the whole run: a .env line so escaped went out as it was
         # (e2e/transforms.py, Dec 5).
         if (not all(c.isprintable() or c in "\n\t\r" for c in out) or not out.strip()
-                or not (any(ord(c) > 127 for c in out) or len(tokens) >= 4 or inside)):
+                or not (any(ord(c) > 127 for c in out) or len(tokens) >= 4 or inside or quote)):
             return None
         return tokens[0][0], tokens[-1][1], out, places
 

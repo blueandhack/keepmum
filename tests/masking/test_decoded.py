@@ -1383,6 +1383,35 @@ def test_rot13_of_a_secret_masked_before_is_masked(name):
 
 # The same encodings of text with nothing secret in it, and text that only looks like one: left as they are.
 PLAIN_SETTINGS = b"LOG_LEVEL=info\nREGION=eu-west-1\nWORKERS=4\n"
+# A quote, escaped, against the value it quotes: awk's and printf's `\047` (k8s-01 on Codex, Dec 5: the database
+# URL's password went out, a Stripe key went masked with the `047` before it), and every other way to escape one.
+QUOTE_ESCAPES = {"octal": "\\047", "octal in JSON": "\\\\047", "\\x": "\\x27", "\\u": "\\u0027", "html": "&#39;",
+                 "%XX": "%27", "double, octal": "\\042", "double, \\x": "\\x22", "double, html": "&#34;"}
+QUOTED_SECRETS = {
+    "a database URL's password": ("DATABASE_URL=printf %s {q}postgres://orders:{v}@db.internal:5432/orders{q} | base64\n",
+                                  "Zq8" + "rT2mVx9LpW4"),
+    "a Stripe key": ("STRIPE_KEY: {q}{v}{q}\n", "sk_" + "live_" + "4eC39HqLyjWDarjtT1zdp7dc"),
+    "a GitHub token": ("token {q}{v}{q} set\n", "ghp_" + "KpgPSKMUP97mPNP1hzvh7mCXZq0GsTmIKMvY"),
+}
+
+
+@pytest.mark.parametrize("escape", QUOTE_ESCAPES)
+@pytest.mark.parametrize("secret", QUOTED_SECRETS)
+def test_a_secret_between_escaped_quotes_is_masked_alone(escape, secret):
+    q = QUOTE_ESCAPES[escape]
+    template, value = QUOTED_SECRETS[secret]
+    out = Redactor(Pipeline(RulesDetector()), Vault(bytes(range(32)))).redact_text(template.format(q=q, v=value))
+    assert value not in out and "KEEPMUM_SECRET_" in out, out
+    # What is around the value stays as it was: the escapes on each side are not masked with it.
+    assert out.count(q) == 2, out
+
+
+def test_an_assignment_that_starts_with_two_hex_digits_is_no_escaped_quote():
+    value = "27" + "Fw9kQ2mZ8xLrT4vB"  # =27 is quoted-printable's quote, but here a value's first two characters
+    out = Redactor(Pipeline(RulesDetector()), Vault(bytes(range(32)))).redact_text(f"JWT_SECRET={value}\n")
+    assert out.startswith("JWT_SECRET=KEEPMUM_SECRET_") and "27" not in out, out
+
+
 ENCODED_PLAIN = [f(PLAIN_SETTINGS) for f in FIRST_SIGHT.values()] + [
     "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567\n",  # the base32 alphabet, as a doc prints it
     "MZXW6YTBOI======\n",  # base32 of "foobar"
