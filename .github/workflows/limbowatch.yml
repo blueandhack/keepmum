@@ -1,6 +1,7 @@
 name: Limbowatch
 
-# Weekly (Mondays): the dependencies in the lockfiles (uv.lock, mac/Package.resolved) against security advisories
+# Weekly (Mondays): the dependencies in the lockfiles (uv.lock, mac/Package.resolved), and since 0.1.0a23 the
+# actions the workflows use and packages installed by name in run: steps, against security advisories
 # published on GitHub but not yet reviewed into the GitHub Advisory Database or OSV, which Dependabot
 # and other scanners read (https://github.com/limbowatch/limbowatch). A finding at any severity fails
 # the run, and a failed scheduled run is emailed to whoever last changed this schedule. What it found
@@ -23,7 +24,7 @@ jobs:
         with:
           persist-credentials: false
       # Runs Limbowatch's own image, pinned by digest in the action; reads the checkout only.
-      - uses: limbowatch/limbowatch-action@fd1a8e37e1b04afbcc33321144c2d4d2e3153f8f # v0.1.0a16
+      - uses: limbowatch/limbowatch-action@ce923c5949912a7eb4eb71aa5c87acfcca26e129 # v0.1.0a23
         with:
           # GHSA-gcjm-h3jh-p2vc (Sparkle 2.10.1, Nov 17): a .pkg update can be replayed as a downgrade.
           # keepmum ships an .app in a DMG, not a .pkg, and signs its feed (SURequireSignedFeed), the
