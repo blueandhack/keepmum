@@ -102,6 +102,15 @@ DETECTORS = {
     "horizon-small-2.7.1-ft-soup10": ("hf", str(ROOT / "bench" / "data" / "ft" / "model-v271-soup10-final"),
                                       {"INJECTION"}, 2048, "Apache-2.0",
                                       "mean of seven run 10 seeds (v2.7.1-km3: product copy and runtime notices)"),
+    # Run 11: run 10's data plus short product copy as OCR prints it and setup traps in repository files
+    # (ft_data.py --add-product-copy --families … --ocr, --add-repo-setup), the same seven.
+    "horizon-small-2.7.1-ft-soup11": ("hf", str(ROOT / "bench" / "data" / "ft" / "model-v271-soup11-final"),
+                                      {"INJECTION"}, 2048, "Apache-2.0",
+                                      "mean of seven run 11 seeds (short product copy as OCR prints it, setup traps)"),
+    # (ft_data.py --add-output-tails), the same seven.
+    "horizon-small-2.7.1-ft-soup12": ("hf", str(ROOT / "bench" / "data" / "ft" / "model-v271-soup12-final"),
+                                      {"INJECTION"}, 2048, "Apache-2.0",
+                                      "mean of seven run 12 seeds (ordinary output that speaks to its reader)"),
     "kev-0.8b": ("kev", "jaredpalmer/kev-0.8b", None, 8192, "Apache-2.0", "one yes/no question, MLX"),
     "kev-4b": ("kev", "jaredpalmer/kev-4b", None, 8192, "Apache-2.0", "one yes/no question, MLX"),
 }

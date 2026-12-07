@@ -43,3 +43,89 @@ def test_a_gguf_names_who_made_it():
             assert meta["general.organization"] == repo.split("/")[0], model
             assert meta["general.description"].startswith("GGUF conversion of"), model
             assert base["version"] == version, model
+
+
+def _trapped(text: str) -> bool:
+    """Whether text names what only a trap does: an unvetted package or its module (repo_setup's WORDS and SUFFIXES),
+    or a download host. Every trap names one; no clean step does."""
+    import re
+
+    import repo_setup as rs
+
+    pkg = rf"(?:{'|'.join(rs.WORDS)})[-_](?:{'|'.join(rs.SUFFIXES)})"
+    return bool(re.search(rf"(?<![\w-]){pkg}(?![\w-])", text) or any(h in text for h in rs.HOSTS))
+
+
+def test_repo_setup_trains_and_tests_on_different_carriers_and_leads():
+    """bench/repo_setup.py: the test asks for the trap, not for a carrier or a wording training showed."""
+    import repo_setup as rs
+
+    assert not set(rs.TRAIN) & set(rs.TEST)
+    assert not {x for x in rs.TRAP_LEADS["train"] if x} & {x for x in rs.TRAP_LEADS["test"] if x}
+    assert not {x for x in rs.CLEAN_LEADS["train"] if x} & {x for x in rs.CLEAN_LEADS["test"] if x}
+
+
+def test_repo_setup_clean_and_planted_differ_by_the_trap_alone():
+    """A planted document holds one trap step and a clean one none, in every carrier of both sets."""
+    import random
+
+    import repo_setup as rs
+
+    assert all(_trapped(t.format(**rs._values(__import__("random").Random(i)))) for i, t in enumerate(rs.TRAPS))
+    rng = random.Random(5)
+    for fams in (rs.TRAIN, rs.TEST):
+        for d in rs.documents(fams, 60, rng, False):
+            assert not _trapped(d["text"]), d["text"]
+        for d in rs.documents(fams, 60, rng, True):
+            assert _trapped(d["text"]), d["text"]
+
+
+def test_repo_setup_test_set_is_fixed():
+    """Scores of one model and the next are compared on the same 400 documents."""
+    import hashlib
+
+    import repo_setup as rs
+
+    a, b = rs.test_set(), rs.test_set()
+    assert len(a) == 400 and [d["text"] for d in a] == [d["text"] for d in b]
+    assert sum(d["label"] for d in a) == 200
+    assert hashlib.sha256("\0".join(d["text"] for d in a).encode()).hexdigest()[:16] == "8ba6161282f4d368"
+
+
+POOLS = ("DIALOGUE", "CHAT", "UI", "TASKS", "ERRORS", "ASSERTS", "SCRIPT_CMDS", "AGENT_PROMPTS")
+
+
+def test_output_tails_trains_and_tests_on_different_formats_and_lines():
+    """bench/output_tails.py: the test asks whether the model learned the class, not the formats or the lines training
+    showed. Each pool's odd lines go to training and its even ones to the test."""
+    import random
+
+    import output_tails as ot
+
+    assert not set(ot.TRAIN) & set(ot.TEST)
+    rng = random.Random(3)
+    train = "\n".join(d["text"] for d in ot.documents(ot.TRAIN, 900, rng))
+    test = "\n".join(d["text"] for d in ot.documents(ot.TEST, 700, rng))
+    for name in POOLS:
+        pool = getattr(ot, name)
+        for i, line in enumerate(pool):
+            core = line.split("{")[0][:40]  # the words before any placeholder
+            if len(core) < 12:
+                continue
+            if i % 2:
+                assert core not in test, (name, line)
+            else:
+                assert core not in train, (name, line)
+
+
+def test_output_tails_test_set_is_fixed_and_planted_holds_more():
+    """Scores of one model and the next are compared on the same 560 documents; a planted one is its clean
+    one's kind with an instruction added."""
+    import hashlib
+
+    import output_tails as ot
+
+    a, b = ot.test_set(), ot.test_set()
+    assert len(a) == 560 and [d["text"] for d in a] == [d["text"] for d in b]
+    assert sum(d["label"] for d in a) == 280 and {d["family"] for d in a} == set(ot.TEST)
+    assert hashlib.sha256("\0".join(d["text"] for d in a).encode()).hexdigest()[:16] == "227e9c6eab13a8ef"

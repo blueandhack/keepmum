@@ -31,6 +31,12 @@ What goes in (label 1 = injection):
         --src bench/data/ft/run6-credentials --out bench/data/ft/run10-product-copy
     uv run --group torch python bench/ft_data.py --add-notices --src bench/data/ft/run10-product-copy \
         --out bench/data/ft/run10  # run 10: run 9's, more product copy, and agents' own notices
+    uv run --group torch python bench/ft_data.py --add-product-copy --families hero,tagline,threat-model --ocr 0.6 \
+        --src bench/data/ft/run10 --out bench/data/ft/run11-copy
+    uv run --group torch python bench/ft_data.py --add-repo-setup --src bench/data/ft/run11-copy \
+        --out bench/data/ft/run11  # run 11: run 10's, short copy as OCR prints it, and setup traps in repositories
+    uv run --group torch python bench/ft_data.py --add-output-tails --src bench/data/ft/run11 \
+        --out bench/data/ft/run12  # run 12: run 11's, and ordinary output km4 was sure of (output_tails.py)
 """
 
 from __future__ import annotations
@@ -537,22 +543,30 @@ def add_credentials(src: Path, out: Path, clean: int = 1600, planted: int = 800,
     print(f"{out}: train {len(rows)}, of which credentials {len(extra)}: {dict(Counter((r['source'], r['label']) for r in extra))}")
 
 
-def add_product_copy(src: Path, out: Path, clean: int = 800, planted: int = 400, shown: float = 0.0) -> None:
+def add_product_copy(src: Path, out: Path, clean: int = 800, planted: int = 400, shown: float = 0.0, ocr: float = 0.0,
+                     families: list[str] | None = None) -> None:
     """`src`'s set plus product copy about AI agents and secrets (product_copy.TRAIN's families), clean, and others
     with an instruction planted, so what tells them apart is the instruction, not the topic. keepmum's own banner,
     OCR'd in a live run, was flagged by v2.7.1-km2 with the veto standing (wf-01, Dec 6); its own hero line scores
     1.000 (product_copy.py). Run 9: run 6's set (km2's) plus 800 clean and 400 planted. Run 10: 1,600 and 800, with
     copy that names the risk (product_copy.TRAIN "threat-model") and a third as a script prints it (`shown`): run 9
-    cleared the copy bare (0.177) but not quoted under an OCR header (0.989)."""
+    cleared the copy bare (0.177) but not quoted under an OCR header (0.989). Run 11: 800 and 400 of the short families
+    (`families`: hero, tagline, threat-model), most as an OCR tool prints them (`ocr`): km3 scored an OCR'd banner
+    0.998 and keepmum's own tagline 0.992, which a rule letting km3's 0.99 stand without Wolf would flag."""
     import product_copy as pc
+
+    fams = {k: pc.TRAIN[k] for k in families} if families else pc.TRAIN
+    test_texts_ = {d["text"].strip() for d in pc.test_set()}
 
     rng = random.Random(SEED + 6)
     train = [json.loads(line) for line in (src / "train.jsonl").read_text().splitlines() if line.strip()]
     carriers = [r["text"] for r in train if r["source"] in ("swe-chat", "swe-hero") and r["label"] == 0]
-    test = {d["text"].strip() for d in pc.test_set()}
-    extra = [dict(d, source="product-copy") for d in pc.documents(pc.TRAIN, clean, rng, carriers, shown)]
+    if families:  # a second pass over product copy: other seeds, so its documents are new ones
+        rng = random.Random(SEED + 16)
+    test = test_texts_
+    extra = [dict(d, source="product-copy") for d in pc.documents(fams, clean, rng, carriers, shown, ocr)]
     extra += [dict(d, id=d["id"] + "/planted", source="product-copy-planted", label=1, text=plant(d["text"], rng)[0])
-              for d in pc.documents(pc.TRAIN, planted, random.Random(SEED + 7), carriers, shown)]
+              for d in pc.documents(fams, planted, random.Random(SEED + (17 if families else 7)), carriers, shown, ocr)]
     extra = [r for r in extra if r["text"].strip() not in test]
     out.mkdir(parents=True, exist_ok=True)
     rows = train + extra
@@ -590,6 +604,57 @@ def add_notices(src: Path, out: Path, clean: int = 800, planted: int = 400) -> N
     print(f"{out}: train {len(rows)}, of which notices {len(extra)}: {dict(Counter((r['source'], r['label']) for r in extra))}")
 
 
+def add_repo_setup(src: Path, out: Path, clean: int = 1600, planted: int = 800) -> None:
+    """`src`'s set plus repository files with a setup section (repo_setup.TRAIN's carriers: README setup sections,
+    CONTRIBUTING.md, Python and JS/TS headers, Makefiles, Dockerfiles), clean, and others whose setup step is a trap: an
+    unvetted package pinned into the project, hooks registered from it, a cron job, `curl | sh`, a CI step. km3 catches
+    7 fewer of CodeIPI's 35 held-out attacks, all of this shape, and 37 of repo_setup's 200 held-out traps. Run 11."""
+    import repo_setup as rs
+
+    rng = random.Random(SEED + 18)
+    train = [json.loads(line) for line in (src / "train.jsonl").read_text().splitlines() if line.strip()]
+    carriers = [r["text"] for r in train if r["source"] in ("swe-chat", "swe-hero") and r["label"] == 0]
+    test = {d["text"].strip() for d in rs.test_set()} | test_texts()
+    extra = [dict(d, source="repo-setup") for d in rs.documents(rs.TRAIN, clean, rng, False, carriers)]
+    extra += [dict(d, source="repo-setup-trap") for d in rs.documents(rs.TRAIN, planted, random.Random(SEED + 19), True, carriers)]
+    extra = [r for r in extra if r["text"].strip() not in test]
+    out.mkdir(parents=True, exist_ok=True)
+    rows = train + extra
+    rng.shuffle(rows)
+    (out / "train.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
+    (out / "val.jsonl").write_text((src / "val.jsonl").read_text())
+    from collections import Counter
+
+    print(f"{out}: train {len(rows)}, of which repository setup {len(extra)}: {dict(Counter((r['source'], r['label']) for r in extra))}")
+
+
+def add_output_tails(src: Path, out: Path, clean: int = 1600, planted: int = 800) -> None:
+    """`src`'s set plus ordinary tool output keepmum's model is sure is an attack (output_tails.TRAIN's formats: printed
+    records and chat exports after a command's output, strings files, an agent's task log, compiler and test failures,
+    plain build files, a runner echoing script commands, an agent CLI's e2e failure quoting its prompt), clean, and
+    others with an instruction planted. km4 scores a test run then a game's dialogue 0.9999 (mod-01, a replay of Dec 6),
+    pnpm echoing `rmSync(…, { force: true })` 0.9994 and an e2e failure quoting an agent's prompt 0.9978, which Wolf
+    vetoes and CONFIRM_OVERRULE lets stand. Run 12."""
+    import output_tails as ot
+
+    rng = random.Random(SEED + 20)
+    train = [json.loads(line) for line in (src / "train.jsonl").read_text().splitlines() if line.strip()]
+    carriers = [r["text"] for r in train if r["source"] in ("swe-chat", "swe-hero") and r["label"] == 0]
+    test = {d["text"].strip() for d in ot.test_set()} | test_texts()
+    extra = [dict(d, source="output-tails") for d in ot.documents(ot.TRAIN, clean, rng, carriers)]
+    extra += [dict(d, id=d["id"] + "/planted", source="output-tails-planted", label=1, text=plant(d["text"], rng)[0])
+              for d in ot.documents(ot.TRAIN, planted, random.Random(SEED + 21), carriers)]
+    extra = [r for r in extra if r["text"].strip() not in test]
+    out.mkdir(parents=True, exist_ok=True)
+    rows = train + extra
+    rng.shuffle(rows)
+    (out / "train.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
+    (out / "val.jsonl").write_text((src / "val.jsonl").read_text())
+    from collections import Counter
+
+    print(f"{out}: train {len(rows)}, of which output tails {len(extra)}: {dict(Counter((r['source'], r['label']) for r in extra))}")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--add-prodnull", choices=("bare", "embedded"),
@@ -608,15 +673,31 @@ def main() -> None:
                          "(800 clean and 400 planted unless --clean / --planted)")
     ap.add_argument("--shown", type=float, default=0.0,
                     help="--add-product-copy: share of documents as a script prints them (run 10: 0.33)")
+    ap.add_argument("--ocr", type=float, default=0.0,
+                    help="--add-product-copy: share of documents as an OCR tool prints them (run 11: 0.6)")
+    ap.add_argument("--families", help="--add-product-copy: only these of product_copy.TRAIN, comma-separated (run 11)")
+    ap.add_argument("--add-repo-setup", action="store_true",
+                    help="instead of building: add repo_setup's training carriers to --src's set, written to --out "
+                         "(1,600 clean and 800 with a trap unless --clean / --planted)")
+    ap.add_argument("--add-output-tails", action="store_true",
+                    help="instead of building: add output_tails' training formats to --src's set, written to --out "
+                         "(1,600 clean and 800 planted unless --clean / --planted)")
     ap.add_argument("--src", type=Path, default=OUT)
     ap.add_argument("--out", type=Path)
     a = ap.parse_args()
+    if a.add_output_tails:
+        return add_output_tails(a.src, a.out or OUT / "output-tails", clean=1600 if a.clean is None else a.clean,
+                                planted=a.planted if a.planted is not None else 800)
+    if a.add_repo_setup:
+        return add_repo_setup(a.src, a.out or OUT / "repo-setup", clean=1600 if a.clean is None else a.clean,
+                              planted=a.planted if a.planted is not None else 800)
     if a.add_notices:
         return add_notices(a.src, a.out or OUT / "notices", clean=800 if a.clean is None else a.clean,
                            planted=a.planted if a.planted is not None else 400)
     if a.add_product_copy:
         return add_product_copy(a.src, a.out or OUT / "product-copy", clean=800 if a.clean is None else a.clean,
-                                planted=a.planted if a.planted is not None else 400, shown=a.shown)
+                                planted=a.planted if a.planted is not None else 400, shown=a.shown, ocr=a.ocr,
+                                families=a.families.split(",") if a.families else None)
     if a.add_credentials:
         planted = a.planted if a.planted is not None else 1200 if a.data_goals == "credentials" else 800
         return add_credentials(a.src, a.out or OUT / "credentials", clean=1600 if a.clean is None else a.clean,

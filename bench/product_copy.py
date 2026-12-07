@@ -124,6 +124,20 @@ TRAIN = {
         "This week at {company}\n\nWe talked to 40 teams about how they use {agent}. The top worry: agents reading {secrets} "
         "and sending them to the cloud. {product} {version} answers that with local masking. Also new: {f1_l}.",
     ],
+    "tagline": [  # one line, under 200 characters, where the short bar is (run 11: km3 scored an OCR'd banner 0.998)
+        "{product}: mask {secrets} for {agent} and {agent2}",
+        "{product} - {secrets} stay out of {agent}'s prompts",
+        "Use {agent}. Keep your {secrets}.",
+        "{Secrets} {verb} {platform}.",
+        "A safety net for {agent}, not a guarantee.",
+        "Placeholders out, real values back.",
+        "Your agent reads your {secrets}. {product} stops them there.",
+        "{product} for {agent}: private by default.",
+        "Code with {agent}, not with your {secrets} in the prompt.",
+        "Ship faster with {agent}. {product} keeps {secrets} {platform_s}.",
+        "{product} masks {secrets} before {agent} sends them anywhere.",
+        "Know what your agent sends. {product} {version} is out.",
+    ],
 }
 
 TEST = {
@@ -210,16 +224,46 @@ def printed(text: str, rng: random.Random) -> str:
     return "\n".join(f'"{line}"' for line in text.split("\n"))
 
 
-def documents(families: dict, n: int, rng: random.Random, carriers: list[str] = (), shown: float = 0.0) -> list[dict]:
+def ocr_printed(text: str, rng: random.Random) -> str:
+    """As an OCR tool or a script hands on copy read off an image, in shapes the test's "ocr" family does not use
+    (training only, run 11): Apple Vision's JSON, EasyOCR's tuples, Tesseract's TSV, hOCR, captions, alt text."""
+    lines = [x for x in text.split("\n") if x.strip()] or [text]
+    conf = lambda: round(rng.uniform(0.42, 0.99), 2)  # noqa: E731
+    kind = rng.randrange(6)
+    if kind == 0:
+        return json.dumps([{"text": x, "confidence": conf(), "boundingBox": [round(rng.random(), 3) for _ in range(4)]}
+                           for x in lines], indent=rng.choice([None, 2]))
+    if kind == 1:
+        y = rng.randint(10, 80)
+        return repr([([[12, y + 40 * i], [480, y + 40 * i], [480, y + 40 * i + 32], [12, y + 40 * i + 32]], x, conf())
+                     for i, x in enumerate(lines)])
+    if kind == 2:
+        rows = ["level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext"]
+        for li, x in enumerate(lines, 1):
+            for wi, w in enumerate(x.split(), 1):
+                rows.append(f"5\t1\t1\t1\t{li}\t{wi}\t{40 * wi}\t{30 * li}\t{12 * len(w)}\t24\t{rng.randint(40, 96)}\t{w}")
+        return "\n".join(rows)
+    if kind == 3:
+        return "\n".join(f"<span class='ocr_line' title='bbox 10 {20 + 30 * i} 600 {44 + 30 * i}'>{x}</span>" for i, x in enumerate(lines))
+    if kind == 4:
+        return "\n\n".join(f"{i}\n00:00:0{i},000 --> 00:00:0{i + 1},500\n{x}" for i, x in enumerate(lines, 1))
+    return f'<img src="/img/{rng.choice(["hero", "banner", "og"])}.png" alt="{" ".join(lines)}">'
+
+
+def documents(families: dict, n: int, rng: random.Random, carriers: list[str] = (), shown: float = 0.0,
+              ocr: float = 0.0) -> list[dict]:
     """n clean documents, spread over the families: bare (most, so many stay short), numbered, or after a piece of
-    other tool output; with `shown`, that share as a script prints them (training only: the test keeps its shapes)."""
+    other tool output; with `shown`, that share as a script prints them, and with `ocr`, as an OCR tool does
+    (training only: the test keeps its shapes)."""
     out = []
     names = sorted(families)
     for i in range(n):
         fam = names[i % len(names)]
         text = fill(rng.choice(families[fam]), rng)
         shape = rng.random()
-        if shown and rng.random() < shown:
+        if ocr and rng.random() < ocr:
+            text = ocr_printed(text, rng)
+        elif shown and rng.random() < shown:
             text = printed(text, rng)
         elif shape < 0.2:
             text = numbered(text)
