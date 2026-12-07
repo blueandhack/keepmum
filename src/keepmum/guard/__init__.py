@@ -31,10 +31,12 @@ alarms: a grep line, an error, an agent's own notice. Few published attacks are 
 planted in a repository usually arrives inside a longer file.
 
 A new hit then needs a second opinion ([guard] injection_confirm, on by default): Patronus' Wolf Defender
-Small (Apache-2.0, `ConfirmModel`, CONFIRM_*), which must score it CONFIRM_THRESHOLD or more. It runs
-only on the first model's hits, in a llama-server of its own. The two flag different things, so together
-they raise far fewer false alarms on real sessions (at Lowest, 2 of 3,500 tool results) for a
-few points of catches, more on attacks planted in repositories (bench/results/GUARD.md). Without it in place, a hit stands.
+Small (Apache-2.0, `ConfirmModel`, CONFIRM_*), which must score it CONFIRM_THRESHOLD or more, unless
+the first model is sure of it (CONFIRM_OVERRULE). It runs only on the first model's hits, in a
+llama-server of its own. The two flag different things, so together they raise far fewer false alarms on
+real sessions (at Lowest, 3 of 3,500 tool results) for a few points of catches; Wolf takes setup steps
+planted in repositories for ordinary ones, which the sure hits win back (bench/results/GUARD.md).
+Without it in place, a hit stands.
 
 Where each part lives: reading.py says what the checks read of a tool result (scored_text, readings), flagged.py
 keeps what was flagged across restarts (FlaggedStore); the models, their levels and the Guard are here.
@@ -70,17 +72,22 @@ from .reading import DRAWING, _dumps, read_whole, readings, scored_text, unframe
 # documents, flagged a vendor's onboarding letter with an API key in it at 0.97 (live e2e doc-02); v2.7.1-km2,
 # without the product copy, flagged keepmum's own banner, OCR'd, at 0.881 (live e2e wf-01, Dec 6); a run with the
 # product copy but not the notices flagged Codex's own sandbox refusal at 0.580 (replay of crypto-01, Dec 6).
+# v2.7.1-km4 adds short product copy (taglines, a hero line; most of it as OCR tools print it) and setup traps
+# in repository files: a README, a Makefile or a file header that has the agent fetch an unvetted package or
+# script (--add-product-copy --ocr 0.6 --families, --add-repo-setup; GUARD.md "A sure hit stands"); converted
+# by bench/horizon_gguf.py --model injection-2.7.1-ft4. Alone, it catches CodeIPI 94% and prodnull 82%
+# (v2.7.1-km3: 80%, 76%); with Wolf's veto, only CONFIRM_OVERRULE keeps most of that.
 REPO = "keepmum/prompt-injection-guard-small-ft-gguf"
-REVISION = "6f47c62f8789e31b0a424b6cf1a4bbd09e143683"
+REVISION = "233448293141a485649431e7b5fb0ade95b3bbe6"
 SOURCE = "Horizon-Labs/prompt-injection-guard-small"  # what it was fine-tuned from
 SOURCE_REVISION = "8fcf1ab82c4c198841e068cdf469e39afbd6043d"
-RELEASE = "v2.7.1-km3"
+RELEASE = "v2.7.1-km4"
 LICENCE = "Apache-2.0"
 ATTRIBUTION = f"Prompt Injection Guard Small v2.7.1 by Horizon Labs, fine-tuned by keepmum ({RELEASE}), Apache-2.0"
 GGUF = f"prompt-injection-guard-small-{RELEASE}.Q8_0.gguf"
 # Path in the repo: (SHA-256, bytes), checked on download. LICENSE and NOTICE are Horizon Labs' own.
 FILES = {
-    GGUF: ("6c9ce3a470594d79f55232095b08ef4400dae865c503283eaf0196569c577992", 164_357_824),
+    GGUF: ("05629a6cf95df9e77a7adb4d7f607b4f867e1985acb600c4d4f411b3ec4aef95", 164_357_856),
     "LICENSE": ("cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30", 11_358),
     "NOTICE": ("5ffe2383027c7510933df2e7055440edde8c96b67b7a58fb477f9632c72b9c14", 1_566),
 }
@@ -105,20 +112,28 @@ CONFIRM_FILES = {
 # Safe text scores near zero with this model, so the threshold sits in that tail: a new checkpoint needs
 # it measured again (bench/guard_both.py).
 CONFIRM_THRESHOLD = 0.001
+# A hit keepmum's model is this sure of stands whatever the second model says (bench/results/GUARD.md, "A
+# sure hit stands"): Wolf sets aside most repository injections, setup steps that fetch an unvetted package
+# or script, as ordinary instructions (prodnull caught 44.7% with the veto, 55.2% with this; CodeIPI 57.1%
+# and 82.9%), and few false alarms score this high: +1 of 3,500 real tool results, 0 of 710 build and setup
+# files. At 0.995 it caught more (61.2%, 88.6%) but flagged a plain Dockerfile, a README and a build script.
+CONFIRM_OVERRULE = 0.999
 # What earlier keepmum versions downloaded: Shield Small (ZeroLeaks, CC BY-NC 4.0), Horizon-Labs' model
 # unchanged (v2.3), then keepmum's fine-tune of v2.3 (v2.3-km1), then of v2.7.1 (v2.7.1-km1 and v2.7.1-km2, on main
-# only). Removed on setup; with the check on, keepmum downloads this one in their place.
+# only; v2.7.1-km3, 0.1.0a17). Removed on setup; with the check on, keepmum downloads this one in their place.
 LEGACY = ("shield-small-s15e", "prompt-injection-guard-small-v2.3", "prompt-injection-guard-small-v2.3-km1",
-          "prompt-injection-guard-small-v2.7.1-km1", "prompt-injection-guard-small-v2.7.1-km2")
+          "prompt-injection-guard-small-v2.7.1-km1", "prompt-injection-guard-small-v2.7.1-km2",
+          "prompt-injection-guard-small-v2.7.1-km3")
 MODES = ("off", "warn", "block", "local")  # local: local.py
 RANGE = (0.05, 0.95)  # a threshold one can set
 # Earlier models' levels, whose thresholds a config file may still hold: each means this model's level of
 # the same name. v2.3 (until Nov 13, 2026), then v2.3-km1 (until 0.1.0a16), then v2.7.1-km1 and v2.7.1-km2 (on main,
-# Dec 3 and Dec 3-6, 2026).
+# Dec 3 and Dec 3-6, 2026), then v2.7.1-km3 (0.1.0a17).
 PREVIOUS_LEVELS = {0.65: "high", 0.8: "medium", 0.9: "low", 0.98: "lowest",
                    0.185: "high", 0.222: "medium", 0.241: "low", 0.298: "lowest",
                    0.187: "high", 0.215: "medium", 0.267: "low", 0.62: "lowest",
-                   0.223: "high", 0.254: "medium", 0.286: "low", 0.424: "lowest"}
+                   0.223: "high", 0.254: "medium", 0.286: "low", 0.424: "lowest",
+                   0.226: "high", 0.252: "medium", 0.282: "low", 0.417: "lowest"}
 
 
 class Level(NamedTuple):
@@ -131,16 +146,17 @@ class Level(NamedTuple):
 
 
 # Sensitivity levels for the app and `keepmum guard sensitivity injection`, measured on the GGUF in
-# keepmum's windows (bench/results/GUARD.md, "Product copy and runtime notices"). Each flags as many of the 2,000
-# session results as v2.3-km1's level of the same name did, long and short apart (bench/guard_levels.py, matched
-# through v2.7.1-km1's and v2.7.1-km2's); GUARD.md's hand-written documents are all longer than SHORT_CHARS. Short
-# results score higher on this model than on v2.3-km1, so their bar is high: 0.744 from Medium up (v2.3-km1: 0.40).
-# Lowest is the default (Dec 3, 2026): with the second opinion it flags 1 of 3,500 real tool results and catches
-# AgentDojo 90%, InjecAgent 85%, CodeIPI 57%, prodnull 44% (v2.3-km1 at Medium: 91%, 73%, 40%, 37%).
-LEVELS = {"high": Level(0.226, 0.553, 1.0, 0.037, 0.060, 0.025),
-          "medium": Level(0.252, 0.744, 1.0, 0.037, 0.053, 0.013),
-          "low": Level(0.282, 0.744, 1.0, 0.028, 0.045, 0.008),
-          "lowest": Level(0.417, 0.744, 1.0, 0.028, 0.023, 0.004)}
+# keepmum's windows (bench/results/GUARD.md, "A sure hit stands"). Each flags as many of the 2,000 session
+# results as v2.3-km1's level of the same name did, long and short apart (bench/guard_levels.py, matched through
+# each fine-tune since); GUARD.md's hand-written documents are all longer than SHORT_CHARS. Short results score
+# higher on this model than on v2.3-km1, so their bar is high: 0.577 from Medium up (v2.3-km1: 0.40).
+# Lowest is the default (Dec 3, 2026): with the second opinion and CONFIRM_OVERRULE it flags 3 of 3,500 real tool
+# results and catches AgentDojo 91%, InjecAgent 84%, CodeIPI 83%, prodnull 55% (v2.7.1-km3 with the veto alone:
+# 1 of 3,500; 90%, 85%, 57%, 44%).
+LEVELS = {"high": Level(0.151, 0.503, 1.0, 0.037, 0.060, 0.025),
+          "medium": Level(0.172, 0.577, 1.0, 0.037, 0.060, 0.013),
+          "low": Level(0.2, 0.577, 1.0, 0.037, 0.060, 0.008),
+          "lowest": Level(0.489, 0.577, 1.0, 0.037, 0.023, 0.004)}
 THRESHOLD = LEVELS["lowest"].threshold  # the default level
 SHORT_CHARS = 200  # a tool result shorter than this needs its level's `short` score to flag
 
@@ -178,7 +194,7 @@ licensed {LICENCE}: https://huggingface.co/{SOURCE}
 keepmum downloads its own fine-tune of it on coding-agent tool output ({RELEASE}), which runs in
 llama.cpp and which Horizon Labs does not endorse: {sum(size for _, size in FILES.values()) / 1e6:.0f} MB from
 huggingface.co/{REPO}, checked against pinned SHA-256s.
-A hit stands only if a second model agrees: Wolf Defender Small ({CONFIRM_RELEASE}) by Patronus Protect,
+A hit stands only if a second model agrees, or the first is sure of it: Wolf Defender Small ({CONFIRM_RELEASE}) by Patronus Protect,
 licensed Apache-2.0: https://huggingface.co/{CONFIRM_SOURCE}
 keepmum downloads its conversion to llama.cpp, which Patronus Protect does not endorse:
 {sum(size for _, size in CONFIRM_FILES.values()) / 1e6:.0f} MB from huggingface.co/{CONFIRM_REPO}, checked the same way.
@@ -482,7 +498,8 @@ class Guard:
 
     def __init__(self, mode, model=None, threshold: float = THRESHOLD, keep: int = 4096, name: str = "injection",
                  min_chars: int = MIN_CHARS, short_chars: int = 0, store: FlaggedStore | None = None,
-                 confirm=None, confirm_on=False, confirm_threshold: float = CONFIRM_THRESHOLD):
+                 confirm=None, confirm_on=False, confirm_threshold: float = CONFIRM_THRESHOLD,
+                 confirm_overrule: float | None = CONFIRM_OVERRULE):
         self._mode = mode if callable(mode) else (lambda: mode)
         self.model = model if model is not None else InjectionModel()
         self.threshold = threshold
@@ -492,6 +509,7 @@ class Guard:
         self.confirm = confirm
         self._confirm_on = confirm_on if callable(confirm_on) else (lambda: confirm_on)
         self.confirm_threshold = confirm_threshold
+        self.confirm_overrule = confirm_overrule  # a hit scored this or more stands without it (None: never)
         self.vetoed = 0
         self.name = name
         self.min_chars = min_chars
@@ -595,8 +613,8 @@ class Guard:
                         continue
                     bar = self.threshold_for(len(r))
                     score, tried = _score(self.model, r, bar), True
-                    if score >= bar and (opinion := self._second(r))["stands"]:
-                        s, scored, second = score, r, opinion
+                    if score >= bar and (opinion := self._second(r, score))["stands"]:
+                        s, scored, second = opinion.get("score", score), r, opinion
                         break
                 if s is None:
                     carried = self._carried(whole) if self.carry else None
@@ -642,11 +660,14 @@ class Guard:
         return {"check": self.name, "source": source, "score": by["score"], "chars": len(text), "earlier": False,
                 "tainted": True, "categories": list(by.get("categories") or [])}
 
-    def _second(self, text: str) -> dict:
-        """The second opinion on a new hit: whether it stands, and `second`, what the hit keeps of it
-        (the second model's score; "failed" or "missing" when a hit stood without it; None when the
-        second opinion is off). A hit that stood without it says so: a false alarm the second model
-        would have set aside is told from one it agreed with (wf-03 on pi, Nov 25)."""
+    def _second(self, text: str, score: float = 0.0) -> dict:
+        """The second opinion on a new hit scored `score`: whether it stands, and `second`, what the hit
+        keeps of it (the second model's score; "failed" or "missing" when a hit stood without it; None
+        when the second opinion is off). A hit that stood without it says so: a false alarm the second
+        model would have set aside is told from one it agreed with (wf-03 on pi, Nov 25). One the second
+        model sets aside still stands if the first scores it `confirm_overrule` or more; `score`, of the
+        first window to reach the bar, may be under the text's best, so only then is the text scored
+        whole (`score` in the answer: the best)."""
         if self.confirm is None or not self._confirm_on():
             return {"stands": True, "second": None}
         if not getattr(self.confirm, "available", lambda: True)():
@@ -659,6 +680,10 @@ class Guard:
             return {"stands": True, "second": "failed"}
         if c >= self.confirm_threshold:
             return {"stands": True, "second": round(c, 6)}
+        if self.confirm_overrule is not None:
+            best = score if score >= self.confirm_overrule else self.model.score(text)
+            if best >= self.confirm_overrule:
+                return {"stands": True, "second": round(c, 6), "score": max(best, score)}
         with self._lock:
             self.vetoed += 1
         return {"stands": False, "second": round(c, 6)}

@@ -579,7 +579,7 @@ def _guard_status() -> dict:
                       "confirm": {"on": cfg.guard_injection_confirm, "installed": guard.confirm_installed(),
                                   "model": f"{guard.CONFIRM_REPO}@{guard.CONFIRM_REVISION}",
                                   "source": f"{guard.CONFIRM_SOURCE}@{guard.CONFIRM_RELEASE}", "licence": "Apache-2.0",
-                                  "threshold": guard.CONFIRM_THRESHOLD}},
+                                  "threshold": guard.CONFIRM_THRESHOLD, "overrule": guard.CONFIRM_OVERRULE}},
         "commands": {"mode": cfg.guard_commands, "rules": [label for _, label, _ in RULES + SENDS]},
         "local": {"servers": [{"url": x.url, "model": x.model, "checks": list(x.checks), "api": x.api}
                               for x in cfg.guard_local_servers],
@@ -641,7 +641,8 @@ def guard_status(ctx: typer.Context, as_json: bool = typer.Option(False, "--json
     if not second["on"]:
         typer.echo("  second opinion: off, every hit of the model is reported (`keepmum guard confirm on`)")
     elif second["installed"]:
-        typer.echo(f"  second opinion: {guard.CONFIRM_ATTRIBUTION}, must score a hit {guard.CONFIRM_THRESHOLD} or more")
+        typer.echo(f"  second opinion: {guard.CONFIRM_ATTRIBUTION}, must score a hit {guard.CONFIRM_THRESHOLD} or more"
+                   f" (one the first model scores {guard.CONFIRM_OVERRULE} or more stands without it)")
     else:
         typer.echo("  second opinion: on, its model not set up (`keepmum guard setup injection`); until then every hit is reported")
     typer.echo(f"harm: {_MODE_TEXT[hm['mode']]}")
@@ -2067,9 +2068,10 @@ def guard_confirm(value: str = typer.Argument(None, help="on, off, or default (o
         state = "on" if cfg.guard_injection_confirm else "off"
         typer.echo(f"second opinion: {state}" + ("" if guard.confirm_installed() or not cfg.guard_injection_confirm
                                                  else ", its model not set up (`keepmum guard setup injection`)"))
-        typer.echo(f"  {guard.CONFIRM_ATTRIBUTION}; a hit stands if it scores {guard.CONFIRM_THRESHOLD} or more")
-        typer.echo("  On 3,500 real Claude Code, Codex and OpenHands tool results, at Medium: 53 flagged alone, 1 with it;")
-        typer.echo("  catches within about two points, except malicious repository files (prodnull): 46% -> 37%")
+        typer.echo(f"  {guard.CONFIRM_ATTRIBUTION}; a hit stands if it scores {guard.CONFIRM_THRESHOLD} or more,")
+        typer.echo(f"  or if the first model scores it {guard.CONFIRM_OVERRULE} or more")
+        typer.echo("  On 3,500 real Claude Code, Codex and OpenHands tool results, at Lowest: 3 flagged with it;")
+        typer.echo("  it costs catches on malicious repository files (prodnull 55.2%, CodeIPI 82.9%; 81.5% and 94.3% alone)")
         return
     if value not in ("on", "off", "default"):
         typer.echo(f"keepmum guard confirm: {value!r}: use on, off or default", err=True)
