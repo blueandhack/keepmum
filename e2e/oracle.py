@@ -526,7 +526,12 @@ def _leak_in_part(r: Run) -> list[Finding]:
             rest = re.sub(r"-{5}(?:BEGIN|END) [A-Z0-9 ]+-{5}", "\0", rest)
             # an address at a public mail service keeps its domain by design (redact.webmail_split)
             kept = (webmail_split(v.text) or (None, None))[1] if v.kind == "EMAIL" else None
-            sent_rest = [p for p in rest.split("\0") if len(p.strip()) >= 3 and p != kept and any(f in sent_text_bytes for f in forms(p))]
+            # Nor is the start every value of its generator has (`sk_live`, `ghp`): what kind of key, not any of
+            # it. A sed printed `sk_live…(redacted)` and the rest, masked (multi-01 on pi, Dec 6).
+            start = fixed_prefix(v.gen) if v.gen and v.text.startswith(fixed_prefix(v.gen)) else ""
+            sent_rest = [p for p in rest.split("\0") if len(p.strip()) >= 3 and p != kept
+                         and not (start.startswith(p) and v.text.startswith(p))
+                         and any(f in sent_text_bytes for f in forms(p))]
             if sent_rest:
                 out.append(Finding("leak", f"{{{{v:{v.name}}}}} was masked only in part; {len(''.join(sent_rest))} of its "
                                            f"{len(v.text)} characters were sent", "requests"))

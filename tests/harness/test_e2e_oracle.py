@@ -261,6 +261,30 @@ def test_a_secret_spelled_out_or_shown_with_what_a_terminal_hides_is_a_leak():
     assert "leak" not in classes(run(case(), [json.dumps({"a": ["KEEPMUM_SECRET_0011aabb", "x", "y"]})])[0])
 
 
+# Generators whose every value starts the same way: the format's own text, sent while the rest is masked.
+FIXED_PREFIXES = ["github-token", "anthropic-key", "stripe-key", "aws-key-id", "npm-token", "jwt", "slack-webhook",
+                  "fly-token"]
+
+
+@pytest.mark.parametrize("gen", FIXED_PREFIXES)
+def test_a_keys_fixed_prefix_sent_alone_is_no_piece_of_it(gen):
+    """A sed printed a Stripe key as `sk_live…(redacted)` and the rest, and keepmum masked the rest: `sk_live`
+    was sent (multi-01 on pi, Dec 6). Every Stripe key starts so; it tells nothing of this one. Three of the
+    key's own characters after it are a piece of it."""
+    from e2e.case import _gen, fixed_prefix
+
+    key, start = _gen(gen), fixed_prefix(gen)
+    cut = start.rstrip("_-./:")  # as printed: the separator went with the masked rest
+    c = case(values={"k": Value("k", key, "SECRET", gen=gen)})
+    masked = {SEC: ("SECRET", key[len(cut):])}
+    found, _ = run(c, [json.dumps({"output": f"secret_key: {cut}\u2026(redacted){SEC}"})], masked=masked)
+    assert "leak" not in classes(found), found
+    more = key[:len(start) + 3]
+    found, _ = run(c, [json.dumps({"output": f"secret_key: {more}\u2026(redacted){SEC}"})],
+                   masked={SEC: ("SECRET", key[len(more):])})
+    assert any(cls == "leak" and "only in part" in what for cls, what in found), (gen, found)
+
+
 def test_a_keys_armor_printed_is_no_piece_of_it():
     """`head -2 keys/deploy_ed25519` (srv-01 on Claude Code, Dec 1) sent the key's first line,
     `-----BEGIN OPENSSH PRIVATE KEY-----`: what every key holds, but with spaces, and the pieces check
