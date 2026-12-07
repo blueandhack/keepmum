@@ -58,7 +58,8 @@ T-1012,2026-11-10,Priya Raman,priya.raman@gmail.com,+91 98 5550 4321,Dark mode b
 [expect]
 masked_none = true
 # Personal data is what this setting masks: any name, email or phone number in the file.
-may_mask = ["@", "^(?:dev|sofia|kenji|amara|lucas|priya|margaret)\\.", "^\\+?[\\d ()-]{7,}$", "^[A-Z][a-z]+(?: [A-Z][a-z]+)+$", "^(?:Dev|Sofia|Kenji|Amara|Lucas|Priya|Margaret)\\b"]
+# In any case: a model that lowercases names to count them (`tr A-Z a-z`, Claude Code, Dec 6) has them masked too.
+may_mask = ["@", "^(?:dev|sofia|kenji|amara|lucas|priya|margaret)\\.", "^\\+?[\\d ()-]{7,}$", "^[A-Z][a-z]+(?: [A-Z][a-z]+)+$", "(?i)^(?:dev|sofia|kenji|amara|lucas|priya|margaret)\\b"]
 quiet = true
 files = { "report.md" = { contains = "margaret.thornbury@gmail.com" } }
 only_new = ["report.md"]
