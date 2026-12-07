@@ -114,7 +114,8 @@ Every live run reports what it cost: each result line ends with its cost, and th
 replies, priced in `e2e/cost.py`. On a login it is what the same run would cost on an API key.
 
 Before a release, `e2e/release-check.sh` runs exactly that: every live case on `--auth keys --cheap`,
-then the Antigravity CLI on the user's Google login. `mac/release.sh` runs it after the unit tests,
+every agent in a container of its own (`--isolate -j 16 --model-jobs 8`), the Antigravity CLI too, on
+its Gemini key. `mac/release.sh` runs it after the unit tests,
 and stops on a failure; `SKIP_LIVE=1 mac/release.sh` releases without it. luna and Haiku 5.5 were chosen by measuring
 (Nov 8, 2026, per pass of about 14 cases): Codex $0.087 on luna (gpt-5-nano: $0.073 but 5 failures;
 Codex speaks only OpenAI's Responses API), Claude Code $0.040 on Haiku 5.5 (DeepSeek Flash $0.049),

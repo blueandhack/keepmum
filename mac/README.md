@@ -86,9 +86,10 @@ A release is a notarized `Keepmum-<version>.dmg` on the repository's GitHub Rele
    ```
    Builds with `mac/sparkle-public-key` have an updater; builds without it (or with `SPARKLE_PUBLIC_KEY` empty) have none.
 
-**Each release** runs the unit tests, then the live e2e suite (`e2e/release-check.sh`: Codex,
-opencode and pi on gpt-6-luna and Claude Code on Claude Haiku 5.5, on API keys from 1Password, about
-$0.15; the Antigravity CLI on your Google login). A failure in either stops it. `SKIP_LIVE=1`
+**Each release** runs the unit tests, then the live e2e suite (`e2e/release-check.sh`: every
+agent in a Docker container of its own, up to 16 at once, on API keys from 1Password: Codex, opencode
+and pi on gpt-6-luna, Claude Code on Claude Haiku 5.5, the Antigravity CLI on Gemini 3.8 Flash; about
+$0.70 a pass). Docker must be running. A failure in either stops it. `SKIP_LIVE=1`
 releases without the live run, when the keys are not at hand or a fix cannot wait; it says so. Before
 either, it checks that keepmum.app's counting Worker is deployed with the last change to `worker/`
 (`.github/workflows/worker.yml` deploys it from `main`; `SKIP_WORKER=1` skips the check).
