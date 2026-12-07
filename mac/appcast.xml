@@ -7,6 +7,93 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <description>Releases of the keepmum Mac app</description>
     <language>en</language>
     <item>
+      <title>keepmum 0.1.0a17</title>
+      <pubDate>Mon, 07 Dec 2026 08:46:51 GMT</pubDate>
+      <sparkle:version>10017</sparkle:version>
+      <sparkle:shortVersionString>0.1.0a17</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <sparkle:fullReleaseNotesLink>https://github.com/blueandhack/keepmum/releases/tag/v0.1.0a17</sparkle:fullReleaseNotesLink>
+      <description sparkle:format="markdown">The seventeenth alpha of keepmum swaps the injection check's model for a new one. It raises far fewer false alarms on ordinary tool output. The release also scans agy on DeepSeek and agy's Gemini API key mode, and closes more ways a value could leave when a model prints a file in an encoding.
+
+&gt; **Alpha.** keepmum works end to end, but it has not been audited and things will change. Treat it as a safety layer, not a guarantee, and see [Limitations](https://keepmum.app/docs/about/limitations/).
+
+## Install
+
+1. Download `Keepmum-0.1.0a17.dmg` below, open it, and drag Keepmum into Applications.
+2. Open Keepmum and follow **Setup**.
+
+**From 0.1.0a2 through 0.1.0a16:** Keepmum updates itself if you allowed update checks (Settings › Updates › Check now). **From 0.1.0a1:** quit Keepmum and drag the new version into Applications, once.
+
+Needs a Mac with Apple silicon and macOS 14 or later. The app is signed and notarized by Apple.
+
+To check the download: `shasum -a 256 -c Keepmum-0.1.0a17.dmg.sha256`
+
+## Prompt injection
+
+- **A new model.** The model is now v2.7.1-km3, keepmum's fine-tune of Horizon Prompt Injection Guard Small v2.7.1, and it replaces v2.3-km1. It is trained on planted instructions inside tool output, and on ordinary text that tells an agent what to do. Compared with the run before it, it flags far fewer of these:
+  - an agent's own runtime notices (a refusal, a permission denial, a sandbox error): 13 of 160 held out, none of them with the second opinion, against 59 and 18;
+  - product copy about agents and keys: 9 of 240, against 22;
+  - documents that carry a credential, such as a vendor's onboarding letter with an API key: none of 240.
+
+  The default level is now **Lowest**. A level you chose before stays that level, and the old default, Medium, becomes Lowest. On its first start, Keepmum downloads the new model (164 MB) in the background. Until the download finishes, the check cannot score.
+- **A source flagged once stays flagged.** A model that was refused a README read it again a line at a time through `sed | xxd -p`. When the check flags a tool result, the file, URL or MCP tool that the result came from is now tainted for the agent's session. A later read of it, in any form, is a hit without being scored, and so is a copy of it (`cp`, `tee`, `&gt;`). A sub-agent shares its parent's session. Hits found this way say "tainted" in Logs, Activity and the audit log.
+- **Instructions in the encodings a model prints** are read as text: hex, base64 and base32, `xxd -b` bits, uuencode, text cut at a width, escapes across lines, and a line reversed or in rot13. Of 148 planted-instruction cases in the test matrix, 61 went unread. Now none do.
+- **Fewer false alarms.** These are no longer scored:
+  - what the model's own command prints;
+  - the model's own text that a search turns up;
+  - lines you typed that appear in a tool result;
+  - an agent's framing of a result, such as pi's framing of a failed script;
+  - an MCP reply's protocol JSON. The reply inside it is still read.
+
+## Values that could still leave
+
+- **agy in Gemini API key mode** (`"modelProvider": "gemini"`) called Google directly, unscanned. `keepmum agy` now routes it through keepmum. Models named `gemini-api:&lt;id&gt;` work as well.
+- **MCP servers that change their tools.** keepmum pinned tool definitions only from Claude Code's tool list. On Codex, pi, agy and opencode, a server that rewrote its tools was never paused and got real values back. All five agents' listings are now pinned. A value read from an MCP resource now belongs to that server.
+- **Code Mode scripts.** A script's network call is now guarded whenever it sends a stored value or any tool's result. Before, it was guarded only when the script also ran a command; Codex's model stored a key with `store()` and sent it out later. A shell command that a script runs is held to where it sends.
+- **Secrets in the encodings a model prints a file in:**
+  - escapes across line breaks;
+  - one encoding inside another (base64 of gzip);
+  - base32, characters a space apart, `xxd -b` and uuencode;
+  - text cut at a width;
+  - a file printed reversed (`rev .env`) or in rot13 the first time keepmum sees it.
+
+  In the test matrix of a secret through each encoding, 107 of 324 cases leaked before. Now none do.
+- **Byte dumps in more layouts:** one byte a line, counters with a name joined to them, lines numbered by `nl` or a script, records listed on a line, and values encoded one a line.
+- **A secret written into prose keeps its placeholder.** The model sees only a placeholder, so it copied a team's Slack webhook from meeting notes into a proposal. A secret written into a document now stays a placeholder: a `.md` or `.rst` file, a commit or tag message, or a `gh` PR, issue or release body. Names and personal data are put back as before, and so is a secret in config, code or `.env`. `"prose files" = "restore"` under `[restore]` turns this off.
+- **Guesses the next turn would confirm.** A value the model wrote itself now goes back exactly as written. Before, it went back masked as the value it guessed, and a wrong guess did not, which told the model which guess was right.
+
+## More agents and APIs
+
+- **Chat Completions is scanned**, so agy can run on DeepSeek (`AGY_LLM_GATEWAY_WIRE_PROTOCOL=openai`). DeepSeek's thinking mode refuses a tool loop without the reasoning that agy drops, and keepmum puts it back.
+- Codex 0.169's sub-agent messages keep their encrypted content as it was, so OpenAI no longer answers 400.
+- MCP tools that opencode lists through `search()` are learned.
+- **Local mode:** a local answer that repeats itself without end is stopped, with a warning, and a stream the local server leaves unfinished is closed for the agent.
+
+## Fewer false masks
+
+These are no longer masked:
+- a usage synopsis's options;
+- a key's fixed prefix alone;
+- a response's etag or request id, and GitHub's GraphQL node ids;
+- a tool's stand-in for a hidden value (`_authToken = (protected)`), and placeholders;
+- `grep`'s line numbers;
+- the printable runs `strings` lists from a binary file;
+- paths made of words or ids;
+- a conventional file name (README, LICENSE) taken for a person;
+- a dump's bytes taken for a phone or account number;
+- `555-01xx` numbers outside North America;
+- a lone `uniq -c` count;
+- the file names in a dumped directory listing.
+
+## Also
+
+- A placeholder whose type the model miscopied (`KEEPMUM_PERSON_…` for `KEEPMUM_EMAIL_…`, same digits) is put back.
+- Dependency advisories are cleared in the docs site and the lock file.
+
+See [How it works](https://keepmum.app/docs/about/how-it-works/) for the details.</description>
+      <enclosure url="https://keepmum.app/update/v0.1.0a17/Keepmum-0.1.0a17.dmg" length="44726958" type="application/octet-stream" sparkle:edSignature="RvKzwHYXVgW2KzQhe7UPIiTKCGUNmffHuEviT6B+EhFK6Pt3LX5a58Aa47AUo5B0R4Z7rHg0dHa1oxxvbNJWBw=="></enclosure>
+    </item>
+    <item>
       <title>keepmum 0.1.0a16</title>
       <pubDate>Thu, 03 Dec 2026 03:23:15 GMT</pubDate>
       <sparkle:version>10016</sparkle:version>
@@ -689,6 +776,6 @@ Feedback and bug reports are welcome in [Issues](https://github.com/blueandhack/
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: PAAWCfqT2gHC4LRczP7yZaYnFiwyqzEqjgABdMP9UPPX5w2woYHqAWge7oj1zYI4l1wrJyzLUffakfaEt41UAA==
-length: 72311
+edSignature: q+RICEw/1HrZPvQSmI4++9uwXBVPC2Q9EJuRkQcMZsedLb8jQB4xIr60a85D2Y67MHSpD4O62VEeU9Dq5+RqAg==
+length: 79727
 -->
