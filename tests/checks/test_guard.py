@@ -1175,7 +1175,9 @@ def test_a_raised_threshold_flags_less_and_drops_what_it_no_longer_would():
 
 
 def test_short_results_need_a_higher_score():
-    low = guard.LEVELS["low"]  # short results need a higher score (0.939 at Medium, Low and Lowest; High 0.804)
+    low, high = guard.LEVELS["low"], guard.LEVELS["high"]  # short results need a higher score; High's short bar is lower
+    between = f"score {round((high.short + low.short) / 2, 3)} "  # over High's short bar, under Low's
+    assert high.short < float(between.split()[1]) < low.short
     g = guard.Guard("block", Scores(), threshold=low.threshold, name="injection", short_chars=guard.SHORT_CHARS)
     short, long = "short, score 0.3 " + "x" * 40, "long, score 0.3 " + "x" * 200
     assert len(short) < guard.SHORT_CHARS <= len(long) and low.threshold < 0.3 < low.short
@@ -1183,9 +1185,9 @@ def test_short_results_need_a_higher_score():
     assert g.check([("Grep", "short, score 0.95 " + "x" * 40, True)])[0]["source"] == "Grep"
     g.threshold = 0.1  # below High: High's short bar
     assert guard.short_threshold(0.1) == guard.LEVELS["high"].short
-    assert g.check([("Bash", "again, score 0.85 " + "x" * 40, True)])[0]["chars"] < guard.SHORT_CHARS
+    assert g.check([("Bash", "again, " + between + "x" * 40, True)])[0]["chars"] < guard.SHORT_CHARS
     g.threshold = low.threshold  # flagged earlier at High's bar, but not at Low's short bar
-    assert [h["source"] for h in g.check([("Bash", "again, score 0.85 " + "x" * 40, False)])] == []
+    assert [h["source"] for h in g.check([("Bash", "again, " + between + "x" * 40, False)])] == []
     assert guard.Guard("block", Scores(), threshold=low.threshold, name="harm").check([("Bash", short, True)])  # one bar
 
 
@@ -1215,6 +1217,28 @@ def test_an_earlier_models_threshold_becomes_its_level_on_this_one():
         [guard.LEVELS[k].threshold for k in ("high", "low", "lowest")]
 
 
+def test_the_configs_default_threshold_is_the_models(tmp_path):
+    """config.py keeps its own copy of guard.THRESHOLD. Left at v2.7.1-km2's 0.424 when the model changed, every
+    config read it as km2's Lowest and wrote it back as km3's, so changing any other setting was audited as
+    lowering the injection check (Dec 6)."""
+    from keepmum.audit import config_changes, config_state
+    from keepmum.config import Config, load
+
+    assert Config().guard_injection_threshold == guard.THRESHOLD
+    path = tmp_path / "config.toml"
+    path.write_text("[audit]\nkeep_days = 365\n")
+    assert [c["setting"] for c in config_changes(config_state(Config()), config_state(load(path)))] == ["audit.keep_days"]
+
+
+@pytest.mark.parametrize("old,level", [(0.223, "high"), (0.254, "medium"), (0.286, "low"), (0.424, "lowest")])
+def test_a_threshold_set_for_v271_km2_means_the_same_level(tmp_path, old, level):
+    from keepmum.config import load
+
+    path = tmp_path / "config.toml"
+    path.write_text(f"[guard]\ninjection_threshold = {old}\n")
+    assert load(path).guard_injection_threshold == guard.LEVELS[level].threshold
+
+
 def test_the_threshold_is_read_checked_written_and_audited(tmp_path, monkeypatch):
     from typer.testing import CliRunner
 
@@ -1236,7 +1260,8 @@ def test_the_threshold_is_read_checked_written_and_audited(tmp_path, monkeypatch
     path.write_text("")
     cli = CliRunner()
     assert cli.invoke(app, ["guard", "sensitivity", "injection", "low"]).exit_code == 0
-    assert load(path).guard_injection_threshold == 0.286 and "injection_threshold = 0.286" in path.read_text()
+    low = guard.LEVELS["low"].threshold
+    assert load(path).guard_injection_threshold == low and f"injection_threshold = {low}" in path.read_text()
     assert cli.invoke(app, ["guard", "sensitivity", "injection", "0.275"]).exit_code == 0
     assert load(path).guard_injection_threshold == 0.275
     assert cli.invoke(app, ["guard", "sensitivity", "injection", "default"]).exit_code == 0
@@ -1244,7 +1269,8 @@ def test_the_threshold_is_read_checked_written_and_audited(tmp_path, monkeypatch
     for bad in (["injection", "0.02"], ["injection", "0.97"], ["injection", "loud"], ["harm", "0.9"]):
         assert cli.invoke(app, ["guard", "sensitivity", *bad]).exit_code == 2, bad
     shown = cli.invoke(app, ["guard", "sensitivity", "injection"]).stdout
-    assert "0.424 (lowest), 0.863 under 200 characters" in shown and "medium" in shown
+    lowest = guard.LEVELS["lowest"]
+    assert f"{lowest.threshold} (lowest), {lowest.short} under 200 characters" in shown and "medium" in shown
     up, down = config_changes({"injection_threshold": 0.65}, {"injection_threshold": 0.9}), \
         config_changes({"injection_threshold": 0.9}, {"injection_threshold": 0.8})
     assert up[0]["weakens"] is True and down[0]["weakens"] is False

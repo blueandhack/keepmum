@@ -167,7 +167,7 @@ class Config:
     log_keep_days: int = 30
     audit_keep_days: int = 90
     guard_injection: str = "off"
-    guard_injection_threshold: float = 0.424  # guard.THRESHOLD (Lowest)
+    guard_injection_threshold: float = 0.417  # guard.THRESHOLD (Lowest): kept equal by a test (test_guard.py)
     guard_injection_confirm: bool = True  # a second model must agree with a hit (guard.ConfirmModel)
     guard_harm: str = "off"
     guard_harm_sensitivity: str = "medium"

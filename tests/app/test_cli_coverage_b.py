@@ -11,6 +11,7 @@ from typer.testing import CliRunner
 from keepmum import cli as climod
 from keepmum.cli import app
 from keepmum.config import load
+from keepmum.guard import THRESHOLD
 from keepmum.local import read_skill, skills_dir
 
 
@@ -210,7 +211,7 @@ def test_sensitivity_says_when_it_cannot_write_the_setting(home, no_writes):
     r = run("guard", "sensitivity", "injection", "0.3")
     assert r.exit_code == 1 and "keepmum guard sensitivity: disk full" in r.stderr
     cfg = load(home)
-    assert cfg.guard_harm_sensitivity == "medium" and cfg.guard_injection_threshold == 0.424
+    assert cfg.guard_harm_sensitivity == "medium" and cfg.guard_injection_threshold == THRESHOLD
 
 
 def test_the_commands_check_needs_no_model_and_takes_no_local_mode(home):
