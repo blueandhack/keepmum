@@ -59,7 +59,27 @@ def _past_escape_letters(text: str, a: int, b: int) -> int:
     return a
 
 
+# A markup tag, or what a span left of one at its edge (`</cwd`, `shell>`): no part of a secret. The model ran a span
+# from a folder's name into Codex's `</cwd>` (`Thornbury/project</cwd`), so the path of words was not read as one
+# (fn-05 on Codex, Dec 6).
+_TAG = re.compile(r"</?[A-Za-z][\w:.-]*/?>|</[A-Za-z][\w:.-]*$|^[A-Za-z][\w:.-]*>(?=\S)")
+
+
 def _pieces(text: str, start: int, end: int) -> list[tuple[int, int]]:
+    """The pieces of a model span, each without markup (_TAG)."""
+    out = []
+    for a, b in _split_pieces(text, start, end):
+        at = a
+        for m in _TAG.finditer(text[a:b]):
+            if m.start() > at - a:
+                out.append((at, a + m.start()))
+            at = a + m.end()
+        if at < b:
+            out.append((at, b))
+    return out
+
+
+def _split_pieces(text: str, start: int, end: int) -> list[tuple[int, int]]:
     """The pieces of a model span: split at whitespace, and at commas where the piece is a row of
     fields (two or more commas, or a comma after an id)."""
     out = []
@@ -520,7 +540,9 @@ class Pipeline:
             pieces = [p for p in value.split("/") if p]
             # Or of words alone, a capital at most at a word's start: a folder named after a person, `Margaret
             # Thornbury/project/.codex`, the surname on (fn-05 on Codex, Dec 6).
-            words = len(pieces) > 1 and all(_WORD_PIECE.fullmatch(p) for p in pieces)
+            # A piece cut short to its dot (`Thornbury/project/.` of `/.git`, the model stopped there) is no piece.
+            named = [p for p in pieces if p.strip(".")]
+            words = len(named) > 1 and all(_WORD_PIECE.fullmatch(p) for p in named)
             if words or (len(pieces) > 1 and all(_IDENTIFIER.fullmatch(p) or _PLAIN_PIECE.fullmatch(p) for p in pieces)
                          and any(_IDENTIFIER.fullmatch(p) and len(p.strip("-")) >= 16 for p in pieces)):
                 before = _LINE_BREAK.split(text[max(0, a - 40) : a])[-1]

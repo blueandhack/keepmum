@@ -18,6 +18,26 @@ SOURCE = "rules"
 # Checks that are not regex rules, by the name they report (rules:entropy) and their type.
 CHECKS = {"entropy": "SECRET", "luhn": "ACCOUNT", "iban": "ACCOUNT"}
 
+_BASE64_VALUE = re.compile(r"[A-Za-z0-9+/]{12,}={0,2}|[A-Za-z0-9_-]{12,}={0,2}")
+
+
+def _base64_text(value: str) -> tuple[str, ...]:
+    """value decoded from base64 (standard or URL-safe), when it is base64 of printable text; else nothing."""
+    if not _BASE64_VALUE.fullmatch(value):
+        return ()
+    import base64
+    import binascii
+
+    try:
+        raw = base64.b64decode(value.replace("-", "+").replace("_", "/") + "=" * (-len(value) % 4), validate=True)
+    except (binascii.Error, ValueError):
+        return ()
+    try:
+        text = raw.decode("ascii")
+    except UnicodeDecodeError:
+        return ()
+    return (text,) if text.isprintable() and len(text) >= 8 else ()
+
 
 @cache
 def builtin_rules() -> dict[str, str]:
@@ -782,7 +802,8 @@ def public_shape(text: str, start: int, end: int) -> bool:
             or in_labeled_digest(text, start, end) or in_hostname(text, start, end) or is_regex(value)
             or is_reference(value) or is_markup(value) or in_path_token(text, start, end) or is_dotfile(value)
             or is_time(value) or is_file_mode(value) or is_process_tag(value) or is_escaped_text(value) or is_pem_armor(value)
-            or in_ssh_public_key(text, start, end) or in_binary_noise(text, start, end) or in_binary_bytes(text, start, end)
+            or in_ssh_public_key(text, start, end) or in_binary_noise(text, start, end) or in_noise_list(text, start, end)
+            or in_binary_bytes(text, start, end)
             # A word: `contexts`, a YAML key; `HttpOnly` (cloud-01, debug-01). Not a token made of letters,
             # which has capitals all through it.
             or value.isalpha() and len(value) <= 16 and sum(c.isupper() for c in value) <= 2
@@ -857,6 +878,82 @@ def _shown(text: str) -> str:
 NOISE_MAX = 16  # a longer run of printable bytes is all but never chance (0.37 ** 17)
 NOISE_NEIGHBOURS = 10  # lines around the guess, at least, to judge them by
 GUTTER_MAX = 32  # a listing's gutter: an offset, a label, a line number (`string at 150536 `: wf-01 on pi, Dec 2)
+
+
+# The same runs printed as a list on one line: `print(re.findall(rb'[ -~]{6,}', data)[:30])` gave
+# `[b'N(--m)', b'z}3IDw', b'KmrO$s', …]`, and the model took a dozen of them for secrets, the injection check the
+# list for an instruction (wf-01 on pi over DeepSeek, Dec 6). Judged as the lines are: NOISE_NEIGHBOURS items or
+# more, most of them short and wordless, of a median length under 8.
+_LIST_ITEM = re.compile(r"""[bB]?(?:'((?:[^'\\\n]|\\.)*)'|"((?:[^"\\\n]|\\.)*)")""")
+_LIST_SEP = re.compile(r"[ \t]*,[ \t]*")
+
+
+def noise_lists(text: str, lo: int = 0, hi: int | None = None) -> list[tuple[int, int]]:
+    """(start, end) of each list of quoted runs starting in text[lo:hi] that is a binary file's printable bytes."""
+    hi = len(text) if hi is None else hi
+    out: list[tuple[int, int]] = []
+    i = text.find("[", lo, hi)
+    while i >= 0:
+        items, at, last = [], i + 1, i + 1
+        while (m := _LIST_ITEM.match(text, at)) is not None:
+            items.append(_AN_ESCAPE.sub("\0", m.group(1) if m.group(1) is not None else m.group(2)))
+            last = m.end()
+            if (sep := _LIST_SEP.match(text, last)) is None:
+                break
+            at = sep.end()
+        if len(items) >= NOISE_NEIGHBOURS and _noise_runs(items):
+            out.append((i, last + (text[last:last + 1] == "]")))
+            i = text.find("[", last, hi)
+        else:
+            i = text.find("[", i + 1, hi)
+    return out
+
+
+def _noise_runs(runs: list[str]) -> bool:
+    noise = [r for r in runs if len(r) <= NOISE_MAX and not _A_WORD.search(r)]
+    lengths = sorted(len(r) for r in runs)
+    return len(noise) >= 0.8 * len(runs) and lengths[len(lengths) // 2] < 8
+
+
+def in_noise_list(text: str, start: int, end: int) -> bool:
+    """text[start:end] lies in a list of a binary file's printable runs (noise_lists), as written or in JSON text
+    (once or twice escaped: `b\\"T'g3w\\"`)."""
+    lo, hi = max(0, start - 8000), min(len(text), end + 8000)
+    if "[" not in text[lo:start + 1]:
+        return False
+    window, at = text[lo:hi], list(range(lo, hi + 1))  # at[i]: where window[i] is in text
+    for depth in range(3):
+        a, b = _index(at, start), _index(at, end)
+        if any(x <= a and b <= y for x, y in noise_lists(window, 0, a + 1)):
+            return True
+        if "\\" not in window or depth == 2:
+            return False
+        window, at = _json_unescaped(window, at)
+    return False
+
+
+def _index(at: list[int], pos: int) -> int:
+    import bisect
+
+    return bisect.bisect_left(at, pos)
+
+
+def _json_unescaped(text: str, at: list[int]) -> tuple[str, list[int]]:
+    """text with JSON's escapes read once (`\\"` a quote, `\\\\` a backslash, `\\n` a line break), and where each
+    character of it came from."""
+    out, where, i = [], [], 0
+    while i < len(text):
+        if text[i] == "\\" and i + 1 < len(text):
+            c = text[i + 1]
+            out.append({"n": "\n", "t": "\t", "r": "\r"}.get(c, c))
+            where.append(at[i])
+            i += 2
+            continue
+        out.append(text[i])
+        where.append(at[i])
+        i += 1
+    where.append(at[len(text)] if len(at) > len(text) else (where[-1] + 1 if where else 0))
+    return "".join(out), where
 
 
 # A secret's word before a literal: what it holds is the secret, even in random bytes (`key = b'\x9f…'`).
@@ -1431,7 +1528,13 @@ class RulesDetector:
             return False
         filters = {"all": self._all_filters, "prose": self._prose_filters}.get(level, self._placeholder_filters)
         plain = unescape_marks(value)
-        return any(p.search(v) for v in {value, plain, plain.strip(_BRACKETS)} for p in filters)
+        # And what it is in base64, when that is text: a Kubernetes Secret's `data:` holds every value so, and a model
+        # writing one out wrote `UkVQTEFDRV9XSVRI…`, base64 of `REPLACE_WITH_DATABASE_URL` (k8s-01 on pi, Dec 6).
+        # Only the filters for a placeholder's words: a reference's shapes (`scheme://`, `ENV_NAME`) are a real
+        # value's once decoded, `postgres://app:…@db/orders` is the secret itself.
+        decoded = _base64_text(plain.strip(_BRACKETS))
+        return any(p.search(v) for v in {value, plain, plain.strip(_BRACKETS)} for p in filters) or \
+            any(p.search(v) for v in decoded for p in self._placeholder_filters)
 
     def detect(self, text: str, personal: bool = True, allowlist: bool = True) -> list[Span]:
         """Spans over `text`. With `personal` off, only secrets and your own rules: the pipeline

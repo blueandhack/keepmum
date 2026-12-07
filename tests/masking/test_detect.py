@@ -2258,6 +2258,59 @@ def test_a_list_of_secrets_one_a_line_is_masked(rules, name):
     assert [m.rstrip("'") for m in masked] == [ln.split(" ")[-1].split("\t")[-1].rstrip("'") for ln in text.split("\n")]
 
 
+_ITEM = r"b?'(?:[^'\\\n]|\\.)*'" + "|" + r'b?"(?:[^"\\\n]|\\.)*"'
+
+
+class _EveryItem:
+    """The model as it read a list of printable runs (wf-01 on pi over DeepSeek, Dec 6): a SECRET on each item, from
+    its `b'` to its last character (`b'DIrkQv}@`), and on some without their prefix."""
+
+    def detect(self, text):
+        import re
+
+        return [Span(m.start() + (2 * (i % 3 == 0) if m.group().startswith("b") else 0), m.end() - 1, "SECRET", 0.9, "pf-serve")
+                for i, m in enumerate(re.finditer(_ITEM, text))]
+
+
+def _runs_list(seed: int, as_bytes: bool) -> str:
+    import random
+    import re
+
+    data = random.Random(seed).randbytes(40000)
+    runs = re.findall(rb"[ -~]{6,}", data)[:30]
+    return "== banner.png 39986\n" + repr(runs if as_bytes else [r.decode() for r in runs]) + "\n== done\n"
+
+
+# The runs a script printed as a list, one line (`print(re.findall(rb'[ -~]{6,}', d)[:30])`, wf-01 on pi over
+# DeepSeek, Dec 6): a dozen taken for secrets. As printed and in a JSON string.
+NOISE_LISTS = [(seed, as_bytes, form) for seed in range(6) for as_bytes in (True, False) for form in ("as printed", "JSON")]
+
+
+@pytest.mark.parametrize("seed, as_bytes, form", NOISE_LISTS)
+def test_a_list_of_printable_runs_from_a_binary_file_is_no_secret(rules, seed, as_bytes, form):
+    import json
+
+    text = _runs_list(seed, as_bytes)
+    text = json.dumps({"output": text}) if form == "JSON" else text
+    masked = [text[s.start:s.end] for s in Pipeline(rules, _EveryItem()).detect(text)]
+    assert masked == [], masked
+
+
+# A list of secrets is of their length, 8 or more, and of words maybe: each still masked.
+SECRET_LIST_REPRS = {
+    "passwords": repr([f"Xk9$mQ{i}vL7pZw" for i in range(14)]),
+    "recovery codes": repr([f"{i:02d}a7f-k3q9{i % 10}" for i in range(16)]),
+    "tokens as bytes": repr([f"q{i}#Lx%{i}Wp".encode() for i in range(14)]),
+}
+
+
+@pytest.mark.parametrize("name", SECRET_LIST_REPRS)
+def test_a_list_of_secrets_on_one_line_is_masked(rules, name):
+    text = "codes: " + SECRET_LIST_REPRS[name]
+    masked = [text[s.start:s.end] for s in Pipeline(rules, _EveryItem()).detect(text)]
+    assert len(masked) >= 10, masked
+
+
 def test_a_long_run_among_noise_and_a_secret_among_prose_are_still_guesses_kept(rules):
     noise = _strings(1)
     text = noise + "\nQ7v$Lr2#Xp9!Mz4@K\n" + noise  # 17 characters: never chance
@@ -2306,6 +2359,14 @@ _UUID = "ca339da0-292b-483a-871d-34d0627e9822"
     ("the secret is correct/Horse7/battery", "correct/Horse7/battery", True),
     ("password: correct/horse/battery", "correct/horse/battery", True),
     ("put it in keys/Xq7LpVzKdRtWmNyBhJcFgTs/main", "keys/Xq7LpVzKdRtWmNyBhJcFgTs/main", True),
+    # The span run into the markup around it (fn-05 on Codex, Dec 6): a tag is no part of a secret.
+    ("<cwd>/tmp/w/Margaret Thornbury/project</cwd>", "Thornbury/project</cwd>", False),
+    ("<cwd>/tmp/w/Margaret Thornbury/project</cwd>\n  <shell>zsh</shell>", "Thornbury/project</cwd>\n  <shell>zsh",
+     False),
+    ("<root>/tmp/w/Acme Reports/drafts</root>", "Reports/drafts</root>", False),
+    ("<path>/tmp/w/Margaret Thornbury/project/.git</path>", "Thornbury/project/.", False),
+    ("<token>Xq7Lp2Vz9Kd4Rt8Wm3Ny6Bh1Jc5Fg0Ts</token>", "Xq7Lp2Vz9Kd4Rt8Wm3Ny6Bh1Jc5Fg0Ts</token>", True),
+    ("<key>keys/Xq7Lp2Vz9Kd4Rt8Wm3Ny6Bh1Jc5Fg0Ts/main</key>", "keys/Xq7Lp2Vz9Kd4Rt8Wm3Ny6Bh1Jc5Fg0Ts/main</key>", True),
 ])
 def test_a_path_of_ids_and_words_is_not_a_secret(rules, text, piece, kept):
     pf = _FakePF([Span(text.index(piece), text.index(piece) + len(piece), "SECRET", 0.9, "pf-serve")])
@@ -2515,3 +2576,27 @@ COMMAND_VALUES = [
 def test_a_secret_s_name_set_to_a_command_is_no_secret(rules, text, kept):
     got = [g for g in values(text, rules.detect(text)) if not g.startswith("x")]
     assert (kept in got) if kept else got == [], got
+
+
+def _b64(text: str) -> str:
+    import base64
+
+    return base64.b64encode(text.encode()).decode()
+
+
+# A Kubernetes Secret holds every value in base64: one that decodes to a placeholder the model wrote out is none
+# (k8s-01 on pi, Dec 6: `REPLACE_WITH_DATABASE_URL`, base64, was masked). A real value in base64 still is.
+@pytest.mark.parametrize("plain, masked", [
+    ("REPLACE_WITH_DATABASE_URL", False),
+    ("REPLACE_WITH_STRIPE_SECRET_KEY", False),
+    ("your-api-key-here", False),
+    ("<your-database-password>", False),
+    ("changeme", False),
+    ("postgres://app:Zq8vX2mN4pL7kR9t@db.internal:5432/orders", True),
+    ("sk_live_" + "x7Y8z9W0" * 3, True),
+    ("Tr0ub4dor&3xq!Lp", True),
+])
+def test_a_base64_value_is_judged_as_the_text_it_encodes(rules, plain, masked):
+    text = f"apiVersion: v1\nkind: Secret\ntype: Opaque\ndata:\n  APP_VALUE: {_b64(plain)}\n"
+    got = values(text, rules.detect(text))
+    assert (_b64(plain) in got) is masked, got
