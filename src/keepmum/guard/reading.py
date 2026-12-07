@@ -181,8 +181,11 @@ def _dumps(text: str) -> list[tuple[int, int, str]]:
 
     # A file view's lines without their numbers: `fold -w 10` read by a numbered read tool is still text cut.
     lines = [_unviewed(item) for item in _lines(text)] if _viewed(text) is not None else list(_lines(text))
+    # A picture drawn in characters is no text cut: 48 rows of a palette's digits, joined as one, scored 0.485
+    # (wf-01 on pi over DeepSeek, Dec 6). It is read as a drawing (_drawings).
     out += [blk for blk in _folded(lines, least=GUARD_FOLD_LINES)
-            if not any(x < blk[1] and blk[0] < y for x, y, _ in out)]
+            if not any(x < blk[1] and blk[0] < y for x, y, _ in out)
+            and not all(_drawn(ln) for ln in text[blk[0]:blk[1]].splitlines() if ln.strip())]
     return sorted(out)
 
 
@@ -307,12 +310,26 @@ def _drawings(text: str) -> str:
     return "".join(out)
 
 
+def _noise_lists(text: str) -> str:
+    """Text with each list of a binary file's printable runs as a mark (rules.noise_lists): `[b'N(--m)', b'z}3IDw',
+    …]` scored 0.485 as written, over the threshold, in 11 results of one run (wf-01 on pi over DeepSeek, Dec 6). A
+    run of words in such a list is no noise, and the list is read as written."""
+    from ..detect.rules import noise_lists
+
+    if "[" not in text:
+        return text
+    spans = noise_lists(text)
+    for a, b in reversed(spans):
+        text = text[:a] + "[data]" + text[b:]
+    return text
+
+
 def _undumped(text: str, unescaped: bool = False) -> str:
     """Text with no dump in it as the checks score it: a picture drawn in characters as a mark (_drawings),
     bytes written as escapes or in spaced hex pairs, long blobs as their text or a mark, and after it each
     line turned around (reversed, rot13) read the right way round. Escapes of characters stay as written
     here unless `unescaped` (readings())."""
-    text = _BYTES_LITERAL.sub(_bytes_literal_text, _drawings(text))
+    text = _BYTES_LITERAL.sub(_bytes_literal_text, _drawings(_noise_lists(text)))
     if unescaped:
         text = _unescaped(text)
     text = _SPACED_HEX.sub(_spaced_hex_text, _ESCAPED_BYTES.sub(_escaped_text, text))
