@@ -48,10 +48,14 @@ def _dumped_keys(rules, decoded: str) -> list:
     > t; od -c t | tail -3` showed the token's last 21 characters, its name and prefix cut off, after a `cat`
     that hid every value (base-01 on opencode, Dec 4): keepmum had never seen the token, and nothing named it.
     The entropy rule's own tests (no hex, no UUID, no digest's label, three kinds of character below 32), from 16
-    characters: a dump's text is what a file holds, and a run that random in it is a secret's."""
+    characters: a dump's text is what a file holds, and a run that random in it is a secret's. Not one with a
+    public shape, as the pipeline drops the guess (rules.public_shape): a file listing dumped holds names that look
+    random (`Ab3dEf9GhJ2kLm4NpQ7r.md`, fn-02 on agy, Dec 6), and a name learned here is masked wherever it shows."""
     if not getattr(rules, "entropy", {}).get("enabled", False) or not hasattr(rules, "_entropy_spans"):
         return []
-    return rules._entropy_spans(decoded, DUMPED_KEY_MIN)
+    from ..detect.rules import public_shape
+
+    return [s for s in rules._entropy_spans(decoded, DUMPED_KEY_MIN) if not public_shape(decoded, s.start, s.end)]
 
 
 def _reversed_lines(text: str) -> str:

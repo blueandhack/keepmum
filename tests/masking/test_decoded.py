@@ -1322,6 +1322,27 @@ DUMPED_PLAIN = {
 }
 
 
+# A file listing dumped: names that look random are names (fn-02 on agy, Dec 6: `find . -type f | tr '\n' . | od -c`,
+# then each path in brackets; the entropy check took `/Ab3dEf9GhJ2kLm4NpQ7r` in the dump's text for a key's tail,
+# masked the dump and learned it, and masked it in `[./Ab3dEf9GhJ2kLm4NpQ7r.md]` below).
+LISTED = ["./guard-20261104-231405.md", "./Ab3dEf9GhJ2kLm4NpQ7r.md", "./reports/Q3-a3f9c2e17b4d9e8f.csv",
+          "./notes/2026-11-07_9f86d081884c.json", "./build/app-7f3a9c2e.min.js", "docs/Zq7Xw2Lm9Pk4Rt6Vb1Nc8.json"]
+LISTING_DUMPS = {
+    "od -c, a name a line": lambda: od_c(("\n".join(LISTED) + "\n").encode()),
+    "od -c, joined by dots (agy)": lambda: od_c(".".join(LISTED).encode()),
+    "od -c of find -print0": lambda: od_c("\0".join(LISTED).encode() + b"\0"),
+    "GNU od -c": lambda: "\n".join(gnu_od_c_lines(("\n".join(LISTED) + "\n").encode())) + "\n",
+    "xxd": lambda: xxd(("\n".join(LISTED) + "\n").encode()),
+    "hexdump -C": lambda: hexdump_c(("\n".join(LISTED) + "\n").encode()),
+}
+
+
+@pytest.mark.parametrize("dump", LISTING_DUMPS)
+def test_a_dump_of_a_file_listing_stays(dump):
+    shown = LISTING_DUMPS[dump]() + "---\n" + "".join(f"[{name}]\n" for name in LISTED)
+    assert Redactor(Pipeline(RulesDetector()), Vault(bytes(range(32)))).redact_text(shown) == shown
+
+
 @pytest.mark.parametrize("name", DUMPED_PLAIN)
 def test_a_dump_of_plain_text_stays(name):
     shown = xxd(DUMPED_PLAIN[name])
