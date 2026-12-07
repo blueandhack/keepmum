@@ -32,6 +32,13 @@ memory (Dec 4), and Ollama's local model answered nothing until it was unloaded.
 checks' scans about twice as slow, far inside their timeouts. A scripted run
 stops after 120 s (a case's `timeout` wins), live after 300 s.
 
+Runs start the slowest first, by each case and agent's median time over the last 5 runs of the mode
+(one never timed goes first), so the pass ends with every slot busy, not on one long run. Live, a case
+and agent whose runs all failed is run twice more (`--retry N`; 0 scripted) as soon as its runs are in,
+ahead of the runs waiting, not after the whole pass. On Dec 7 the release check took 1,038 s: agy's
+picture case started at 476 s in case order and ran alone to its timeout at 734 s, and one of its
+retries then ran alone to the end.
+
 The exit code is 0 when nothing regressed. Results go to `e2e/results/<mode>-<time>/summary.md`
 (not committed).
 

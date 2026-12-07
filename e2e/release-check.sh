@@ -16,8 +16,8 @@
 # $2.28 (Dec 7), $1.64 of it agy's, which cost nothing on a login; the cost is printed at the end.
 # Results and costs: e2e/results/live-*/summary.md.
 #
-# A case and agent that fails is run twice more; one a retry passed does not fail the check unless it
-# leaked (e2e/triage.py).
+# A case and agent that fails is run twice more, as soon as it fails; one a retry passed does not fail the
+# check unless it leaked (e2e/triage.py). The slowest runs start first (e2e/README.md).
 set -eu
 cd "$(dirname "$0")/.."
 

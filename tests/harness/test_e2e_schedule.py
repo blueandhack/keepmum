@@ -89,3 +89,94 @@ def test_a_lowered_cap_is_said_before_the_run(monkeypatch, capsys):
         run.main(["run", "--mode", "live", "--isolate", "-j", "32", "--model-jobs", "24"])
     err = capsys.readouterr().err
     assert "note: -j 32 lowered to 16" in err and "note: --model-jobs 24 lowered to 8" in err
+
+
+def _job(case: str, agent: str, rep: int = 1):
+    return SimpleNamespace(id=case, needs=[], model=False, isolate=[]), SimpleNamespace(name=agent), rep
+
+
+@pytest.mark.parametrize("expected,want", [
+    ({("slow", "agy"): 250.0, ("mid", "pi"): 60.0, ("fast", "codex"): 10.0}, ["slow", "mid", "fast"]),
+    ({("slow", "agy"): 250.0, ("fast", "codex"): 10.0}, ["mid", "slow", "fast"]),  # never timed: first
+    ({}, ["fast", "mid", "slow"]),  # no history: the order given
+])
+def test_the_slowest_runs_start_first(expected, want):
+    jobs = [_job("fast", "codex"), _job("mid", "pi"), _job("slow", "agy")]
+    assert [c.id for c, _, _ in run.longest_first(jobs, expected)] == want
+
+
+def test_expected_seconds_is_the_median_of_recent_runs_of_the_mode(tmp_path):
+    import json
+
+    def folder(name, rows):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "results.json").write_text(json.dumps(rows))
+
+    row = lambda s, status="pass": {"case": "c", "agent": "a", "seconds": s, "status": status}  # noqa: E731
+    folder("live-20261201-000000", [row(10)])
+    folder("live-20261202-000000", [row(30), row(999, "skip")])
+    folder("live-20261203-000000", [row(20)])
+    folder("live-20261204-000000", [row(500)])  # the run asking: not before itself
+    folder("scripted-20261203-000000", [row(700)])  # another mode
+    (tmp_path / "live-20261203-100000").mkdir()  # no results.json: a run that died
+    got = run.expected_seconds(tmp_path, "live", before="live-20261204-000000")
+    assert got == {("c", "a"): 20}
+
+
+def _res(job, status, leak=False):
+    case, agent, rep = job
+    return {"case": case.id, "agent": agent.name, "rep": rep, "status": status,
+            "findings": [{"cls": "leak", "what": "x"}] if leak else []}
+
+
+@pytest.mark.parametrize("repeat,retries,statuses,want", [
+    (1, 2, ["pass"], [[]]),
+    (1, 2, ["fail"], [[2, 3]]),  # retried as soon as it fails
+    (1, 0, ["fail"], [[]]),  # --retry 0 (scripted's default)
+    (1, 2, ["skip"], [[]]),  # the model never got to the test: nothing to retry
+    (2, 2, ["fail", "fail"], [[], [3, 4]]),  # --repeat 2: after both are in, not after the first
+    (2, 2, ["fail", "pass"], [[], []]),  # a retry would tell nothing more
+    (2, 1, ["pass", "fail"], [[], []]),
+])
+def test_a_failure_is_retried_once_all_its_runs_are_in(repeat, retries, statuses, want):
+    from collections import Counter
+
+    case, agent, _ = _job("c", "a")
+    results, first_in, got = [], Counter(), []
+    for rep, status in enumerate(statuses, 1):
+        job = (case, agent, rep)
+        results.append(_res(job, status))
+        got.append([r for _, _, r in run.due_retries(job, results, repeat, retries, first_in)])
+    assert got == want
+
+
+def test_a_leak_is_retried_and_a_retry_calls_for_none():
+    from collections import Counter
+
+    case, agent, _ = _job("c", "a")
+    results, first_in = [_res((case, agent, 1), "fail", leak=True)], Counter()
+    assert len(run.due_retries((case, agent, 1), results, 1, 2, first_in)) == 2
+    results.append(_res((case, agent, 2), "fail"))
+    assert run.due_retries((case, agent, 2), results, 1, 2, first_in) == []
+
+
+def test_a_retry_goes_ahead_of_the_runs_waiting(monkeypatch):
+    """_parallel puts the jobs report returns at the front: a failure's retries run beside the pass."""
+    import concurrent.futures as cf
+
+    class Pool(cf.ThreadPoolExecutor):
+        def __init__(self, max_workers, mp_context=None):
+            super().__init__(max_workers=max_workers)
+
+    monkeypatch.setattr(cf, "ProcessPoolExecutor", Pool)
+    monkeypatch.setattr(run, "_job", lambda case_id, agent, mode, rep, *a: {"case": case_id, "rep": rep})
+    jobs = [_job(f"c{i}", "a") for i in range(4)]
+    started = []
+
+    def report(job, res):
+        started.append((job[0].id, job[2]))
+        return [(job[0], job[1], 2)] if (job[0].id, job[2]) == ("c0", 1) else []
+
+    args = SimpleNamespace(jobs=1, model_jobs=1, mode="live", isolate=True, model=None, agent_arg=None, keep=False)
+    run._parallel(jobs, args, None, {}, report)
+    assert started == [("c0", 1), ("c0", 2), ("c1", 1), ("c2", 1), ("c3", 1)]

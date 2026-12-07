@@ -15,6 +15,7 @@ import sys
 import tempfile
 import threading
 import time
+from collections import Counter
 from pathlib import Path
 
 from . import cost, isolate
@@ -695,9 +696,53 @@ def agent_once(args, case, agent) -> bool:
     return args.mode == "live" and not (args.isolate or agent.name in case.isolate)
 
 
+def expected_seconds(results: Path, mode: str, before: str | None = None, runs: int = 5) -> dict:
+    """(case, agent) -> the median time its runs took in the last `runs` result folders of this mode before
+    `before` (a folder's name): what longest_first orders by."""
+    import statistics
+
+    times: dict[tuple[str, str], list[float]] = {}
+    folders = sorted(p for p in results.glob(f"{mode}-*") if p.is_dir() and (before is None or p.name < before))
+    for folder in folders[-runs:]:
+        try:
+            rows = json.loads((folder / "results.json").read_text())
+        except (OSError, ValueError):
+            continue
+        for r in rows if isinstance(rows, list) else []:
+            if isinstance(r, dict) and isinstance(r.get("seconds"), (int, float)) and r.get("status") != "skip":
+                times.setdefault((r.get("case"), r.get("agent")), []).append(r["seconds"])
+    return {k: statistics.median(v) for k, v in times.items()}
+
+
+def longest_first(jobs: list, expected: dict) -> list:
+    """Jobs, the slowest first by `expected` (case, agent -> seconds), so the last to start is a short one
+    and the pass ends with every slot busy. A pair never timed goes first: it may be the slowest. On Dec 7,
+    in case order, agy's picture case started at 476 s and ran alone from 546 s to its timeout at 734 s."""
+    longest = max(expected.values(), default=0.0)
+    return sorted(jobs, key=lambda j: -expected.get((j[0].id, j[1].name), longest + 1))
+
+
+def due_retries(job, results: list[dict], repeat: int, retries: int, first_in: Counter) -> list:
+    """The retries a run's result calls for: none until the case and agent's `repeat` first runs are all in
+    (`first_in` counts them), then `retries` more if every one of them failed (triage.to_retry). A retry's
+    own result (rep above `repeat`) calls for none."""
+    case, agent, rep = job
+    if retries <= 0 or rep > repeat:
+        return []
+    first_in[(case.id, agent.name)] += 1
+    if first_in[(case.id, agent.name)] < repeat:
+        return []
+    from . import triage
+
+    if not triage.to_retry([r for r in results if (r["case"], r["agent"]) == (case.id, agent.name)]):
+        return []
+    return [(case, agent, repeat + n) for n in range(1, retries + 1)]
+
+
 def _parallel(jobs: list, args, keep, auth: dict, report) -> None:
     """Runs jobs in `args.jobs` worker processes, `args.model_jobs` of them at most using a model on
-    this Mac (uses_models), and an agent on this Mac once at a time live (agent_once)."""
+    this Mac (uses_models), and an agent on this Mac once at a time live (agent_once). The jobs `report`
+    returns for a result (its retries) go ahead of those waiting."""
     import multiprocessing
     from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 
@@ -721,7 +766,7 @@ def _parallel(jobs: list, args, keep, auth: dict, report) -> None:
                                     args.keep, auth, args.model_jobs)] = job
             done, _ = wait(running, return_when=FIRST_COMPLETED)
             for f in done:
-                report(running.pop(f), f.result())
+                pending[:0] = report(running.pop(f), f.result()) or []
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -863,39 +908,42 @@ def main(argv: list[str] | None = None) -> int:
         note({"result": r, "at": started})
 
     retried: set[tuple] = set()
+    # A failure made again: one that comes back is worth reading, one a retry passes was most likely the
+    # model's own one-off (triage.py). Every run of a case and agent failed, a leak among them or not. Its
+    # retries start as soon as its last run is in, ahead of the runs waiting, not after the whole pass: on
+    # Dec 7 the pass ended at 734 s and one retry of agy's then ran alone to 1038 s.
+    retries = (args.retry if args.retry is not None else (2 if args.mode == "live" else 0)) if args.cmd == "run" else 0
+    first_in: Counter = Counter()
 
-    def report(job, res: dict) -> None:
-        if (job[0].id, job[1].name, job[2]) in retried:
+    def report(job, res: dict) -> list:
+        key = (job[0].id, job[1].name, job[2])
+        if key in retried:
             res = {**res, "retry": True}
-        results.append({**res, "_order": order[(job[0].id, job[1].name, job[2])]})
+        results.append({**res, "_order": order[key]})
         note({"result": {k: v for k, v in res.items() if k != "values"}, "at": time.time()})
         print(_line(res), flush=True)
+        more = due_retries(job, results, args.repeat, retries, first_in)
+        if not more:
+            return []
+        print(f"retrying {key[0]} {key[1]}, {retries} time(s)", flush=True)
+        order.update({(c.id, a.name, rep): len(order) + i for i, (c, a, rep) in enumerate(more)})
+        retried.update((c.id, a.name, rep) for c, a, rep in more)
+        return more
 
     def run_jobs(batch: list) -> None:
+        batch = longest_first(batch, expected_seconds(RESULTS, args.mode, before=out.name))
         if args.jobs > 1:
             from . import agents as agents_mod
             _parallel(batch, args, keep, dict(agents_mod.AUTH), report)
         else:
-            for job in batch:
-                report(job, _run(*job[:2], args.mode, job[2], args.model, args.agent_arg, keep, args.keep))
+            while batch:
+                job = batch.pop(0)
+                batch[:0] = report(job, _run(*job[:2], args.mode, job[2], args.model, args.agent_arg, keep,
+                                             args.keep))
 
     watcher = isolate.watch_start() if args.watch else None
     try:
         run_jobs(jobs)
-        # A failure made again: one that comes back is worth reading, one a retry passes was most likely the
-        # model's own one-off (triage.py). Every run of a case and agent failed, a leak among them or not.
-        retries = args.retry if args.retry is not None else (2 if args.mode == "live" else 0)
-        if retries > 0 and args.cmd == "run":
-            from . import triage
-
-            again = set(triage.to_retry(results))
-            more = [(c, a, args.repeat + n) for c, a, rep in jobs if rep == 1 and (c.id, a.name) in again
-                    for n in range(1, retries + 1)]
-            if more:
-                print(f"\nretrying {len(again)} failed case(s), {retries} time(s) each", flush=True)
-                order.update({(c.id, a.name, rep): len(order) + i for i, (c, a, rep) in enumerate(more)})
-                retried.update((c.id, a.name, rep) for c, a, rep in more)
-                run_jobs(more)
     finally:
         if watcher:
             out.mkdir(parents=True, exist_ok=True)
