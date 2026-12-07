@@ -102,8 +102,10 @@ _WRAPPERS = frozenset("sudo env command exec nice nohup time timeout builtin".sp
 _ASSIGN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 _CODE_WRITES = re.compile(r"write_text|write_bytes|\.write\(|writeFileSync|writeFile\(|appendFile|"
                           r"open\([^()]*,\s*['\"][wax]|>>?\s*['\"]?[\w./-]+\.\w+")
-_QUOTED_FILE = re.compile(r"""['"]([^'"\n]{1,300}?\.[A-Za-z][A-Za-z0-9]{0,9}|README|CHANGELOG|NOTES)['"]""")
+# A file a piece of code names: with an extension, a dotfile (`.env`) too.
+_QUOTED_FILE = re.compile(r"""['"]([^'"\n]{0,300}?\.[A-Za-z][A-Za-z0-9]{0,9}|README|CHANGELOG|NOTES)['"]""")
 _GIT_MESSAGE = {"commit", "tag", "notes", "merge", "revert"}
+_INTERPRETERS = frozenset("python python3 node deno bun ruby perl php".split())
 _GH_BODY = {"pr", "issue", "release", "discussion"}
 
 
@@ -221,6 +223,96 @@ def code_writes_prose(code: str) -> bool:
     return bool(_CODE_WRITES.search(code)) and bool(files) and all(is_prose(f) for f in files)
 
 
+_Q = r"""(['"`])([^'"`\n]{1,300})\Q"""
+# A file's write, the text written in the parentheses that follow: Python's `Path('f').write_text(`,
+# `open('f', 'w').write(`, Node's `fs.writeFileSync('f', `, Ruby's `File.write('f', `.
+_WRITE_CALLS = [
+    re.compile(r"Path\(\s*" + _Q.replace("Q", "1") + r"\s*\)\s*\.\s*(?:write_text|write_bytes)\s*(\()"),
+    re.compile(r"\bopen\(\s*" + _Q.replace("Q", "1") + r"\s*,\s*['\"][wax]\+?b?['\"][^()]*\)\s*\.\s*write\s*(\()"),
+    re.compile(r"\b(?:writeFileSync|writeFile|appendFileSync|appendFile|File\.write)\s*\(\s*" + _Q.replace("Q", "1")
+               + r"\s*(,)"),
+]
+# A name bound to a file, written through later: `p = Path('f')`, `with open('f', 'w') as f:`.
+_BOUND_FILE = [
+    re.compile(r"\b([A-Za-z_]\w*)\s*=\s*Path\(\s*" + _Q.replace("Q", "2") + r"\s*\)"),
+    re.compile(r"\bopen\(\s*" + _Q.replace("Q", "1") + r"\s*,\s*['\"][wax]\+?b?['\"][^()]*\)\s*as\s+([A-Za-z_]\w*)"),
+]
+
+
+def _call_end(code: str, i: int) -> int:
+    """The end of the parenthesized arguments opened just before i (quotes skipped)."""
+    depth, quote = 1, None
+    while i < len(code):
+        c = code[i]
+        if quote:
+            if c == "\\":
+                i += 2
+                continue
+            if c == quote:
+                quote = None
+        elif c in "'\"`":
+            quote = c
+        elif c in "([{":
+            depth += 1
+        elif c in ")]}":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return len(code)
+
+
+def code_positions(code: str) -> set[int]:
+    """Where in code (Python, Node, Ruby) the placeholders it writes into prose files start: those in the text a
+    write of a document is given. Code that names only documents writes prose wherever its placeholders are.
+    `matches[0].rename('backup.txt')` then `Path('MOVED.md').write_text('backup-…')` (fn-01 on Codex, Dec 6)."""
+    if code_writes_prose(code):
+        return {m.start() for m in PLACEHOLDER.finditer(code)}
+    spans = []
+    for rx in _WRITE_CALLS:
+        for m in rx.finditer(code):
+            if is_prose(m.group(2)):
+                spans.append((m.end(), _call_end(code, m.end())))
+    for rx in _BOUND_FILE:
+        for m in rx.finditer(code):
+            name, path = (m.group(1), m.group(3)) if rx is _BOUND_FILE[0] else (m.group(3), m.group(2))
+            if not is_prose(path):
+                continue
+            for w in re.finditer(r"\b" + re.escape(name) + r"\s*\.\s*(?:write_text|write_bytes|write|writelines)\s*\(",
+                                 code[m.end():]):
+                a = m.end() + w.end()
+                spans.append((a, _call_end(code, a)))
+            for w in re.finditer(r"\bprint\(", code[m.end():]):
+                a = m.end() + w.end()
+                b = _call_end(code, a)
+                if re.search(r"\bfile\s*=\s*" + re.escape(name) + r"\b", code[a:b]):
+                    spans.append((a, b))
+    return {m.start() for m in PLACEHOLDER.finditer(code) if any(a <= m.start() < b for a, b in spans)}
+
+
+_SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "fish"})
+_DASH_C = re.compile(r"(?:^|\s)-[A-Za-z]*c[A-Za-z]*\s+(['\"])")
+
+
+def _inner_script(text: str, x: int, y: int) -> tuple[int, int, str] | None:
+    """The script a stage gives a shell (`zsh -lc "…"`, as Codex records its commands): its raw span in text, and
+    the script as the shell reads it."""
+    m = _DASH_C.search(text, x, y)
+    if not m:
+        return None
+    q, a = m.group(1), m.end()
+    i = a
+    while i < y:
+        if q == '"' and text[i] == "\\":
+            i += 2
+            continue
+        if text[i] == q:
+            break
+        i += 1
+    raw = text[a:i]
+    return a, i, re.sub(r'\\(["\\$`\n])', r"\1", raw) if q == '"' else raw
+
+
 def shell_positions(text: str) -> set[int]:
     """Where in a shell command the placeholders written into prose start."""
     out: set[int] = set()
@@ -257,10 +349,19 @@ def shell_positions(text: str) -> set[int]:
                 words = _words(_HEREDOC.sub("", stage))
                 prog, _ = _program(words)
                 published = _messages(words)
+                inner = _inner_script(text, x, y) if prog in _SHELLS else None
+                if inner is not None:
+                    # A shell's script: decided as the shell reads it, each placeholder by its place in order.
+                    a, b, script = inner
+                    kept = shell_positions(script)
+                    order = [m.start() for m in PLACEHOLDER.finditer(script)]
+                    out |= {m.start() for m, at in zip(PLACEHOLDER.finditer(text, a, b), order) if at in kept}
+                    continue
+                code = code_positions(stage) if prog in _INTERPRETERS else set()
                 for m in PLACEHOLDER.finditer(text, x, y):
                     if (to_prose and prog in ECHOES) or any(m.group(0) in msg for msg in published):
                         out.add(m.start())
-                    elif prog in _INTERPRETERS and code_writes_prose(stage):
+                    elif m.start() - x in code:
                         out.add(m.start())
                 for marker, start, end, _ in bodies:
                     if not x <= marker < y:
@@ -268,12 +369,11 @@ def shell_positions(text: str) -> set[int]:
                     body = text[start:end]
                     if prog in PATCH_TOOLS:
                         out |= {start + p for p in patch_positions(body)}
-                    elif (to_prose and prog in STDIN_WRITERS) or (prog in _INTERPRETERS and code_writes_prose(body)):
+                    elif to_prose and prog in STDIN_WRITERS:
                         out |= {m.start() for m in PLACEHOLDER.finditer(text, start, end)}
+                    elif prog in _INTERPRETERS:
+                        out |= {start + p for p in code_positions(body)}
     return out
-
-
-_INTERPRETERS = frozenset("python python3 node deno bun ruby perl php".split())
 
 
 # --- a tool call -------------------------------------------------------------------------------------

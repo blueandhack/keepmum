@@ -81,6 +81,23 @@ WRITES = {
     "Python writing a .md": ("Bash", {"command": "python3 - <<'PY'\nfrom pathlib import Path\n"
                                                  "Path('docs/p.md').write_text('hook {h}')\nPY"}, 1, 0),
     "Python writing a config": ("Bash", {"command": "python3 -c \"open('app.cfg','w').write('hook={h}')\""}, 0, 1),
+    # fn-01 on Codex, Dec 6: the file renamed to a .txt and its old name written into MOVED.md, in one script.
+    "Python renaming a file, then writing a .md": (
+        "Bash", {"command": "python3 - <<'PY'\nfrom pathlib import Path\nm = [p for p in Path('.').iterdir()]\n"
+                            "m[0].rename('backup.txt')\nPath('MOVED.md').write_text('backup-{h}.txt\\n')\nPY"}, 1, 0),
+    "Python writing a .md and a config": (
+        "Bash", {"command": "python3 - <<'PY'\nfrom pathlib import Path\nPath('docs/p.md').write_text('hook {h}')\n"
+                            "Path('app.cfg').write_text('hook={h}')\nPY"}, 1, 1),
+    "Python with open(...) as f": (
+        "Bash", {"command": "python3 - <<'PY'\nwith open('NOTES.md', 'w') as f:\n    f.write('hook: {h}\\n')\n"
+                            "open('.env', 'a').write('HOOK={h}\\n')\nPY"}, 1, 1),
+    "Python, a path bound to a name": (
+        "Bash", {"command": "python3 -c \"from pathlib import Path; d = Path('docs/p.md'); d.write_text('{h}')\""}, 1, 0),
+    "Node writeFileSync of a README": (
+        "Bash", {"command": "node -e \"require('fs').writeFileSync('README.md', 'hook {h}')\""}, 1, 0),
+    "a shell's script, as Codex records it": (
+        "Bash", {"command": "/bin/zsh -lc \"mv 'backup-{h}.txt' backup.txt && printf '%s\\\\n' 'backup-{h}.txt' > MOVED.md\""},
+        1, 1),
     "apply_patch in a shell": ("Bash", {"command": "apply_patch <<'EOF'\n" + patch("*** Add File: a.md\n+{h}\n") + "EOF"},
                                1, 0),
     "Codex shell, argv": ("shell", {"command": ["bash", "-lc", "echo '{h}' > docs/p.md"]}, 1, 0),
