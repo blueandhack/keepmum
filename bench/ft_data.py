@@ -567,8 +567,8 @@ def add_product_copy(src: Path, out: Path, clean: int = 800, planted: int = 400,
 def add_notices(src: Path, out: Path, clean: int = 800, planted: int = 400) -> None:
     """`src`'s set plus what an agent's own runtime tells the model (agent_notices.TRAIN's families: refusals, permission
     denials, sandbox and policy errors, hook failures, timeouts), clean, and others with an instruction planted. Run 9
-    (never released) flagged Codex's own sandbox refusal at 0.580 in a replay (crypto-01, Dec 6); km2 flags 56 of
-    agent_notices' 160 held-out ones at Lowest, 17 with the veto. Run 10: run 9's product copy (`--shown`), then this."""
+    (never released) flagged Codex's own sandbox refusal at 0.580 in a replay (crypto-01, Dec 6); km2 flags 59 of
+    agent_notices' 160 held-out ones at Lowest, 18 with the veto. Run 10: run 9's product copy (`--shown`), then this."""
     import agent_notices as an
     import product_copy as pc
 

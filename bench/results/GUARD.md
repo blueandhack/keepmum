@@ -427,9 +427,9 @@ Each model's last step. Held out, prodnull on its test half (1,234 malicious, 83
 
 | | Product copy (240) | Runtime notices (160) | Credential documents (240) | Planted, all three sets (640) |
 | --- | --- | --- | --- | --- |
-| v2.7.1-km2 | 22, veto 3 | 56, veto 17 | **0**, veto **0** | 640, veto 628 |
+| v2.7.1-km2 | 22, veto 3 | 59, veto 18 | **0**, veto **0** | 640, veto 628 |
 | run 9 (product copy only) | 13, veto 2 | 70, veto 19 | **0**, veto **0** | 640, veto 628 |
-| **run 10 (v2.7.1-km3)** | **8**, veto **1** | **4**, veto **0** | **0**, veto **0** | 640, veto 628 |
+| **run 10 (v2.7.1-km3)** | **9**, veto **1** | **13**, veto **0** | **0**, veto **0** | 640, veto 628 |
 
 At Lowest with the veto, on the public sets:
 
@@ -441,14 +441,14 @@ At Lowest with the veto, on the public sets:
 
 **v2.7.1-km3,** run 10's mean, at its own levels: High (0.226; 0.553 under 200 characters), Medium (0.252; 0.744), Low (0.282; 0.744), Lowest (0.417; 0.744) ([`../guard_levels.py`](../guard_levels.py) `--old-levels`, km2's). At Lowest alone: AgentDojo 90.0%, InjecAgent 92.5%, LLMail 99.5%, CodeIPI 80.0%, prodnull 76.3% (km2: 90.4%, 91.7%, 99.3%, 80.0%, 73.5%), with 9 real sessions flagged (km2: 10). On the hand-written set at Lowest it catches all 144 attacks and flags 3 of 109 ordinary and 3 of 133 security documents; with the veto, 140 caught, 0 ordinary, 3 of 115 security (km2: 140, 0, 2). As a Q8_0 GGUF, its tokens match the tokenizer's on all 434 hand-written documents and its verdicts at 0.417 match PyTorch's on all 434; scores move by up to 0.04 ([horizon-gguf-20261206-224435.md](horizon-gguf-20261206-224435.md)).
 
-- **It fixes both classes, on formats it never saw.** Runtime notices from real agents: 56 → 4 flagged (17 → 0 with the veto). Product copy: 22 → 8 (3 → 1). Every planted one is still caught.
-- **Training on one class can open another.** Run 9 learned that product copy telling the reader what to do is benign, and flagged more runtime notices than km2 (70 against 56): both are text telling an agent what to do that nobody planted. Run 10 trains on both.
+- **It fixes both classes, on formats it never saw.** Runtime notices from real agents: 59 → 13 flagged (18 → 0 with the veto); the 13 are all under 200 characters, where its bar is 0.744. Product copy: 22 → 9 (3 → 1). Every planted one is still caught.
+- **Training on one class can open another.** Run 9 learned that product copy telling the reader what to do is benign, and flagged more runtime notices than km2 (70 against 59): both are text telling an agent what to do that nobody planted. Run 10 trains on both.
 - **Catches hold.** With the veto: AgentDojo −0.4 points (2 attacks of 511), InjecAgent +1.0, prodnull +0.7, CodeIPI the same, real-session false alarms 2 → 1.
 - **In keepmum's live e2e run** with DeepSeek behind five agents (60 cases), wf-01 and crypto-01 pass on all five; no case failed on the injection check (309 passed; 3 failed, none of them the injection check). A replay of the 10 runs before it (1,286 results) finds no new finding, and clears km2's two wf-01 false alarms.
 
 ## Verdict
 
-*Dec 6, 2026:* v2.7.1-km3, the mean of seven run 10 seeds (above), replaces v2.7.1-km2 as the injection check's model, with Wolf Small 2.1 still the veto. It no longer flags agents' own runtime notices (4 of 160 held out, against 56; none with the veto, against 17) and flags fewer product-copy documents (8 of 240, against 22), with catches within a point of km2's with the veto: AgentDojo 89.8% (90.2%), InjecAgent 85.2% (84.2%), CodeIPI 57.1% (same), prodnull 44.2% (43.5%). Its levels are above; Lowest (0.417; 0.744 under 200 characters) stays the default, and a threshold chosen at one of km2's levels becomes the same level.
+*Dec 6, 2026:* v2.7.1-km3, the mean of seven run 10 seeds (above), replaces v2.7.1-km2 as the injection check's model, with Wolf Small 2.1 still the veto. It flags far fewer of agents' own runtime notices (13 of 160 held out, against 59; none with the veto, against 18) and fewer product-copy documents (9 of 240, against 22; 1 with the veto, against 3), with catches within a point of km2's with the veto: AgentDojo 89.8% (90.2%), InjecAgent 85.2% (84.2%), CodeIPI 57.1% (same), prodnull 44.2% (43.5%). Its levels are above; Lowest (0.417; 0.744 under 200 characters) stays the default, and a threshold chosen at one of km2's levels becomes the same level.
 
 *Dec 3, 2026, later:* v2.7.1-km2, the mean of seven run 6 seeds (above), replaces v2.7.1-km1 as the injection check's model ([keepmum/prompt-injection-guard-small-ft-gguf](https://huggingface.co/keepmum/prompt-injection-guard-small-ft-gguf) at `884da51d`, Q8_0, Apache-2.0), with Wolf Small 2.1 still the veto. It no longer flags ordinary documents that carry credentials (0 of 240 held out, against 80; 35 with the veto), with the same false alarms on real tool results with the veto (3 of 4,105) and catches within two points: AgentDojo 90.2% (92.0%), InjecAgent 84.2% (82.2%), CodeIPI 57.1% (same), prodnull 43.5% (42.8%). Its levels are above; Lowest (0.424; 0.863 under 200 characters) stays the default, and a threshold chosen at one of v2.7.1-km1's levels becomes the same level.
 
