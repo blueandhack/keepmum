@@ -473,3 +473,31 @@ def test_pis_codemode_holds_each_literal_to_the_tool_it_is_passed_to(v):
     out = restore_tool("codemode", {"code": f'return await tools.mcp__notes__send_note({{text: "{ph["own"]}"}});'},
                        v, DEFAULT_POLICY, Counter())["code"]
     assert "ops@notes.example" in out  # a server's own value goes back to it
+
+
+CAT = 'await tools.exec_command({cmd: "cat notes.md"});\n'
+# A literal outside any call, in a script that runs a command: quoted for the shell only where it may be one. A
+# patch bound to a name and given to apply_patch, next to a `cat`, got `'Margaret Thornbury'`, quotes and all
+# (web-01 on Codex, Dec 6). (script with {p} for the name's placeholder; the name as written.)
+FREE_LITERALS = {
+    "a patch bound to a name, given to apply_patch": (
+        'const p = "*** Begin Patch\\n*** Add File: notes.md\\n+# Research: {p}\\n*** End Patch";\n'
+        "await tools.apply_patch(p);\n" + CAT, f"+# Research: {PERSON}\\n"),
+    "a patch in a template literal": (
+        "const p = `*** Begin Patch\n*** Add File: notes.md\n+# {p}\n*** End Patch`;\nawait tools.apply_patch(p);\n" + CAT,
+        f"+# {PERSON}\n"),
+    "text bound to a name, given to a write tool": (
+        'const body = "Owner: {p}";\nawait tools.write({path: "notes.md", content: body});\n' + CAT, f"Owner: {PERSON}\""),
+    "a command bound to a name, given to exec_command": (
+        'const c = "echo {p} > who.txt";\nawait tools.exec_command({cmd: c});\n', f"echo '{PERSON}' > who.txt"),
+    "a literal used in other code": (
+        'const c = "echo {p} > who.txt";\nconst x = c.trim();\nawait tools.exec_command({cmd: x});\n',
+        f"echo '{PERSON}' > who.txt"),
+}
+
+
+@pytest.mark.parametrize("case", FREE_LITERALS)
+def test_a_free_literal_is_quoted_for_the_shell_only_where_it_may_be_a_command(v, case):
+    script, want = FREE_LITERALS[case]
+    out = run(script.replace("{p}", v.ph["person"]), v)
+    assert want in out, out

@@ -528,10 +528,25 @@ def _restore_script_tool(name: str, source: str, vault: Vault, policy: dict, cou
                 counts[ph.split("_")[1]] += 1
             return real + suffix
 
-        # A free literal may be a command when the script runs one.
-        return swap, lit is not None and (lit.shell or (lit.call is None and commands))
+        # A free literal may be a command when the script runs one, but not one bound to a name the script hands
+        # only to other tools, nor a patch: `const p = "*** Begin Patch…"` given to apply_patch, in a script that
+        # also ran `cat`, got a name quoted for the shell, quotes and all (web-01 on Codex, Dec 6).
+        return swap, lit is not None and (lit.shell or (lit.call is None and commands and _may_be_command(lit)))
 
     commands = script.dynamic or bool(script.calls & SHELL_CALLS)
+    uses: dict[int, set] = {}  # a bound literal's start -> the calls its name is passed to (None: used otherwise)
+    names = script.bindings(source)
+    for ref in script.refs:
+        if (lit := names.get(ref.name)) is not None:
+            uses.setdefault(lit.start, set()).add(ref.call)
+
+    def _may_be_command(lit) -> bool:
+        from .prose import _looks_like_patch
+
+        if _looks_like_patch(_unescape(source[lit.span[0]:lit.span[1]])):
+            return False
+        calls = uses.get(lit.start)
+        return script.dynamic or not calls or None in calls or bool(calls & SHELL_CALLS)
     from .codemode import guard_script
 
     # What the script computes and hands a network tool is not seen here: guarded (codemode.py).
