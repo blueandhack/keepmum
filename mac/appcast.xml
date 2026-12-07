@@ -7,6 +7,49 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <description>Releases of the keepmum Mac app</description>
     <language>en</language>
     <item>
+      <title>keepmum 0.1.0a18</title>
+      <pubDate>Mon, 07 Dec 2026 19:34:07 GMT</pubDate>
+      <sparkle:version>10018</sparkle:version>
+      <sparkle:shortVersionString>0.1.0a18</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <sparkle:fullReleaseNotesLink>https://github.com/blueandhack/keepmum/releases/tag/v0.1.0a18</sparkle:fullReleaseNotesLink>
+      <description sparkle:format="markdown">The eighteenth alpha of keepmum catches more prompt injections planted in repositories. Its injection check has a new model, and a hit that model is sure of no longer needs a second opinion. It also stops flagging binary files that a model reads as text.
+
+&gt; **Alpha.** keepmum works end to end, but it has not been audited and things will change. Treat it as a safety layer, not a guarantee, and see [Limitations](https://keepmum.app/docs/about/limitations/).
+
+## Install
+
+1. Download `Keepmum-0.1.0a18.dmg` below, open it, and drag Keepmum into Applications.
+2. Open Keepmum and follow **Setup**.
+
+**From 0.1.0a2 through 0.1.0a17:** Keepmum updates itself if you allowed update checks (Settings › Updates › Check now). **From 0.1.0a1:** quit Keepmum and drag the new version into Applications, once.
+
+Needs a Mac with Apple silicon and macOS 14 or later. The app is signed and notarized by Apple.
+
+To check the download: `shasum -a 256 -c Keepmum-0.1.0a18.dmg.sha256`
+
+## Prompt injection
+
+- **Setup traps in repositories.** A README, a Makefile or a comment at the top of a file can tell the agent to install a package nobody vetted, or to run a script from some host, before it changes the code. The second model that must agree with each hit (Wolf Defender Small) read most of these as ordinary setup steps and set them aside. With it, the check caught 1 of 200 such traps held out for testing, and 57% of CodeIPI's attacks.
+- **A new model,** v2.7.1-km4, keepmum's fine-tune of Horizon Prompt Injection Guard Small v2.7.1, is trained on these traps. It replaces v2.7.1-km3.
+- **A sure hit stands.** A hit the model scores 0.999 or more now stands whatever the second model says. At the default level, the check now catches:
+  - 180 of the 200 traps (was 1);
+  - CodeIPI 83% (was 57%);
+  - prodnull's malicious repository files 55% (was 44%);
+  - AgentDojo and InjecAgent within a point of before.
+
+  On 3,500 real tool results from coding-agent sessions it flags 3, against 1 before.
+- **A known false alarm.** The model is sure of a test run's output followed by a script printing lines of dialogue that speak to *you*, and these now stand as a warning.
+- **The levels move with the model.** Lowest is still the default. A level you chose before stays that level. On its first start, Keepmum downloads the new model (164 MB) in the background, and until the download finishes the check cannot score.
+
+## Fewer false alarms
+
+- **Binary files read as text.** A model that read a `.docx`, an image or a database as text got a wall of mangled bytes, which the check scored as if it were writing. That text is now read as a mark, `[data]`, or as the English it holds, such as a Word document's own words.
+
+See [Sensitivity](https://keepmum.app/docs/checks/sensitivity/) for what each level flags and catches.</description>
+      <enclosure url="https://keepmum.app/update/v0.1.0a18/Keepmum-0.1.0a18.dmg" length="44723597" type="application/octet-stream" sparkle:edSignature="qPXd4B+U0SFQJgutCL4UAKH8Ud++dcj/v2s37MOljMfD/glQiX7v0TWgYRCgIuzM9m1aJDAURAyiRsnAUvVjBA=="></enclosure>
+    </item>
+    <item>
       <title>keepmum 0.1.0a17</title>
       <pubDate>Mon, 07 Dec 2026 08:46:51 GMT</pubDate>
       <sparkle:version>10017</sparkle:version>
@@ -776,6 +819,6 @@ Feedback and bug reports are welcome in [Issues](https://github.com/blueandhack/
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: q+RICEw/1HrZPvQSmI4++9uwXBVPC2Q9EJuRkQcMZsedLb8jQB4xIr60a85D2Y67MHSpD4O62VEeU9Dq5+RqAg==
-length: 79727
+edSignature: MuV4HWOHHItctF/tL/CsYGLYPuvv9bJwV1uBjvXxsOUAUL8EIlbwNBZyE7dVwCawYMnpqY5npsysIdpoNbqxDQ==
+length: 83294
 -->
