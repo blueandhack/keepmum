@@ -89,7 +89,7 @@ A release is a notarized `Keepmum-<version>.dmg` on the repository's GitHub Rele
 **Each release** runs the unit tests, then the live e2e suite (`e2e/release-check.sh`: every
 agent in a Docker container of its own, up to 16 at once, on API keys from 1Password: Codex, opencode
 and pi on gpt-6-luna, Claude Code on Claude Haiku 5.5, the Antigravity CLI on Gemini 3.8 Flash; about
-$0.70 a pass). Docker must be running. A failure in either stops it. `SKIP_LIVE=1`
+$2.30 a pass, most of it agy's, in about 10 minutes). Docker must be running. A failure in either stops it. `SKIP_LIVE=1`
 releases without the live run, when the keys are not at hand or a fix cannot wait; it says so. Before
 either, it checks that keepmum.app's counting Worker is deployed with the last change to `worker/`
 (`.github/workflows/worker.yml` deploys it from `main`; `SKIP_WORKER=1` skips the check).

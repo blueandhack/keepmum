@@ -12,8 +12,9 @@
 # Flash (Low). Each agent's runs go several at once, up to 16 containers (E2E_JOBS), and runs that use a
 # model on this Mac up to 8 at once (E2E_MODEL_JOBS), each with model servers of its own. Before Dec 7,
 # 2026 the four ran on this Mac one run per agent at a time, and agy beside them on the user's Google
-# login: over 40 minutes for a pass (Dec 6), set by agy. The cost of a pass is printed at the end (Dec 6: $0.69
-# for the four). Results and costs: e2e/results/live-*/summary.md.
+# login: over 40 minutes for a pass (Dec 6), set by agy. In containers a pass took 10 minutes and cost
+# $2.28 (Dec 7), $1.64 of it agy's, which cost nothing on a login; the cost is printed at the end.
+# Results and costs: e2e/results/live-*/summary.md.
 #
 # A case and agent that fails is run twice more; one a retry passed does not fail the check unless it
 # leaked (e2e/triage.py).

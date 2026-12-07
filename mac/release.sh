@@ -4,7 +4,7 @@
 #   ./release.sh                  build, sign with Developer ID, notarize, staple -> dist/
 #   SKIP_NOTARIZE=1 ./release.sh  the same with any identity and no notarization, to test the steps
 #   SKIP_LIVE=1 ./release.sh      without the live e2e run (e2e/release-check.sh: real models on API
-#                                 keys from 1Password, in Docker, ~$0.70), when the keys are not at hand
+#                                 keys from 1Password, in Docker, ~$2.30), when the keys are not at hand
 #   APP_OUT=build/release/Keepmum.app ./release.sh   build there, leaving build/Keepmum.app (an app in use) alone
 #   SKIP_WORKER=1 ./release.sh    without checking that keepmum.app's counting Worker is deployed
 #
