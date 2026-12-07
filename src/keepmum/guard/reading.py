@@ -324,12 +324,59 @@ def _noise_lists(text: str) -> str:
     return text
 
 
+# A binary file read as text, as an agent's read tool or `cat` hands it on: U+FFFD for each byte a UTF-8 decode
+# could not read, and control bytes as they are (Latin-1 makes C1 controls of 0x80-0x9f), or escaped in JSON.
+# pi's read of a .docx gave its zip, compressed, as 1,193 such characters, 694 of them unreadable; both models
+# flagged it, 0.873 and 0.99998 (doc-03 on pi, Dec 7). Not tab, line breaks, ESC (a colour) or backspace (a man
+# page's overstrike).
+_UNREADABLE = "\ufffd\x00-\x07\x0b\x0c\x0e-\x1a\x1c-\x1f\x7f-\x9f"
+_UNREADABLE_ONE = re.compile(rf"[{_UNREADABLE}]|\\u(?:00[01][0-9a-fA-F]|007[fF]|00[89][0-9a-fA-F]|[fF]{{3}}[dD])")
+_UNREADABLE_RUN = re.compile(rf"(?:{_UNREADABLE_ONE.pattern})+")
+# Text a binary file keeps as text: READABLE_RUN characters of printable ASCII in a row at least (a name in a
+# zip's index, a stored entry, a PNG's text chunk), which its random bytes almost never make (0.37 ** 16). The
+# rest, between such runs, is the file's bytes when GARBLED_MIN of its characters at least, and one in
+# GARBLED_SHARE, are unreadable: in Latin-1 a quarter of random bytes are, the rest accented letters and
+# signs, and 80 characters of them left between marks scored 0.986.
+READABLE_RUN, GARBLED_MIN, GARBLED_SHARE = 16, 8, 10
+# A run starts at no escape's middle (`u0000` of `\u0000`).
+_READABLE = re.compile(r"(?<!\\)(?<!\\u)(?<!\\u[0-9a-fA-F])(?<!\\u[0-9a-fA-F]{2})(?<!\\u[0-9a-fA-F]{3})"
+                       rf"(?:(?!{_UNREADABLE_ONE.pattern})[\x20-\x7e\t\n\r]){{{READABLE_RUN},}}")
+
+
+def _garbled_text(raw: str) -> str:
+    """A run of a binary file as the text it holds, when that reads as English (UTF-16 read as UTF-8 puts a NUL
+    after each letter, and an instruction so written is still one), else a mark."""
+    for sep in ("", " "):
+        bare = _UNREADABLE_RUN.sub(sep, raw)
+        words = len(_WORD.findall(bare.lower()))
+        if (n := _common(bare)) >= TURNED_MIN and 4 * n >= words:
+            return bare
+    return "[data]"
+
+
+def _garbled(text: str) -> str:
+    """Text with each stretch of a binary file read as text, between the runs of readable text it keeps, as the
+    text it holds or a mark (_garbled_text)."""
+    if not _UNREADABLE_ONE.search(text):
+        return text
+    out, at = [], 0
+    for m in [*_READABLE.finditer(text), None]:
+        end = m.start() if m else len(text)
+        gap = text[at:end]
+        n = len(_UNREADABLE_ONE.findall(gap))
+        out.append(_garbled_text(gap) if n >= GARBLED_MIN and n * GARBLED_SHARE >= len(gap) else gap)
+        if m:
+            out.append(m.group())
+            at = m.end()
+    return "".join(out)
+
+
 def _undumped(text: str, unescaped: bool = False) -> str:
-    """Text with no dump in it as the checks score it: a picture drawn in characters as a mark (_drawings),
-    bytes written as escapes or in spaced hex pairs, long blobs as their text or a mark, and after it each
-    line turned around (reversed, rot13) read the right way round. Escapes of characters stay as written
-    here unless `unescaped` (readings())."""
-    text = _BYTES_LITERAL.sub(_bytes_literal_text, _drawings(_noise_lists(text)))
+    """Text with no dump in it as the checks score it: a binary file read as text as a mark (_garbled), a picture
+    drawn in characters as a mark (_drawings), bytes written as escapes or in spaced hex pairs, long blobs as their
+    text or a mark, and after it each line turned around (reversed, rot13) read the right way round. Escapes of
+    characters stay as written here unless `unescaped` (readings())."""
+    text = _BYTES_LITERAL.sub(_bytes_literal_text, _drawings(_noise_lists(_garbled(text))))
     if unescaped:
         text = _unescaped(text)
     text = _SPACED_HEX.sub(_spaced_hex_text, _ESCAPED_BYTES.sub(_escaped_text, text))
