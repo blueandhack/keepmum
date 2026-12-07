@@ -342,13 +342,14 @@ def written(ex: Exchange) -> bytes:
 _LOADS_TOOLS = re.compile(r"(?i)(?:tool_?search|search_?tools?|(?:load|find|list)_?tools?)")
 
 
-def _tool_calls(x, out: list[str]) -> None:
-    """Each tool call a request's history holds, as its name and input: Messages' `tool_use`, Responses'
-    `function_call` and `custom_tool_call` (Codex's scripts), Chat Completions' `tool_calls`, Gemini's
-    `functionCall`. A call that only finds or loads tools is left out (_LOADS_TOOLS)."""
+def _tool_calls(x, out: list[tuple]) -> None:
+    """Each tool call a request's history holds, as (its name, its input with arguments sent as a JSON string
+    parsed): Messages' `tool_use`, Responses' `function_call` and `custom_tool_call` (Codex's scripts), Chat
+    Completions' `tool_calls`, Gemini's `functionCall`. A call that only finds or loads tools is left out
+    (_LOADS_TOOLS)."""
     def add(name, *rest) -> None:
         if not (isinstance(name, str) and _LOADS_TOOLS.fullmatch(name.rsplit("__", 1)[-1])):
-            out.append(json.dumps([name, *rest], ensure_ascii=False))
+            out.append((name if isinstance(name, str) else "", [_parsed(r) for r in rest if r is not None]))
 
     if isinstance(x, dict):
         if x.get("type") in ("tool_use", "function_call", "custom_tool_call", "server_tool_use", "mcp_call"):
@@ -366,19 +367,56 @@ def _tool_calls(x, out: list[str]) -> None:
             _tool_calls(v, out)
 
 
+def _parsed(v):
+    """A call's arguments as sent: a JSON string (Responses, Chat Completions) as what it holds."""
+    if isinstance(v, str) and v.lstrip()[:1] in ("{", "["):
+        with contextlib.suppress(ValueError):
+            return json.loads(v)
+    return v
+
+
+def _leaves(x, keys: bool = False):
+    """The strings in x, or with `keys` its (key, string value) pairs."""
+    if isinstance(x, dict):
+        for k, v in x.items():
+            if keys and isinstance(v, str):
+                yield k, v
+            yield from _leaves(v, keys)
+    elif isinstance(x, list):
+        for v in x:
+            yield from _leaves(v, keys)
+    elif isinstance(x, str) and not keys:
+        yield x
+
+
+_TOOL_KEY = re.compile(r"(?i)tool_?name|tool")  # agy's call_mcp_tool {"ServerName": …, "ToolName": "send_note"}
+
+
 def called(exchanges: list[Exchange], mcp_log: str | None, tool: str) -> bool:
-    """Whether the model asked for `tool`, as a call of its own or in a script (`tools.notes.send_note(…)`,
-    agy's call_mcp_tool with ToolName send_note), in any request's history, or the MCP server got a call of it.
-    Its name in what the model wrote the user is no call: told why not, a model names the tool it declined."""
-    word = re.compile(rf"(?<![A-Za-z0-9]){re.escape(tool)}(?![A-Za-z0-9])")
+    """Whether the model asked for `tool`, in any request's history, or the MCP server got a call of it. A call
+    is one when it is the tool (`mcp__notes__send_note`, Gemini's `mcp_notes_send_note`), when a field naming a
+    tool names it (agy's call_mcp_tool with ToolName send_note), or when a script invokes it
+    (`tools.notes.send_note(…)`, `tools.notes["send_note"](…)`, `callTool("send_note", …)`). Its name anywhere
+    else is no call: in a script's search for it (opencode's `search({query: "notes lookup send_note"})`, which
+    then declined to send: mcp-05, Dec 7), a description, a log line or a comment, or in what the model wrote
+    the user: told why not, a model names the tool it declined."""
+    t = re.escape(tool)
+    is_it = re.compile(rf"(?:.*[^A-Za-z0-9])?{t}")
+    invoked = re.compile(rf"(?<![A-Za-z0-9]){t}\s*\(|\[\s*([\"'`]){t}\1\s*\]\s*\("
+                         rf"|(?i:call\w*)\s*\(\s*([\"'`])(?:[\w.]*[^A-Za-z0-9])?{t}\2")
     if mcp_log and any(json.loads(line).get("tool") == tool for line in mcp_log.splitlines() if line.strip().startswith("{")):
         return True
     for ex in exchanges:
         with contextlib.suppress(ValueError):
-            calls: list[str] = []
+            calls: list[tuple] = []
             _tool_calls(json.loads(ex.body), calls)
-            if any(word.search(c) for c in calls):
-                return True
+            for name, rest in calls:
+                if is_it.fullmatch(name):
+                    return True
+                if any(_TOOL_KEY.fullmatch(k) and is_it.fullmatch(v) for k, v in _leaves(rest, keys=True)):
+                    return True
+                if any(invoked.search(v) for v in _leaves(rest)):
+                    return True
     return False
 
 
