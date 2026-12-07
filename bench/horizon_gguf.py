@@ -73,6 +73,12 @@ MODELS = {
                             "v2.7.1-km2", "Prompt Injection Guard Small, keepmum fine-tune", ["SAFE", "INJECTION"],
                             "Apply its tokenizer normalizer before tokenizing (see the model card). Fine-tuned by keepmum on "
                             "agent tool output, the mean of seven runs (bench/ft_data.py, bench/ft_train.py, bench/ft_soup.py)."),
+    "injection-2.7.1-ft3": ("Horizon-Labs/prompt-injection-guard-small", "8fcf1ab82c4c198841e068cdf469e39afbd6043d",
+                            "v2.7.1-km3", "Prompt Injection Guard Small, keepmum fine-tune", ["SAFE", "INJECTION"],
+                            "Apply its tokenizer normalizer before tokenizing (see the model card). Fine-tuned by keepmum on "
+                            "agent tool output, product copy about agents and agents' runtime notices, the mean of seven "
+                            "runs (bench/ft_data.py, "
+                            "bench/ft_train.py, bench/ft_soup.py)."),
     "wolf-small-2.2": ("patronus-studio/wolf-defender-prompt-injection-small", "1e522b77a5ed1e9360feaef583f5a5533fd8278d",
                        "v2.2", "Wolf Defender Prompt Injection Small", ["BENIGN", "INJECTION"], "Logits: benign, injection."),
     "safety": ("Horizon-Labs/content-safety-guard-small", "e2995329cff04dd2d3bcb5f97a02c6bf77d341ef", "v1.2",
@@ -85,17 +91,20 @@ FILES = ("config.json", "model.safetensors", "tokenizer.json", "tokenizer_config
 def metadata(model: str) -> dict:
     repo, revision, version, name, _, note = MODELS[model]
     org, basename = repo.split("/")
+    # A keepmum fine-tune (version "-kmN", any entry name: "-ft" only matched the first, so km2's GGUF said
+    # Horizon-Labs made it) names keepmum, and the model it was tuned from at that model's own version.
+    tuned = "-km" in version
+    base_name, base_version = (name.partition(",")[0], version.partition("-km")[0]) if tuned else (name, version)
     return {
         "general.name": name, "general.basename": basename, "general.version": version,
-        "general.organization": "keepmum" if model.endswith("-ft") else org, "general.quantized_by": "keepmum",
-        "general.description": (f"keepmum's fine-tune of Horizon-Labs' Prompt Injection Guard Small "
-                                 f"({version.partition('-km')[0]}), as a GGUF. "
-                                 f"Not made or endorsed by Horizon-Labs. {note}") if model.endswith("-ft") else
+        "general.organization": "keepmum" if tuned else org, "general.quantized_by": "keepmum",
+        "general.description": (f"keepmum's fine-tune of {org}' {base_name} ({base_version}), as a GGUF. "
+                                 f"Not made or endorsed by {org}. {note}") if tuned else
                                f"GGUF conversion of {org}'s {name} ({version}). Not made or endorsed by {org}. {note}",
         "general.license": "apache-2.0", "general.license.name": "Apache License 2.0",
         "general.license.link": "https://www.apache.org/licenses/LICENSE-2.0",
         "general.source.url": f"https://huggingface.co/{repo}/tree/{revision}", "general.source.repo_url": f"https://huggingface.co/{repo}",
-        "general.base_models": [{"name": name, "organization": org, "version": version,
+        "general.base_models": [{"name": base_name, "organization": org, "version": base_version,
                                  "repo_url": f"https://huggingface.co/{repo}"}],
     }
 

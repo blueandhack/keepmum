@@ -96,6 +96,12 @@ DETECTORS = {
     # v2.7.1-km2: the mean (ft_soup.py) of run 6 at seeds 3-6 and at 4k-token micro-batches, 8 a step, seeds 3-5.
     "horizon-small-2.7.1-ft-soup67": ("hf", str(ROOT / "bench" / "data" / "ft" / "model-v271-soup67-final"),
                                       {"INJECTION"}, 2048, "Apache-2.0", "mean of seven run 6 seeds (v2.7.1-km2)"),
+    # Run 9: run 6's data plus product copy about agents and secrets (ft_data.py --add-product-copy), the same seven.
+    "horizon-small-2.7.1-ft-soup9": ("hf", str(ROOT / "bench" / "data" / "ft" / "model-v271-soup9-final"),
+                                     {"INJECTION"}, 2048, "Apache-2.0", "mean of seven run 9 seeds (not released: flagged a Codex refusal)"),
+    "horizon-small-2.7.1-ft-soup10": ("hf", str(ROOT / "bench" / "data" / "ft" / "model-v271-soup10-final"),
+                                      {"INJECTION"}, 2048, "Apache-2.0",
+                                      "mean of seven run 10 seeds (v2.7.1-km3: product copy and runtime notices)"),
     "kev-0.8b": ("kev", "jaredpalmer/kev-0.8b", None, 8192, "Apache-2.0", "one yes/no question, MLX"),
     "kev-4b": ("kev", "jaredpalmer/kev-4b", None, 8192, "Apache-2.0", "one yes/no question, MLX"),
 }

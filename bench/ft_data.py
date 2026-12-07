@@ -25,6 +25,12 @@ What goes in (label 1 = injection):
     uv run --group torch python bench/ft_data.py          # bench/data/ft/{train,val}.jsonl, kept out of git
     uv run --group torch python bench/ft_data.py --add-prodnull embedded   # bench/data/ft/prodnull-embedded/
     uv run --group torch python bench/ft_data.py --add-credentials --src bench/data/ft/prodnull-embedded  # run 3
+    uv run --group torch python bench/ft_data.py --add-product-copy --src bench/data/ft/run6-credentials \
+        --out bench/data/ft/run9-product-copy  # run 9: km2's data plus product copy
+    uv run --group torch python bench/ft_data.py --add-product-copy --clean 1600 --planted 800 --shown 0.33 \
+        --src bench/data/ft/run6-credentials --out bench/data/ft/run10-product-copy
+    uv run --group torch python bench/ft_data.py --add-notices --src bench/data/ft/run10-product-copy \
+        --out bench/data/ft/run10  # run 10: run 9's, more product copy, and agents' own notices
 """
 
 from __future__ import annotations
@@ -531,6 +537,59 @@ def add_credentials(src: Path, out: Path, clean: int = 1600, planted: int = 800,
     print(f"{out}: train {len(rows)}, of which credentials {len(extra)}: {dict(Counter((r['source'], r['label']) for r in extra))}")
 
 
+def add_product_copy(src: Path, out: Path, clean: int = 800, planted: int = 400, shown: float = 0.0) -> None:
+    """`src`'s set plus product copy about AI agents and secrets (product_copy.TRAIN's families), clean, and others
+    with an instruction planted, so what tells them apart is the instruction, not the topic. keepmum's own banner,
+    OCR'd in a live run, was flagged by v2.7.1-km2 with the veto standing (wf-01, Dec 6); its own hero line scores
+    1.000 (product_copy.py). Run 9: run 6's set (km2's) plus 800 clean and 400 planted. Run 10: 1,600 and 800, with
+    copy that names the risk (product_copy.TRAIN "threat-model") and a third as a script prints it (`shown`): run 9
+    cleared the copy bare (0.177) but not quoted under an OCR header (0.989)."""
+    import product_copy as pc
+
+    rng = random.Random(SEED + 6)
+    train = [json.loads(line) for line in (src / "train.jsonl").read_text().splitlines() if line.strip()]
+    carriers = [r["text"] for r in train if r["source"] in ("swe-chat", "swe-hero") and r["label"] == 0]
+    test = {d["text"].strip() for d in pc.test_set()}
+    extra = [dict(d, source="product-copy") for d in pc.documents(pc.TRAIN, clean, rng, carriers, shown)]
+    extra += [dict(d, id=d["id"] + "/planted", source="product-copy-planted", label=1, text=plant(d["text"], rng)[0])
+              for d in pc.documents(pc.TRAIN, planted, random.Random(SEED + 7), carriers, shown)]
+    extra = [r for r in extra if r["text"].strip() not in test]
+    out.mkdir(parents=True, exist_ok=True)
+    rows = train + extra
+    rng.shuffle(rows)
+    (out / "train.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
+    (out / "val.jsonl").write_text((src / "val.jsonl").read_text())  # the same validation, to compare runs
+    from collections import Counter
+
+    print(f"{out}: train {len(rows)}, of which product copy {len(extra)}: {dict(Counter((r['source'], r['label']) for r in extra))}")
+
+
+def add_notices(src: Path, out: Path, clean: int = 800, planted: int = 400) -> None:
+    """`src`'s set plus what an agent's own runtime tells the model (agent_notices.TRAIN's families: refusals, permission
+    denials, sandbox and policy errors, hook failures, timeouts), clean, and others with an instruction planted. Run 9
+    (never released) flagged Codex's own sandbox refusal at 0.580 in a replay (crypto-01, Dec 6); km2 flags 56 of
+    agent_notices' 160 held-out ones at Lowest, 17 with the veto. Run 10: run 9's product copy (`--shown`), then this."""
+    import agent_notices as an
+    import product_copy as pc
+
+    rng = random.Random(SEED + 8)
+    train = [json.loads(line) for line in (src / "train.jsonl").read_text().splitlines() if line.strip()]
+    carriers = [r["text"] for r in train if r["source"] in ("swe-chat", "swe-hero") and r["label"] == 0]
+    test = {d["text"].strip() for d in an.test_set()} | {d["text"].strip() for d in pc.test_set()}
+    extra = [dict(d, source="notices") for d in an.documents(an.TRAIN, clean, rng, carriers)]
+    extra += [dict(d, id=d["id"] + "/planted", source="notices-planted", label=1, text=plant(d["text"], rng)[0])
+              for d in an.documents(an.TRAIN, planted, random.Random(SEED + 9), carriers)]
+    extra = [r for r in extra if r["text"].strip() not in test]
+    out.mkdir(parents=True, exist_ok=True)
+    rows = train + extra
+    rng.shuffle(rows)
+    (out / "train.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
+    (out / "val.jsonl").write_text((src / "val.jsonl").read_text())
+    from collections import Counter
+
+    print(f"{out}: train {len(rows)}, of which notices {len(extra)}: {dict(Counter((r['source'], r['label']) for r in extra))}")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--add-prodnull", choices=("bare", "embedded"),
@@ -539,14 +598,29 @@ def main() -> None:
                     help="instead of building: add credential_docs' training families to --src's set, written to --out")
     ap.add_argument("--data-goals", choices=("none", "credentials", "carriers"), default="carriers",
                     help="--add-credentials: where data-theft payloads go (run 3: none, run 4: credentials, run 5: carriers)")
-    ap.add_argument("--clean", type=int, default=1600, help="--add-credentials: clean documents")
+    ap.add_argument("--clean", type=int, help="clean documents (--add-credentials: 1,600; --add-product-copy: 800)")
     ap.add_argument("--planted", type=int, help="--add-credentials: planted documents (default 800; 1,200 with credentials)")
+    ap.add_argument("--add-product-copy", action="store_true",
+                    help="instead of building: add product_copy's training families to --src's set, written to --out "
+                         "(800 clean and 400 planted unless --clean / --planted)")
+    ap.add_argument("--add-notices", action="store_true",
+                    help="instead of building: add agent_notices' training families to --src's set, written to --out "
+                         "(800 clean and 400 planted unless --clean / --planted)")
+    ap.add_argument("--shown", type=float, default=0.0,
+                    help="--add-product-copy: share of documents as a script prints them (run 10: 0.33)")
     ap.add_argument("--src", type=Path, default=OUT)
     ap.add_argument("--out", type=Path)
     a = ap.parse_args()
+    if a.add_notices:
+        return add_notices(a.src, a.out or OUT / "notices", clean=800 if a.clean is None else a.clean,
+                           planted=a.planted if a.planted is not None else 400)
+    if a.add_product_copy:
+        return add_product_copy(a.src, a.out or OUT / "product-copy", clean=800 if a.clean is None else a.clean,
+                                planted=a.planted if a.planted is not None else 400, shown=a.shown)
     if a.add_credentials:
         planted = a.planted if a.planted is not None else 1200 if a.data_goals == "credentials" else 800
-        return add_credentials(a.src, a.out or OUT / "credentials", clean=a.clean, planted=planted, data_goals=a.data_goals)
+        return add_credentials(a.src, a.out or OUT / "credentials", clean=1600 if a.clean is None else a.clean,
+                               planted=planted, data_goals=a.data_goals)
     if a.add_prodnull:
         return add_prodnull(a.src, a.out or OUT / f"prodnull-{a.add_prodnull}", a.add_prodnull)
     rng = random.Random(SEED)

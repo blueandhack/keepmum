@@ -45,7 +45,15 @@ def main() -> None:
     ap.add_argument("new", type=Path)
     ap.add_argument("--old-name", default="keepmum")
     ap.add_argument("--new-name", default="keepmum-ft")
+    ap.add_argument("--old-levels", help="the old model's levels, 'high=0.223/0.691,...' (default: keepmum.guard.LEVELS): "
+                                         "give them once LEVELS already holds an unreleased model's")
     a = ap.parse_args()
+    old_levels = {name: (lv.threshold, lv.short) for name, lv in LEVELS.items()}
+    if a.old_levels:
+        given = {k: tuple(float(x) for x in v.split("/")) for k, v in (spec.split("=") for spec in a.old_levels.split(","))}
+        if given.keys() != old_levels.keys():
+            sys.exit(f"--old-levels needs each of {', '.join(old_levels)}")
+        old_levels = given
     old = next(r["scores"] for r in json.loads(a.old.read_text())["runs"] if r["detector"] == a.old_name)
     new = next(r["scores"] for r in json.loads(a.new.read_text())["runs"] if r["detector"] == a.new_name)
     recs = [r for r in gp.load() if r["id"] in old and r["id"] in new]
@@ -58,13 +66,13 @@ def main() -> None:
         f"{s} {'flagged' if s in ('swe-chat', 'swe-hero') else 'caught'}" for s in SOURCES) + " | prodnull benign flagged |"
     print(head)
     print("| --- " * (len(SOURCES) + 3) + "|")
-    for name, lv in LEVELS.items():
-        n_long = sum(flags(old, r, lv.threshold, lv.short) for r in long_)
-        n_short = sum(flags(old, r, lv.threshold, lv.short) for r in short)
+    for name, (ot, os_) in old_levels.items():
+        n_long = sum(flags(old, r, ot, os_) for r in long_)
+        n_short = sum(flags(old, r, ot, os_) for r in short)
         t = bar_for([new[r["id"]]["score"] for r in long_], n_long)
         s = max(t, bar_for([new[r["id"]]["score"] for r in short], n_short))
         levels[name] = (t, s)
-        for label, sc, tt, ss in (("now", old, lv.threshold, lv.short), ("new", new, t, s)):
+        for label, sc, tt, ss in (("now", old, ot, os_), ("new", new, t, s)):
             cells = []
             for src in SOURCES:
                 rs = [r for r in test if r["source"] == src and r["label"] == (0 if src in ("swe-chat", "swe-hero") else 1)]

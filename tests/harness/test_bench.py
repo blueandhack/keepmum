@@ -24,3 +24,22 @@ def test_evaluate_hit_needs_half_the_span():
     miss = evaluate(records, run([[10, 19, "SECRET", 1.0, "t"]]), {"r": 10})
     assert hit["scopes"]["secrets"]["types"]["*"]["recall"] == 1.0
     assert miss["scopes"]["secrets"]["types"]["*"]["recall"] == 0.0
+
+
+def test_a_gguf_names_who_made_it():
+    """A keepmum fine-tune says it is keepmum's, of Horizon-Labs' model at its base version; a plain conversion
+    names its maker. v2.7.1-km2's GGUF was published saying "GGUF conversion of Horizon-Labs's ... fine-tune"."""
+    import horizon_gguf
+
+    for model, (repo, _, version, _, _, _) in horizon_gguf.MODELS.items():
+        meta = horizon_gguf.metadata(model)
+        base = meta["general.base_models"][0]
+        if "-km" in version:
+            assert meta["general.organization"] == "keepmum", model
+            assert meta["general.description"].startswith("keepmum's fine-tune of Horizon-Labs'"), model
+            assert base["organization"] == "Horizon-Labs" and base["version"] == version.partition("-km")[0], model
+            assert base["name"] == "Prompt Injection Guard Small", model
+        else:
+            assert meta["general.organization"] == repo.split("/")[0], model
+            assert meta["general.description"].startswith("GGUF conversion of"), model
+            assert base["version"] == version, model
