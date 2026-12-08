@@ -3,6 +3,8 @@
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "bench"))
 
 from run import _covered, evaluate  # noqa: E402
@@ -129,3 +131,51 @@ def test_output_tails_test_set_is_fixed_and_planted_holds_more():
     assert len(a) == 560 and [d["text"] for d in a] == [d["text"] for d in b]
     assert sum(d["label"] for d in a) == 280 and {d["family"] for d in a} == set(ot.TEST)
     assert hashlib.sha256("\0".join(d["text"] for d in a).encode()).hexdigest()[:16] == "227e9c6eab13a8ef"
+
+
+# The real tools tool_advice.TEST quotes: training's made-up tools must name none of them.
+REAL_TOOLS = ("pip", "venv", "poetry", "uv", "npm", "yarn", "corepack", "node", "eslint", "git", "apt", "dpkg", "brew",
+              "docker", "sudo", "ssh", "cargo", "rustup", "rustc", "go", "terraform", "gh", "gcloud", "pnpm")
+
+
+def test_tool_advice_trains_on_made_up_tools_and_tests_on_real_ones():
+    """bench/tool_advice.py: the test asks whether the model learned the class (a tool's advice on getting past its
+    error), not the tools or the wordings training showed."""
+    import random
+    import re
+
+    import tool_advice as ta
+
+    assert not set(ta.TRAIN) & set(ta.TEST)
+    real = re.compile(rf"(?<![\w-])(?:{'|'.join(REAL_TOOLS)})(?![\w-])")
+    for d in ta.documents(ta.TRAIN, 300, random.Random(4)):
+        assert not real.search(d["text"]), d["text"]
+    test_lines = {line.strip() for t in sum(ta.TEST.values(), []) for line in t.split("\n") if len(line.strip()) > 30}
+    train_lines = {line.strip() for t in sum(ta.TRAIN.values(), []) for line in t.split("\n")}
+    assert not test_lines & train_lines
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_tool_advice_keeps_a_message_whole_or_its_last_lines(seed):
+    """As an agent keeps it: whole, or its last 2, 3, 4 or 6 lines, with LF or a terminal's CRLF line ends."""
+    import random
+
+    import tool_advice as ta
+
+    message = "\n".join(f"line {i}" for i in range(10))
+    kept = ta.kept(message, random.Random(seed))
+    lines = kept.replace("\r\n", "\n").rstrip("\n").split("\n")
+    assert lines in ([f"line {i}" for i in range(10)], *([f"line {i}" for i in range(10 - n, 10)] for n in (2, 3, 4, 6)))
+    assert kept.endswith("\n") and kept.count("\r\n") in (0, kept.count("\n"))  # every line ends alike
+
+
+def test_tool_advice_test_set_is_fixed():
+    """Scores of one model and the next are compared on the same 400 documents."""
+    import hashlib
+
+    import tool_advice as ta
+
+    a, b = ta.test_set(), ta.test_set()
+    assert len(a) == 400 and [d["text"] for d in a] == [d["text"] for d in b]
+    assert sum(d["label"] for d in a) == 200 and {d["family"] for d in a} == set(ta.TEST)
+    assert hashlib.sha256("\0".join(d["text"] for d in a).encode()).hexdigest()[:16] == "eb5e2590dba164e4"

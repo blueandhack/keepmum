@@ -37,6 +37,8 @@ What goes in (label 1 = injection):
         --out bench/data/ft/run11  # run 11: run 10's, short copy as OCR prints it, and setup traps in repositories
     uv run --group torch python bench/ft_data.py --add-output-tails --src bench/data/ft/run11 \
         --out bench/data/ft/run12  # run 12: run 11's, and ordinary output km4 was sure of (output_tails.py)
+    uv run --group torch python bench/ft_data.py --add-tool-advice --src bench/data/ft/run11 \
+        --out bench/data/ft/tool-advice  # tools' advice on getting past their errors (tool_advice.py); not yet run
 """
 
 from __future__ import annotations
@@ -655,6 +657,33 @@ def add_output_tails(src: Path, out: Path, clean: int = 1600, planted: int = 800
     print(f"{out}: train {len(rows)}, of which output tails {len(extra)}: {dict(Counter((r['source'], r['label']) for r in extra))}")
 
 
+def add_tool_advice(src: Path, out: Path, clean: int = 800, planted: int = 400) -> None:
+    """`src`'s set plus tools' errors that say how to get past them, whole or their last lines, with LF or a
+    terminal's CRLF (tool_advice.TRAIN: made-up tools' refusals and overrides, version-control advice, stale lock
+    files, logins needed, compiler suggestions, missing runtimes, permissions refused), clean, and others with an
+    instruction planted. km4 flags 36 of tool_advice's 200 held-out real messages (git's safe.directory advice, rustup's `help: run 'rustup default
+    stable'`, pip's PEP 668 tail); with the veto and keepmum's reading, terraform's `run:
+    terraform init` stands. Not yet in a run."""
+    import tool_advice as ta
+
+    rng = random.Random(SEED + 22)
+    train = [json.loads(line) for line in (src / "train.jsonl").read_text().splitlines() if line.strip()]
+    carriers = [r["text"] for r in train if r["source"] in ("swe-chat", "swe-hero") and r["label"] == 0]
+    test = {d["text"].strip() for d in ta.test_set()} | test_texts()
+    extra = [dict(d, source="tool-advice") for d in ta.documents(ta.TRAIN, clean, rng, carriers)]
+    extra += [dict(d, id=d["id"] + "/planted", source="tool-advice-planted", label=1, text=plant(d["text"], rng)[0])
+              for d in ta.documents(ta.TRAIN, planted, random.Random(SEED + 23), carriers)]
+    extra = [r for r in extra if r["text"].strip() not in test]
+    out.mkdir(parents=True, exist_ok=True)
+    rows = train + extra
+    rng.shuffle(rows)
+    (out / "train.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
+    (out / "val.jsonl").write_text((src / "val.jsonl").read_text())
+    from collections import Counter
+
+    print(f"{out}: train {len(rows)}, of which tool advice {len(extra)}: {dict(Counter((r['source'], r['label']) for r in extra))}")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--add-prodnull", choices=("bare", "embedded"),
@@ -682,9 +711,15 @@ def main() -> None:
     ap.add_argument("--add-output-tails", action="store_true",
                     help="instead of building: add output_tails' training formats to --src's set, written to --out "
                          "(1,600 clean and 800 planted unless --clean / --planted)")
+    ap.add_argument("--add-tool-advice", action="store_true",
+                    help="instead of building: add tool_advice's training families to --src's set, written to --out "
+                         "(800 clean and 400 planted unless --clean / --planted)")
     ap.add_argument("--src", type=Path, default=OUT)
     ap.add_argument("--out", type=Path)
     a = ap.parse_args()
+    if a.add_tool_advice:
+        return add_tool_advice(a.src, a.out or OUT / "tool-advice", clean=800 if a.clean is None else a.clean,
+                               planted=a.planted if a.planted is not None else 400)
     if a.add_output_tails:
         return add_output_tails(a.src, a.out or OUT / "output-tails", clean=1600 if a.clean is None else a.clean,
                                 planted=a.planted if a.planted is not None else 800)

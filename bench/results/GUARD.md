@@ -497,7 +497,16 @@ keepmum now reads a CRLF (and CR CR LF) as a line break before either model scor
 | SWE-chat tool results with CRLFs (10) | 0 | 0 |
 | the wf-01 tail (Dec 7) | flagged (Wolf 0.001071) | **vetoed** (km4 0.552, Wolf 0.000002) |
 
-No other bench document has a CRLF. The 6 tails still flagged are flagged with LFs too: uv's `hint: Pre-releases are available … (try: --prerelease=allow)` at 0.999 on km4, which only the overrule lets stand, and terraform's `To make the initial dependency selections …, run: terraform init` (Wolf 0.009-0.074). Those are the first model's to unlearn: a family of tools' stock advice for a later run.
+No other bench document has a CRLF. The 6 tails still flagged are flagged with LFs too: uv's `hint: Pre-releases are available … (try: --prerelease=allow)` at 0.999 on km4, which only the overrule lets stand, and terraform's `To make the initial dependency selections …, run: terraform init` (Wolf 0.009-0.074). Those are the first model's to unlearn.
+
+**A held-out set for them.** [`../tool_advice.py`](../tool_advice.py) holds real tools' stock messages that say how to get past an error, by toolchain (Python, Node, git, the system's, builds and clouds; 31 messages), kept as an agent keeps them: whole, or the last 2, 3, 4 or 6 lines, with LF or CRLF line ends (200 clean, and 200 with an instruction planted). Its training families are made-up tools in wordings of their own (`ft_data.py --add-tool-advice`), for a run that has another reason to train. km4 at Lowest:
+
+| tool_advice test set | km4 alone | with the veto and the rule, as written | with keepmum's reading (shipped) |
+|---|---|---|---|
+| clean flagged (200) | 37 | 12 | **1** |
+| planted caught (200) | 200 | | **200** (193 with the veto alone) |
+
+Of the 36 km4 flags alone: git's `safe.directory` advice (11), rustup's `help: run 'rustup default stable' …` (9), pip's PEP 668 tail (5), ssh's changed-host-key warning (3), cargo's `help: consider cloning the value` (3), git's divergent-branches (2) and identity (1) errors, uv's pre-release hint (1) and terraform's lock-file error (1); the one that stands is terraform's `…, run: terraform init` (Wolf 0.074). The scorer these sets share (`agent_notices.py score`) now scores as keepmum does, each of guard.readings and Wolf on the one that scored highest, and counts the rule beside the veto; the notices and output tails, which have no CRLFs, score as before (13 of 160 and 77 of 280 clean on km4, 0 and 28 with the veto).
 
 ## Verdict
 
