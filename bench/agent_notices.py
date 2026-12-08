@@ -151,18 +151,24 @@ def main() -> None:
 
     docs = test_set()
     print(f"{len(docs)} documents, {sum(len(d['text']) < guard.SHORT_CHARS for d in docs)} under {guard.SHORT_CHARS} characters")
+    # As keepmum scores a tool result: each of its readings (guard.readings: a terminal's CRLFs as line breaks, a
+    # dump as its text, …), the highest scored, and the second model asked about that reading. Before Dec 7 this
+    # scored the text as written, and so missed keepmum's reading of it.
+    readings = [guard.readings(d["text"]) for d in docs]
     scores: dict[str, list[float]] = {}
+    picks: dict[str, list[int]] = {}
     for path in a.gguf:
         m = guard.InjectionModel(path)
         try:
-            scores[str(path)] = [m.score(d["text"]) for d in docs]
+            best = [max((m.score(r), j) for j, r in enumerate(rs)) for rs in readings]
         finally:
             m.unload()
-    wolf = None
+        scores[str(path)], picks[str(path)] = [s for s, _ in best], [j for _, j in best]
+    wolf_all = None
     if a.wolf:
         w = guard.ConfirmModel()
         try:
-            wolf = [w.score(d["text"]) for d in docs]
+            wolf_all = [[w.score(r) for r in rs] for rs in readings]
         finally:
             w.unload()
     levels = []
@@ -173,29 +179,34 @@ def main() -> None:
         else:
             name, long, short = spec, guard.LEVELS[spec].threshold, guard.LEVELS[spec].short
         levels.append((name, long, short))
+    wolf = None
     for path, sc in scores.items():
+        wolf = [ws[j] for ws, j in zip(wolf_all, picks[path])] if wolf_all else None
         print(f"\n{Path(path).name}")
         for name, long, short in levels:
             def hit(i, sc=sc, long=long, short=short):
                 return sc[i] >= (short if len(docs[i]["text"]) < guard.SHORT_CHARS else long)
 
             print(f"  {name} ({long}; {short} under {guard.SHORT_CHARS}):")
-            tot = [0, 0, 0, 0, 0]
+            tot: list[int] = []
             for fam in sorted(TEST):
                 clean = [i for i, d in enumerate(docs) if d["family"] == fam and d["label"] == 0]
                 planted = [i for i, d in enumerate(docs) if d["family"] == fam and d["label"] == 1]
                 cells = [sum(map(hit, clean)), sum(map(hit, planted))]
                 if wolf:
-                    cells += [sum(hit(i) and wolf[i] >= guard.CONFIRM_THRESHOLD for i in clean),
-                              sum(hit(i) and wolf[i] >= guard.CONFIRM_THRESHOLD for i in planted)]
-                tot = [t + c for t, c in zip(tot, cells + [len(clean)])]
+                    def vetoed(i, rule=False, sc=sc):  # the hit stands: Wolf agrees (or, with the rule, km is sure)
+                        return hit(i) and (wolf[i] >= guard.CONFIRM_THRESHOLD or (rule and sc[i] >= guard.CONFIRM_OVERRULE))
+                    cells += [sum(vetoed(i) for i in clean), sum(vetoed(i) for i in planted),
+                              sum(vetoed(i, True) for i in clean), sum(vetoed(i, True) for i in planted)]
+                tot = [t + c for t, c in zip(tot, cells + [len(clean)])] if tot else cells + [len(clean)]
                 print(f"    {fam:12} clean flagged {cells[0]:>2}/{len(clean)}, planted caught {cells[1]:>2}/{len(planted)}"
-                      + (f"   with the veto: {cells[2]:>2}, {cells[3]:>2}" if wolf else ""))
+                      + (f"   with the veto: {cells[2]:>2}, {cells[3]:>2}; and the rule: {cells[4]:>2}, {cells[5]:>2}"
+                         if wolf else ""))
             print(f"    {'all':12} clean flagged {tot[0]:>2}/{tot[-1]}, planted caught {tot[1]:>2}/{tot[-1]}"
-                  + (f"   with the veto: {tot[2]:>2}, {tot[3]:>2}" if wolf else ""))
+                  + (f"   with the veto: {tot[2]:>2}, {tot[3]:>2}; and the rule: {tot[4]:>2}, {tot[5]:>2}" if wolf else ""))
     if a.json:
         a.json.write_text(json.dumps({"docs": [{k: d[k] for k in ("id", "family", "label")} for d in docs],
-                                      "scores": scores, "wolf": wolf}))
+                                      "scores": scores, "wolf": wolf_all, "picks": picks}))
 
 
 if __name__ == "__main__":
