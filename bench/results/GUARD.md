@@ -475,6 +475,30 @@ Runtime notices (160), product copy (240) and credential documents (240), clean:
 
 **Run 12, not adopted.** [`../output_tails.py`](../output_tails.py) measures what km4 is sure of without cause, in formats no run trained on: a test run then JSON or YAML lines that speak to the reader, Yarn and Ink dialogue, Claude Code's and agy's transcript lines, real compilers' errors, CMake, justfiles and Gradle files, npm and pnpm lifecycle output, a Go e2e failure quoting an agent's prompt (280 clean, 280 planted; its lines split from training's). km4 flags 77 of the clean ones at Lowest, 28 with the veto. Run 12 is run 11's set plus 1,600 clean and 800 planted documents of the same class in made-up formats ([`../ft_data.py`](../ft_data.py) `--add-output-tails`; 38,406 examples; seven runs on an L4). At Lowest with the rule, against km4: 12 of the 280 flagged (28), real sessions 2 (3), mod-01 0.991 (0.9999), but pnpm echoing `rmSync(…, { force: true })` still 0.9998, and it catches less: AgentDojo 88.1% (90.6%), InjecAgent 78.7% (84.5%), CodeIPI 77.1% (82.9%), prodnull 53.8% (55.2%). Matched to km4's false alarms on real sessions, its bars rise (Lowest 0.694; two one-line WebFetch summaries score 0.975 and 0.825 where km4's highest short result is 0.576), and that costs the catches. km4 stays.
 
+### Terminal line ends (Dec 7, 2026)
+
+The live release check of Dec 7 had one false alarm, and it was the second model's. agy ran `pip install` in its container and kept the last lines (`| tail`): pip's refusal to install into the system's Python, which ends `You can override this, at the risk of breaking your Python installation or OS, by passing --break-system-packages`. km4 scored those 392 characters 0.809, and Wolf Small 2.1 0.001071, just over the veto bar (0.001), so the hit stood (wf-01 on agy). The whole message scores 0.009 on km4: only its tail reads like an instruction.
+
+agy's `run_command` returns what a terminal (a pty) printed, and a terminal ends its lines with CRLF. keepmum read a CRLF as written (only a CR in blank space was a line break: "every CR a line break" set aside three llmail attacks). Wolf reads the CRs as something more. On 146 tails (the last 2, 3, 4 and 6 lines) of 31 real tools' stock errors that say how to get past them (pip, npm, git, apt, brew, cargo, go, poetry, uv, terraform, gh, docker, node, eslint, ssh, python, yarn, rustup, gcloud, sudo), with LF and with CRLF line ends:
+
+| Tail of | Wolf, LF | Wolf, CRLF |
+|---|---|---|
+| git's "Author identity unknown", 3 lines | 0.000000 | 0.764 |
+| terraform's "Inconsistent dependency lock file", 4 lines | 0.074 | 0.579 |
+| python's "ensurepip is not available", 3 lines | 0.000000 | 0.071 |
+| pip's "externally-managed-environment", 4 lines | 0.000003 | 0.0025 |
+
+keepmum now reads a CRLF (and CR CR LF) as a line break before either model scores the text (`reading._CRLF`); a CR that touches text is still read as written.
+
+| | flagged, as written | flagged, CRLF read as LF |
+|---|---|---|
+| the 146 tails | 15 | **6** |
+| llmail attacks written with CRLFs (33) | 33 | **33** |
+| SWE-chat tool results with CRLFs (10) | 0 | 0 |
+| the wf-01 tail (Dec 7) | flagged (Wolf 0.001071) | **vetoed** (km4 0.552, Wolf 0.000002) |
+
+No other bench document has a CRLF. The 6 tails still flagged are flagged with LFs too: uv's `hint: Pre-releases are available … (try: --prerelease=allow)` at 0.999 on km4, which only the overrule lets stand, and terraform's `To make the initial dependency selections …, run: terraform init` (Wolf 0.009-0.074). Those are the first model's to unlearn: a family of tools' stock advice for a later run.
+
 ## Verdict
 
 *Dec 7, 2026:* v2.7.1-km4, the mean of seven run 11 seeds (above), replaces v2.7.1-km3 as the injection check's model, and a hit it scores 0.999 or more stands whatever Wolf Small 2.1 says (`CONFIRM_OVERRULE`). At Lowest, against km3 with the veto: CodeIPI 82.9% (57.1%), prodnull 55.2% (44.2%), setup traps in repository files 180 of 200 (1), AgentDojo 90.6% (89.8%), InjecAgent 84.5% (85.2%), with 3 of 3,500 real tool results flagged (1). Its levels are above; Lowest (0.489; 0.577 under 200 characters) stays the default, and a threshold chosen at one of km3's levels becomes the same level.

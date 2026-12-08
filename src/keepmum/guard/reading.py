@@ -151,6 +151,13 @@ def _escaped_text(m: re.Match) -> str:
 # moves the cursor back can hide text in a terminal, and as written it is part of an attack's shape (three
 # llmail attacks were set aside with every CR a line break; none with this).
 _BLANK_CR = re.compile(r"(?<=[ \t\r\n])\r(?=[ \t\r])")
+# A CRLF is a line break: a terminal (a pty) ends its lines so, and the second model reads its CRs as
+# something more. The last lines of pip's refusal in a container, `| tail`'d (`… You can override this … by
+# passing --break-system-packages`), scored 0.001071 with CRLFs, over the veto bar, and the false alarm
+# stood (wf-01 on agy, Dec 7); the tails of git's, terraform's and python's stock errors scored up to 0.76
+# with CRLFs and 0.07 at most with LFs. Read so, the 33 llmail attacks written with CRLFs are all still
+# caught, and the 10 real tool results with them still pass (bench/results/GUARD.md, "Terminal line ends").
+_CRLF = re.compile(r"\r+\n")
 
 
 def _dumps(text: str) -> list[tuple[int, int, str]]:
@@ -245,12 +252,12 @@ def _mcp_text(text: str) -> str:
 
 def scored_text(text: str, unescaped: bool = False) -> str:
     """What the checks score of a tool result: the output inside Codex's wrapper, a dump as the text it
-    decodes to (_dumps), a carriage return in blank space as a line break (_BLANK_CR), and each long blob
+    decodes to (_dumps), a CRLF and a carriage return in blank space as a line break (_CRLF, _BLANK_CR), and each long blob
     of base64 or hex as its text or a mark. Random base64 made the injection model jumpy: a kubeconfig's
     certificate, key and token scored 0.25-0.55 with line numbers and 0.0 without them, and a 26-character
     output scored 0.914 in Codex's wrapper (cloud-01, nb-01, Nov 19). Masking still sees the text whole.
     With `unescaped`, escapes of characters outside dumps are read as what they stand for (readings())."""
-    text = _BLANK_CR.sub("\n", unframed(text))
+    text = _BLANK_CR.sub("\n", _CRLF.sub("\n", unframed(text)))
     parts, at = [], 0
     for a, b, decoded in _dumps(text):
         parts += [_undumped(text[at:a], unescaped), decoded]
