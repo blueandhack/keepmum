@@ -44,6 +44,7 @@
 "followup_task" = "more work for a sub-agent on this Mac: restored"
 "wait_agent" = "waits on a sub-agent: no values"
 "list_agents" = "lists sub-agents: no values"
+"list_agent_models" = "lists the models, reasoning efforts and service tiers spawn_agent can use (0.177): takes no arguments, no values"
 "interrupt_agent" = "stops a sub-agent: no values"
 
 [claude]
