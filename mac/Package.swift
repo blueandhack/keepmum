@@ -6,7 +6,7 @@ let package = Package(
     platforms: [.macOS(.v14)],
     dependencies: [
         // Updates (Updater.swift): the framework is embedded and signed by build-app.sh.
-        .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.1"),
+        .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.11.0"),
     ],
     targets: [
         .executableTarget(name: "Keepmum", dependencies: [.product(name: "Sparkle", package: "Sparkle")],
