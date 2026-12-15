@@ -26,10 +26,14 @@ jobs:
       # Runs Limbowatch's own image, pinned by digest in the action; reads the checkout only.
       - uses: limbowatch/limbowatch-action@ce923c5949912a7eb4eb71aa5c87acfcca26e129 # v0.1.0a23
         with:
+          # GHSA-gcjm-h3jh-p2vc (Sparkle, Nov 17): a .pkg update can be replayed as a downgrade. Its fix is
+          # "2.11 (and follow mitigations section)", which Limbowatch reads as no fixed version, so it still
+          # flags 2.11.0. keepmum ships an .app in a DMG, which the advisory says is not affected, signs its
+          # feed (SURequireSignedFeed, mitigation 1), and is the only app signed with its key (mitigation 2).
           # GHSA-g36m-r6gw-cj73 (anyio 4.5.0 through 4.16.0, Nov 19): run_process()/open_process() given
           # one Path run it through the shell. keepmum calls neither; the only caller in the app is anyio's
           # own to_process, with a list. No fixed version yet: update anyio when there is, then drop this.
-          extra-args: --ignore GHSA-g36m-r6gw-cj73
+          extra-args: --ignore GHSA-gcjm-h3jh-p2vc --ignore GHSA-g36m-r6gw-cj73
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
