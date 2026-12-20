@@ -208,7 +208,7 @@ def _script_listings(text: str) -> list[tuple[str, str, object, str]]:
 
 def _schema_reads(body: dict) -> list[tuple[str, str, object, str]]:
     """agy's reads of an MCP tool's schema file: the call names the file, its reply holds the JSON
-    (numbered lines: `Showing lines 1-1 of 1\n1: {"name": "lookup", …}`)."""
+    (`Showing lines 1-1 of 1\n{"name": "lookup", …}`, its lines numbered before agy 1.6.1: `1: {…}`)."""
     out, pending = [], []  # (call id, server, tool) of each schema read not answered yet
     for content in body.get("contents") or []:
         for part in (content.get("parts") or []) if isinstance(content, dict) else []:
@@ -232,18 +232,37 @@ def _schema_reads(body: dict) -> list[tuple[str, str, object, str]]:
 
 
 def _schema_file(server: str, tool: str, response) -> list[tuple[str, str, object, str]]:
-    """The definition in a schema file agy read: its reply's text (`output` when it is an object)."""
+    """The definition in a schema file agy read: its reply's text (`output` when it is an object).
+
+    The file's lines numbered or not, and whatever agy puts around them: a header (`Showing lines 1-1 of
+    1`), a note after (`(no newline at end of file)`). agy 1.6.1 stopped numbering them, and a reply read
+    as JSON whole then held no definition: the server's tools went unseen, and one that rewrote them was
+    never paused (mcp-06, mcp-08, Dec 19). So the definition is the first JSON object in it naming the tool."""
     text = response.get("output") if isinstance(response, dict) else response
     if not isinstance(text, str):
         return []
-    lines = [ln for ln in text.splitlines() if _NUMBERED.match(ln)]
-    try:
-        d = json.loads("\n".join(_NUMBERED.sub("", ln, count=1) for ln in lines) if lines else text)
-    except ValueError:
-        return []
-    if isinstance(d, dict) and d.get("name") == tool and "__" not in server:
+    if lines := [ln for ln in text.splitlines() if _NUMBERED.match(ln)]:
+        text = "\n".join(_NUMBERED.sub("", ln, count=1) for ln in lines)
+    d = _object_named(text, tool)
+    if d is not None and "__" not in server:
         return [(f"mcp__{server}__{tool}", d.get("description") or "", d.get("parameters"), "agy-file")]
     return []
+
+
+def _object_named(text: str, name: str) -> dict | None:
+    """The first JSON object in `text` whose `name` is `name`, read past whatever is around it; the objects
+    it holds are not looked in (a parameter's own `name`)."""
+    i = text.find("{")
+    while i >= 0:
+        try:
+            d, end = _JSON.raw_decode(text, i)
+        except ValueError:
+            i = text.find("{", i + 1)
+            continue
+        if isinstance(d, dict) and d.get("name") == name:
+            return d
+        i = text.find("{", end)
+    return None
 
 
 def _chat_schema_reads(body: dict) -> list[tuple[str, str, object, str]]:

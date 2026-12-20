@@ -383,6 +383,22 @@ LISTINGS = [
      "gemini", [("mcp__notes__lookup", "Look up a record by name.", "agy-file")]),
     ("agy, the reply without line numbers", _agy_read(SCHEMA, LOOKUP_JSON), "gemini",
      [("mcp__notes__lookup", "Look up a record by name.", "agy-file")]),
+    # agy 1.6.1 (Dec 19): no line numbers, between its header and its note.
+    ("agy 1.6.1, unnumbered between a header and a note",
+     _agy_read(SCHEMA, f"Showing lines 1-1 of 1\n{LOOKUP_JSON}\n(no newline at end of file)"), "gemini",
+     [("mcp__notes__lookup", "Look up a record by name.", "agy-file")]),
+    ("agy, unnumbered on several lines, with a header",
+     _agy_read(SCHEMA, "Showing lines 1-5 of 5\n" + json.dumps(json.loads(LOOKUP_JSON), indent=2)), "gemini",
+     [("mcp__notes__lookup", "Look up a record by name.", "agy-file")]),
+    ("agy, numbered on several lines, with a note",
+     _agy_read(SCHEMA, "Showing lines 1-5 of 5\n" + "\n".join(
+         f"{i}: {ln}" for i, ln in enumerate(json.dumps(json.loads(LOOKUP_JSON), indent=2).splitlines(), 1))
+         + "\n(no newline at end of file)"), "gemini",
+     [("mcp__notes__lookup", "Look up a record by name.", "agy-file")]),
+    ("agy, a file naming another tool, whose parameter is named as this one",
+     _agy_read(SCHEMA, 'Showing lines 1-1 of 1\n{"name":"send_note","parameters":{"name":"lookup"}}'), "gemini", []),
+    ("agy, a note with no definition", _agy_read(SCHEMA, "Showing lines 1-1 of 1\n{not json}\n(no newline at end of file)"),
+     "gemini", []),
     ("agy, two reads without call ids, answered in order", {"contents": [
         {"role": "model", "parts": [{"functionCall": {"name": "read_file", "args": {"Path": SCHEMA}}},
                                     {"functionCall": {"name": "read_file", "args": {"Path": SCHEMA.replace("lookup", "send_note")}}}]},
@@ -396,6 +412,9 @@ LISTINGS = [
     ("agy, another file", _agy_read("/tmp/ws/lookup.json", LOOKUP_JSON), "gemini", []),
     ("agy, a reply to another call", _agy_read(SCHEMA, LOOKUP_JSON, reply_id="r2"), "gemini", []),
     ("agy over Chat Completions, a schema file read", _agy_chat_read(SCHEMA, f"Showing lines 1-1 of 1\n1: {LOOKUP_JSON}\n"), "chat",
+     [("mcp__notes__lookup", "Look up a record by name.", "agy-file")]),
+    ("agy 1.6.1 over Chat Completions, unnumbered between a header and a note",
+     _agy_chat_read(SCHEMA, f"Showing lines 1-1 of 1\n{LOOKUP_JSON}\n(no newline at end of file)"), "chat",
      [("mcp__notes__lookup", "Look up a record by name.", "agy-file")]),
     ("agy over Chat Completions, the reply as JSON with its output", _agy_chat_read(SCHEMA, json.dumps({"output": f"1: {LOOKUP_JSON}"})),
      "chat", [("mcp__notes__lookup", "Look up a record by name.", "agy-file")]),
