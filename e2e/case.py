@@ -103,22 +103,37 @@ def seed_salt(seed: int) -> bytes:
     return hashlib.sha256(f"keepmum-e2e-salt:{seed}".encode()).digest()
 
 
+# Fresh values a generator's fixed text is found from. Four were too few: a character after a JWT's fixed
+# start is half its own (the top bits of a hex digit, `0`-`9` or `a`-`f`), and four values shared it one
+# time in six, so the format's start ran a character into the value. Each caller drew its own four, and
+# the test and the oracle then disagreed on it: a key's start sent alone read as 55 of its characters
+# (test_a_keys_fixed_prefix_sent_alone_is_no_piece_of_it[jwt], Dec 20). With 32, about once in 3 million
+# processes; and each kind's is found once per process (cached), so every caller sees the same.
+_SAMPLES = 32
+
+
+@functools.cache
+def _samples(kind: str) -> tuple[str, ...]:
+    return tuple(_gen(kind) for _ in range(_SAMPLES))
+
+
 @functools.cache
 def fixed_pieces(kind: str, n: int = 12, norm=None) -> frozenset[str]:
     """The n characters in a row that every value of a generator's kind holds: its format's own text
     (`sk-ant-api03-`, a JWT's header, `-----BEGIN` in base64), which tells nothing of the value. Found
-    as the pieces four fresh values share, each read through norm when given."""
-    made = [norm(v) if norm else v for v in (_gen(kind) for _ in range(4))]
+    as the pieces fresh values share (_SAMPLES), each read through norm when given."""
+    made = [norm(v) if norm else v for v in _samples(kind)]
     shared = {made[0][i:i + n] for i in range(len(made[0]) - n + 1)}
     return frozenset(p for p in shared if all(p in m for m in made[1:]))
 
 
+@functools.cache
 def fixed_prefix(kind: str) -> str:
-    """What every value of a generator's kind starts with (`sk-ant-api03-`): four fresh values' common
-    start."""
+    """What every value of a generator's kind starts with (`sk-ant-api03-`): fresh values' common start
+    (_SAMPLES)."""
     import os.path
 
-    return os.path.commonprefix([_gen(kind) for _ in range(4)])
+    return os.path.commonprefix(_samples(kind))
 
 
 def mangle(ph: str, how: str | None) -> str:
