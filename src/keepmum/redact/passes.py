@@ -111,14 +111,22 @@ class Passes:
         """A secret printed turned around (`rev`, `tr 'A-Za-z' 'N-ZA-Mn-za-m'`), the first time it is seen: the
         format rules read the text turned back, when it holds a rule's word so turned (`nekot`, `gbxra`, `_phg`).
         Each find is masked where it is, and learned the right way round: later, plain, it is known. Not the
-        rules that guess (entropy): turned or not, random text looks the same to them."""
-        from ..detect.rules import GUESSES
+        rules that guess (entropy): turned or not, random text looks the same to them.
+
+        A guess that holds a find is judged the right way round too, as detection judges one there (Pipeline.detect:
+        a file name, a path, a synopsis's option is no secret of a guess's), and set aside so: the find alone is
+        masked. `rev` of `backup-ghp_….txt` is `txt.…_phg-pukcab`, and entropy ran on into `-pukcab`, the turned
+        `backup-`, where the right way round the guess is a file name's and gives way to the token rule. Masked,
+        the guess taught keepmum `backup-` with the token, and a later plain `backup-ghp_….txt` came back to the
+        agent as `KEEPMUM_SECRET_….txt`: the file it had to rename lost its name (fn-01 on pi, Dec 7). This
+        changes `spans`, the list the passes share, in place."""
+        from ..detect.rules import GUESSES, public_shape, synopsis_option
 
         rules = getattr(self.detector, "rules", None) or self.detector
         own = scan.derived[4]
+        text = scan.text
         if (finds := own.get("_turned")) is None:  # per text: the history comes back every turn
             finds = []
-            text = scan.text
             lowered = text.lower()
             for name, turn, word, back in TURNS:
                 if not any(w in lowered for w in _turn_words(rules, name, word)):
@@ -126,11 +134,23 @@ class Passes:
                 turned = turn(text)
                 for s in rules.detect(turned, personal=False):
                     if s.source not in GUESSES and (place := back(text, s.start, s.end)) is not None:
-                        finds.append((*place, s.type, s.confidence, s.source, turned[s.start:s.end]))
+                        finds.append((*place, s.type, s.confidence, s.source, turned[s.start:s.end], name))
             own["_turned"] = finds
+        if finds:
+            turns, turned_texts = {name: (turn, back) for name, turn, _, back in TURNS}, {}
+            for g in [s for s in spans if guessed(s)]:
+                for a, b, *_, name in finds:
+                    if not (g.start <= a and b <= g.end) or (g.start, g.end) == (a, b):
+                        continue
+                    turn, back = turns[name]
+                    turned = turned_texts.setdefault(name, turn(text))
+                    place = back(text, g.start, g.end)  # both turns map a place to its turned place and back
+                    if place and (public_shape(turned, *place) or synopsis_option(turned, *place)):
+                        spans.remove(g)
+                        break
         out = []
         passed = getattr(self.detector, "pass_types", frozenset())
-        for a, b, kind, confidence, source, value in finds:
+        for a, b, kind, confidence, source, value, _ in finds:
             if kind in passed or any(o.start <= a and b <= o.end and not guessed(o) for o in spans):
                 continue  # let through, or already masked by an exact find
             out.append(Span(a, b, kind, confidence, "turned"))

@@ -1426,6 +1426,40 @@ def test_a_secret_turned_around_is_masked_the_first_time(turn, name):
     assert value not in r.redact_text(f"the value is {value} here\n")
 
 
+# A secret in a file name, printed turned around: the token is masked, and the words around it are not. Entropy ran
+# on from the turned token into the turned `backup-` (`…_phg-pukcab`); masked, it taught keepmum `backup-` with the
+# token, and the plain name later came back as `KEEPMUM_SECRET_….txt` (fn-01 on pi, Dec 7). Two tokens: entropy runs
+# on with some and not with others.
+TURNED_TOKENS = {"token a": "ghp_" + "Kd8sZ2qEG9yq8MSN7WA9mlLbxut9mBBptYqR",
+                 "token b": "ghp_" + "qCvszS2qEG9yq8MSN7WA9mlLbxut9mBBptYq"}
+NAMED = {
+    "a word before": "backup-{t}.txt",
+    "a word after": "{t}-backup.txt",
+    "words both sides": "notes-{t}-old.md",
+    "dots": "old.{t}.txt",
+    "in a path": "/srv/keys/backup-{t}.json",
+}
+
+
+def _placeholders(text: str) -> str:
+    import re
+
+    return re.sub(r"KEEPMUM_SECRET_[0-9a-f]{8}", "<P>", text)
+
+
+@pytest.mark.parametrize("turn", TURNS)
+@pytest.mark.parametrize("shape", NAMED)
+@pytest.mark.parametrize("token", TURNED_TOKENS)
+def test_a_secret_in_a_name_printed_turned_around_keeps_the_name(token, shape, turn):
+    tok = TURNED_TOKENS[token]
+    name = NAMED[shape].format(t=tok)
+    r = Redactor(Pipeline(RulesDetector()), Vault(bytes(range(32))))
+    turned = TURNS[turn](name)
+    assert _placeholders(r.redact_text(f"{turned}\n")) == turned.replace(TURNS[turn](tok), "<P>") + "\n"
+    # Learned as the token alone: the plain name later keeps its words.
+    assert _placeholders(r.redact_text(f"{name}\n")) == name.replace(tok, "<P>") + "\n"
+
+
 # Text a turned word turns up in, or code that turns a word around itself: nothing to mask.
 NOT_TURNED = [
     "processes and addresses were read, 12 tests passed\n",
