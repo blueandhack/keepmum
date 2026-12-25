@@ -69,7 +69,7 @@ def missing_needs(case) -> str | None:
         if not guard.installed():  # HOME is still this Mac's own here
             return "needs the injection check's model (keepmum guard setup injection)"
         if find_server() is None:
-            return "needs llama-server (brew install llama.cpp)"
+            return "needs llama-server (native/llama-server/build.sh)"
     if "harm" in case.needs:
         from keepmum import harm
         from keepmum.llamacpp import find_server
@@ -77,7 +77,7 @@ def missing_needs(case) -> str | None:
         if not harm.installed(harm.DEFAULT):  # HOME is still this Mac's own here
             return f"needs the harm check's model (keepmum guard setup harm --model {harm.DEFAULT})"
         if find_server() is None:
-            return "needs llama-server (brew install llama.cpp)"
+            return "needs llama-server (native/llama-server/build.sh)"
     if "local" in case.needs:
         from keepmum.local import models
 

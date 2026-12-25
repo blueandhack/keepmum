@@ -2,14 +2,15 @@
 # build.sh [out-dir]: llama-server for macOS on Apple silicon (Metal), from pinned sources.
 # The default out-dir, ~/.local/share/keepmum/bin, is where keepmum looks for it (harm.py).
 #
-# llama-server (llama.cpp, MIT) runs the harm check's model, Qwen3Guard-Gen as a GGUF, in a process
-# of its own. llama.cpp is fetched at LLAMA_COMMIT (tag v0.8.0, the version the benchmark ran) and
-# built static, with the Metal library embedded and no network features, so the binary needs
-# nothing else. cmake and ninja run through uvx, so nothing is installed system-wide.
+# llama-server (llama.cpp, MIT) runs the injection and harm checks' models, GGUFs, in a process of its
+# own. llama.cpp is fetched at LLAMA_COMMIT (tag v1.2.0) and built static, with the Metal library
+# embedded and no network features, so the binary needs nothing else. patches/classifier-scores.patch,
+# keepmum's own, lets /embeddings return a classifier's scores again: newer releases refuse it and offer
+# /rerank, which returns only the first score, so Homebrew's llama.cpp cannot run the small models. cmake and ninja run through uvx, so nothing is installed system-wide.
 set -euo pipefail
 
 LLAMA_REPO=https://github.com/ggml-org/llama.cpp
-LLAMA_COMMIT=8642541b255bfb5dc39cd351a178be09013a55d6
+LLAMA_COMMIT=7b923e60af99239b876f33c192b736623ab573cf
 
 here=$(cd "$(dirname "$0")" && pwd)
 dest=${1:-${XDG_DATA_HOME:-$HOME/.local/share}/keepmum/bin}
@@ -27,6 +28,9 @@ if [ "$(git -C "$src" rev-parse -q --verify HEAD || true)" != "$LLAMA_COMMIT" ];
   git -C "$src" checkout -q --force FETCH_HEAD
 fi
 git -C "$src" checkout -q -- .
+for p in "$here"/patches/*.patch; do
+  git -C "$src" apply "$p"
+done
 
 ninja=$(uvx --from ninja python -c "import ninja, os; print(os.path.join(ninja.BIN_DIR, 'ninja'))")
 b=$work/build-darwin-arm64

@@ -183,16 +183,18 @@ GUARD_MEMORY = {"injection": "0.4 GB", "small": "0.4 GB", "0.6b": "1.1 GB", "4b"
 def _guard_checks(r, cfg) -> None:
     """The optional checks: whether each that is on can run, and what it costs in memory."""
     from . import guard, harm
-    from .llamacpp import find_server
+    from .llamacpp import STOCK_HINT, find_server, stock
 
     gb = int(subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True, text=True).stdout or 0) / 2**30
     if cfg.guard_injection != "off":
         why = (f"model from an earlier keepmum; keepmum downloads {guard.RELEASE} when it starts "
                "(or `keepmum guard setup injection`)" if guard.outdated()
                else "model not set up (`keepmum guard setup injection`)" if not guard.installed()
-               else "llama-server not found (brew install llama.cpp)" if find_server() is None else None)
+               else "llama-server not found (run native/llama-server/build.sh)" if find_server() is None else None)
         _check(r, FAIL if why else OK, f"injection check {cfg.guard_injection}: " + (why or
                f"Prompt Injection Guard Small {guard.RELEASE}, Apache-2.0; {GUARD_MEMORY['injection']} while in use"))
+        if not why and stock(server := find_server()):
+            _check(r, WARN, f"injection check: {server} {STOCK_HINT}")
         if not cfg.guard_injection_confirm:
             _check(r, OK, "injection second opinion off: every hit of the model is reported ([guard] injection_confirm)")
         elif guard.confirm_installed():
@@ -233,11 +235,13 @@ def _guard_checks(r, cfg) -> None:
     if cfg.guard_harm != "off":
         size = cfg.guard_harm_model
         why = (f"{size} model not downloaded (`keepmum guard setup harm --model {size}`)" if not harm.installed(size)
-               else "llama-server not found (brew install llama.cpp)" if find_server() is None else None)
+               else "llama-server not found (run native/llama-server/build.sh)" if find_server() is None else None)
         heavy = size == "4b" and 0 < gb < 32
         _check(r, FAIL if why else WARN if heavy else OK, f"harm check {cfg.guard_harm}: " + (why or
                f"{harm.NAMES[size]}; {GUARD_MEMORY[size]} while in use" +
                (f", a lot for this Mac's {gb:.0f} GB: `keepmum guard harm {cfg.guard_harm} --model small`" if heavy else "")))
+        if not why and size == "small" and stock(server := find_server()):
+            _check(r, WARN, f"harm check: {server} {STOCK_HINT}")
 
 
 def _extension_checks(r) -> None:

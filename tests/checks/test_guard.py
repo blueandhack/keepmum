@@ -665,9 +665,9 @@ def test_scoring_stops_at_the_first_window_over_the_threshold():
 # --- The real model, when it is on this Mac ------------------------------------------------
 
 def _real_model() -> Path | None:
-    from keepmum.llamacpp import find_server
+    from keepmum.llamacpp import find_server, stock
 
-    if find_server() is None:
+    if (server := find_server()) is None or stock(server):  # Homebrew's may refuse a classifier
         return None
     if guard.installed():
         return guard.model_path()

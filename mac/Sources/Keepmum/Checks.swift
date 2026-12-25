@@ -386,7 +386,7 @@ struct ChecksSection: View {
     }
 
     private var llamaServerMissing: some View {
-        modelLine("llama-server, which this check runs in, is not found: the app bundles it; on the command line, brew install llama.cpp", tone: Theme.warning)
+        modelLine("llama-server, which this check runs in, is not found: the app bundles it; on the command line, run native/llama-server/build.sh", tone: Theme.warning)
     }
 
     /// The model's name and licence, a link to its card, and Remove.

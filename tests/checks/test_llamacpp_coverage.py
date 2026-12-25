@@ -129,3 +129,32 @@ def test_every_running_server_is_stopped_at_exit(monkeypatch):
     monkeypatch.setattr(llamacpp, "_running", {a, b})
     llamacpp._stop_all()
     assert set(stopped) == {a, b} and not llamacpp._running
+
+
+@pytest.mark.parametrize("code, body, error", [
+    (400, b'{"error":{"message":"Pooling type \'rank\' does not produce embeddings. Please use the /rerank endpoint instead"}}', "not keepmum's build"),
+    (400, b'{"error":{"message":"something else"}}', None),
+    (500, b"Pooling type 'rank'", None),
+])
+def test_a_llama_server_that_refuses_a_classifier_says_what_to_do(monkeypatch, code, body, error):
+    """Homebrew's llama.cpp 1.2.0 (Dec 2026): the check failed with a bare HTTP 400."""
+    import io
+    import urllib.error
+    from pathlib import Path
+
+    def refuse(req, timeout):
+        raise urllib.error.HTTPError(req.full_url, code, "no", {}, io.BytesIO(body))
+
+    server = llamacpp.Server(Path("/opt/homebrew/bin/llama-server"), Path("m.gguf"), [], KeyError)
+    server.url = "http://127.0.0.1:1"
+    monkeypatch.setattr("urllib.request.urlopen", refuse)
+    with pytest.raises(KeyError if error else urllib.error.HTTPError) as e:
+        server.post("/embeddings", {})
+    assert error is None or error in str(e.value)
+
+
+def test_a_stock_server_is_neither_the_named_one_nor_keepmums(monkeypatch):
+    monkeypatch.setenv("KEEPMUM_LLAMA_SERVER", "/app/llama-server")
+    assert not llamacpp.stock("/app/llama-server")
+    assert not llamacpp.stock(llamacpp.data_dir() / "bin" / "llama-server")
+    assert llamacpp.stock("/opt/homebrew/bin/llama-server")
