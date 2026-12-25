@@ -4,8 +4,8 @@
 # Prints the folder holding them.
 set -euo pipefail
 cd "$(dirname "$0")"
-VERSION=2.11.0
-SHA256=34940e60a4f8a0b1c3bcbb8a6ecc15a0708b55d0b667e9a3bfc732df354bb89e  # GitHub's digest of the release asset
+VERSION=2.11.1
+SHA256=d1ab0b72bb04127d1bc3c530a65521a69399149c772d18937e4b5a18a73ade98  # GitHub's digest of the release asset
 DIR=.sparkle/$VERSION
 if [ ! -x "$DIR/bin/sign_update" ]; then
   mkdir -p "$DIR"
