@@ -24,7 +24,7 @@ jobs:
         with:
           persist-credentials: false
       # Runs Limbowatch's own image, pinned by digest in the action; reads the checkout only.
-      - uses: limbowatch/limbowatch-action@ce923c5949912a7eb4eb71aa5c87acfcca26e129 # v0.1.0a23
+      - uses: limbowatch/limbowatch-action@84ae70dd40e63bffb039c669a011e7d7e07fd6b7 # v0.1.0a26
         with:
           # GHSA-gcjm-h3jh-p2vc (Sparkle, Nov 17): a .pkg update can be replayed as a downgrade. Its fix is
           # "2.11 (and follow mitigations section)", which Limbowatch reads as no fixed version, so it still

@@ -20,7 +20,7 @@ jobs:
       UV_PYTHON: "3.15"  # the newest Python; keepmum supports 3.12 and later (pyproject.toml)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: uv sync --frozen
       # The tests, measured: statement and branch coverage over src/keepmum, which fails the job below
       # fail_under in pyproject.toml. sys.monitoring keeps it fast (branches need Python 3.14 or later).
@@ -45,21 +45,21 @@ jobs:
     timeout-minutes: 20
     env:
       UV_PYTHON: "3.15"
-      CODEX_VERSION: 0.170.0
-      CLAUDE_CODE_VERSION: 2.1.327
-      PI_VERSION: 1.5.2
+      CODEX_VERSION: 0.180.0
+      CLAUDE_CODE_VERSION: 2.1.358
+      PI_VERSION: 1.12.0
       # opencode 2.x is not on npm: its GitHub release, checked against the digest GitHub records.
-      OPENCODE_VERSION: 2.3.2
-      OPENCODE_SHA256: 9d10185acdb72336e086e699ca363a6065f410fd3c1caed0dc8046e95ac06ccb
+      OPENCODE_VERSION: 2.6.7
+      OPENCODE_SHA256: 0dfa90d9c80b232d017b6d14432306e47ed491eb9e99efdf2a8c2b4e261ee184
       # The Antigravity CLI's own installer only installs the latest: the release is pinned by its
       # URL (from https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_arm64.json)
       # and that manifest's SHA-512.
-      AGY_VERSION: 1.5.12
-      AGY_URL: https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.12-5281398513336320/linux-arm/cli_linux_arm64.tar.gz
-      AGY_SHA512: 1030d89ce9e5cb39509e272cb89b71fde0e0d5d6527b7392525d5ef2683da54fb49230449107486d91c02ded39a678faaa649b2041304a6cf82a3a332d5819d9
+      AGY_VERSION: 1.6.4
+      AGY_URL: https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.4-4620199824064512/linux-arm/cli_linux_arm64.tar.gz
+      AGY_SHA512: 4ccca64dd7eb8aafcc0513350f4d7f3b46c71c2a71751eca329a0c492b4c59fe627d9e741786dcba0fb02c70143747392eb1380573ce0629690868afee409265
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: uv sync --frozen
       - name: Install the agents
         run: |
