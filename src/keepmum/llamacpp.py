@@ -6,7 +6,9 @@ first check and stopped when idle (guard.Idle). It never outlives keepmum: a sma
 parent-death signal), and keepmum stops it at exit. Before, a keepmum that exited first, as
 `keepmum claude` does at the end of a session, left the model running and holding its memory. The Mac app bundles a build from a pinned llama.cpp
 (native/llama-server/build.sh) and points KEEPMUM_LLAMA_SERVER at it; on the command line, keepmum
-uses its own copy or Homebrew's.
+uses its own copy, built by the same script, or Homebrew's. Newer releases of llama.cpp (1.2.0 for one)
+refuse to return a classifier's scores, which the injection check and the small harm model need: keepmum's
+build is patched to, Homebrew's then runs only Qwen3Guard.
 """
 
 from __future__ import annotations
@@ -18,12 +20,15 @@ import shutil
 import socket
 import subprocess
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
 from .detect.pfserve import data_dir
 
-INSTALL_HINT = "brew install llama.cpp, or set KEEPMUM_LLAMA_SERVER"
+INSTALL_HINT = "run native/llama-server/build.sh in keepmum's repository, or set KEEPMUM_LLAMA_SERVER"
+STOCK_HINT = ("is not keepmum's build, and newer llama.cpp releases cannot run this check's model: "
+              "run native/llama-server/build.sh in keepmum's repository")
 # Runs the server ("$@") while keepmum's process ($1) lives: stops it when keepmum is gone (checked
 # every POLL_S), when asked to stop (TERM, INT), or ends when the server ends.
 POLL_S = 2
@@ -48,6 +53,11 @@ def find_server() -> Path | None:
         if p and os.access(p, os.X_OK):
             return Path(p)
     return None
+
+
+def stock(server: Path) -> bool:
+    """A llama-server that is neither the one named by KEEPMUM_LLAMA_SERVER nor keepmum's copy: Homebrew's, say."""
+    return str(server) not in (os.environ.get("KEEPMUM_LLAMA_SERVER"), str(data_dir() / "bin" / "llama-server"))
 
 
 class Server:
@@ -87,8 +97,13 @@ class Server:
 
     def post(self, path: str, body: dict, timeout: float = 60):
         req = urllib.request.Request(self.url + path, data=json.dumps(body).encode(), headers={"content-type": "application/json"})
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            return json.loads(r.read())
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            if e.code == 400 and b"Pooling type 'rank'" in e.read():
+                raise self.error(f"{self.server} {STOCK_HINT}") from e
+            raise
 
     def stop(self) -> None:
         _running.discard(self)

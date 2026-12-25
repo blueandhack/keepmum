@@ -615,7 +615,7 @@ def _missing(check: str, size: str | None = None) -> str | None:
     if check == "harm" and not harm.installed(size):
         return f"the {size} model is not downloaded: run `keepmum guard setup harm --model {size}` first"
     if find_server() is None:
-        return "llama-server is not installed: `brew install llama.cpp` (or set KEEPMUM_LLAMA_SERVER)"
+        return "llama-server is not installed: run native/llama-server/build.sh in keepmum's repository (or set KEEPMUM_LLAMA_SERVER)"
     return None
 
 
@@ -652,7 +652,7 @@ def guard_status(ctx: typer.Context, as_json: bool = typer.Option(False, "--json
     typer.echo(f"  model: {harm.NAMES[hm['model']]} (Apache-2.0)"
                + ("" if hm["installed"][hm["model"]] else f", not downloaded (`keepmum guard setup harm --model {hm['model']}`)")
                + (f"; downloaded: {', '.join(have)}" if have else ""))
-    typer.echo(f"runtime (both): {hm['server'] or 'llama-server not found (brew install llama.cpp)'}")
+    typer.echo(f"runtime (both): {hm['server'] or 'llama-server not found (run native/llama-server/build.sh)'}")
     servers = st["local"]["servers"]
     if "local" in (inj["mode"], hm["mode"]) or servers:
         typer.echo("local servers (for local mode, tried in order): " + ("; ".join(

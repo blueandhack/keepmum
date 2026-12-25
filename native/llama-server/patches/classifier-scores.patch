@@ -1,0 +1,28 @@
+diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
+index 5fddbbf..41df4d5 100644
+--- a/tools/server/server-context.cpp
++++ b/tools/server/server-context.cpp
+@@ -2482,7 +2482,9 @@ private:
+         res->n_tokens  = slot.task->n_tokens();
+         res->res_type  = slot.task->params.res_type;
+ 
+-        const int n_embd_out = llama_model_n_embd_out(model_tgt);
++        // a classifier (RANK pooling) yields n_cls_out scores per sequence, not an embedding
++        const int n_embd_out = llama_pooling_type(slot.ctx_tgt) == LLAMA_POOLING_TYPE_RANK
++            ? (int) llama_model_n_cls_out(model_tgt) : llama_model_n_embd_out(model_tgt);
+ 
+         std::vector<float> embd_res(n_embd_out, 0.0f);
+ 
+@@ -6813,12 +6815,6 @@ std::unique_ptr<server_res_generator> server_routes::handle_embeddings_impl(cons
+         return res;
+     }
+ 
+-    // RANK pooling yields n_cls_out scores per sequence, not an n_embd_out embedding
+-    if (meta->pooling_type == LLAMA_POOLING_TYPE_RANK) {
+-        res->error(format_error_response("Pooling type 'rank' does not produce embeddings. Please use the /rerank endpoint instead", ERROR_TYPE_INVALID_REQUEST));
+-        return res;
+-    }
+-
+     const json body = json::parse(req.body);
+ 
+     // for the shape of input/content, see tokenize_input_prompts()

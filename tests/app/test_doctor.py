@@ -134,6 +134,7 @@ def mac(tmp_path, monkeypatch):
     monkeypatch.setattr(guard, "installed", lambda: m.injection_installed)
     monkeypatch.setattr(harm, "installed", lambda size: m.harm_installed)
     monkeypatch.setattr(llamacpp, "find_server", lambda: m.llama_server)
+    monkeypatch.setenv("KEEPMUM_LLAMA_SERVER", str(m.llama_server))  # keepmum's build, unless a test says otherwise
     monkeypatch.setattr(local, "models", lambda url: m.local_models.get(url))
     monkeypatch.setattr(local, "kind", lambda url: m.local_kind)
     return m
@@ -492,6 +493,20 @@ def test_commands_check_needs_no_model(mac):
     mac.config('[guard]\ncommands = "warn"\n')
     status, text = line(checks(), "commands check warn")
     assert status == doctor.OK and f"{len(RULES) + len(SENDS)} rules" in text and "no model" in text
+
+
+@pytest.mark.parametrize("settings, said", [
+    ('injection = "warn"', "injection check: "), ('harm = "warn"\nharm_model = "small"', "harm check: "),
+    ('harm = "warn"\nharm_model = "0.6b"', None)])
+def test_homebrews_llama_server_is_warned_about_where_it_may_not_work(mac, monkeypatch, settings, said):
+    monkeypatch.delenv("KEEPMUM_LLAMA_SERVER")
+    mac.config(f"[guard]\n{settings}\n")
+    r = []
+    from keepmum.config import load as load_config
+
+    doctor._guard_checks(r, load_config(mac.cfg_dir / "config.toml"))
+    warned = [t for s, t in r if s == doctor.WARN and "not keepmum's build" in t]
+    assert [t.startswith(said) for t in warned] == ([True] if said else [])
 
 
 def test_harm_check_ready(mac):
