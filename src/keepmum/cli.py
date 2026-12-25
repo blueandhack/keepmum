@@ -111,7 +111,9 @@ def _extension_news() -> None:
     except Exception:
         return
     if new:
-        names = ", ".join(f"{r['agent']} {r['kind']} {r['name']}" for r in new[:3]) + (" and more" if len(new) > 3 else "")
+        new.sort(key=lambda r: not any(s["strong"] for s in r.get("signs") or []))  # a skill to look at first
+        names = ", ".join(f"{r['agent']} {r['kind']} {r['name']}" + (f": {w[0]}" if (w := ext.why(r)) else "")
+                          for r in new[:3]) + (" and more" if len(new) > 3 else "")
         typer.echo(f"keepmum: {len(new)} new in your coding agents' settings since you last looked ({names}): "
                    "`keepmum extensions`", err=True)
 
@@ -2864,11 +2866,14 @@ app.add_typer(extensions_app, name="extensions")
 
 
 def _extension_line(r: dict) -> str:
-    flags = [f for f, on in (("new", r["new"]), ("adds instructions to every session", r["adds_context"])) if on]
+    from .extensions import why
+
+    flags = [f for f, on in (("changed" if r.get("changed") else "new", r["new"]), ("adds instructions to every session", r["adds_context"])) if on]
     detail = f"  {r['detail']}" if r["detail"] else ""
     line = f"  {r['id']}  {r['kind']}: {r['name']}{detail}" + (f"  [{'; '.join(flags)}]" if flags else "")
-    # Its author's words, from its manifest: quoted, under it.
-    return line + (f"\n              \u201c{r['description']}\u201d" if r.get("description") else "")
+    # Its author's words, from its manifest: quoted, under it. Then what keepmum saw in a skill's folder.
+    line += f"\n              \u201c{r['description']}\u201d" if r.get("description") else ""
+    return line + "".join(f"\n              ! {w}" for w in why(r))
 
 
 @extensions_app.callback(invoke_without_command=True)

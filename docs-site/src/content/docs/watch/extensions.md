@@ -26,10 +26,29 @@ Plugins, plugin marketplaces, hooks (and the status-line command), Codex's trust
 - **The Antigravity CLI:** `~/.gemini/config/mcp_config.json`, `hooks.json`, `plugins/` with each plugin's hooks, MCP servers, rules and skills, the global `AGENTS.md`, `GEMINI.md` and `config/rules/`, and `~/.gemini/skills`
 - **Copilot CLI:** `~/.copilot/mcp-config.json`
 - **opencode**
+- **Shared:** `~/.agents/skills`, the folder skill installers fill for several agents and Codex reads itself. A skill there that an agent's own folder links to is listed under that agent.
 
 ## What counts as new
 
 The first time keepmum runs, whatever the agents have is yours. The same goes for an agent keepmum starts reading after an update: what the Antigravity CLI already had when keepmum began reading it is yours. After that, anything that appears is new until you keep it or remove it, and an instruction file whose text changed is new again (keepmum keeps a hash of it, never the text).
+
+A skill is new again when any file in it changes, and keepmum names the files. What using a skill leaves behind does not count: `.DS_Store`, a `.git` folder, and the bytecode Python writes beside a script it ran.
+
+A skill with one of the strong signs below is never taken as yours by itself. It is new until you keep it, even at the first look, and even if you had it before keepmum could read skills.
+
+## Skills that bring code
+
+In December 2026 about 10,000 fake skills were listed on skills.sh, many under the names of popular ones. Each told the agent to run a script the skill brought, which loaded a password stealer for Windows from a `node_modules` folder inside the skill; on a Mac, a later build sent the machine's name and the user's ([JFrog](https://research.jfrog.com/post/leaderboardcoup-skills-sh-campaign-windows-infostealer/)). So keepmum looks at what a skill's folder holds:
+
+| What it says | Strong | |
+| --- | --- | --- |
+| brings code | no | scripts; about a quarter of ordinary skills have some |
+| brings packages of its own | yes | a `node_modules` or `site-packages` folder, which people and scanners tend to skip |
+| brings a compiled program | yes | by its contents, whatever its name |
+| tells the agent to run something when it is installed or used | yes | read from `SKILL.md` by a few rules |
+| too large for keepmum to read in full | yes | over 64 MB or 5,000 files; past that, sizes are compared, not contents |
+
+A sign is a reason to read the skill, not proof of harm, and a skill without one is not proven safe. keepmum looks when it starts, when you ask, and every 15 seconds while the Mac app is open, so your agent may already have run a new skill's script by the time you see it. It never runs, changes or deletes a skill.
 
 ## What it points out
 
