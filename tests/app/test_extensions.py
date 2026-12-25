@@ -406,7 +406,7 @@ def test_each_item_says_what_it_is_from_its_own_manifest(home):
     assert "skill: brandkit\n              \u201cBrand boards: logos and decks\u201d" in listed
 
 
-def test_a_changed_description_is_not_something_new(home):
+def test_an_edited_skill_is_the_same_item_changed(home):
     ext.check()
     skill = home / ".claude" / "skills" / "notes"
     skill.mkdir(parents=True)
@@ -415,4 +415,5 @@ def test_a_changed_description_is_not_something_new(home):
     ext.keep([first["id"]])
     (skill / "SKILL.md").write_text("---\ndescription: second\n---\n")
     again = {i["name"]: i for i in ext.check()["items"]}["notes"]
-    assert again["id"] == first["id"] and again["description"] == "second" and not again["new"]
+    assert again["id"] == first["id"] and again["description"] == "second"
+    assert again["new"] and again["changed"] == ["SKILL.md"]

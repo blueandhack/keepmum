@@ -16,6 +16,11 @@ the agent itself.
 
 The first look is per agent: an agent keepmum starts reading in a later version (the Antigravity
 CLI, in November 2026) gets its own first look, so what it already had is not reported as new.
+
+A skill is also read (skillfiles.py): whether it brings code, and a hash of each file, so one that
+changes after you kept it is new again. A skill with a strong sign of trouble (packages or a compiled
+program inside it, or a SKILL.md that has the agent run something at install) is never taken as yours
+at a first look: it stays new until you keep it.
 """
 
 from __future__ import annotations
@@ -32,13 +37,18 @@ import tomllib
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from . import skillfiles
+
 # Hook events that can add text to the model's context: at a session's start, or with each prompt
 # (the Antigravity CLI's PreInvocation and PostInvocation, with each model call).
 CONTEXT_EVENTS = {"SessionStart", "UserPromptSubmit", "session_start", "user_prompt_submit",
                   "PreInvocation", "PostInvocation"}
 # Every agent keepmum reads, and those it read before it read the Antigravity CLI: a state file
 # without "agents" was written then.
-AGENTS = ("Claude Code", "Codex", "Cursor", "Gemini CLI", "Antigravity CLI", "Copilot CLI", "opencode")
+# "Shared": ~/.agents/skills, the folder skill installers fill for every agent; Codex reads it itself
+# (developers.openai.com/codex/skills), Claude Code through links in its own.
+SHARED = "Shared"
+AGENTS = ("Claude Code", "Codex", "Cursor", "Gemini CLI", "Antigravity CLI", "Copilot CLI", "opencode", SHARED)
 FIRST_AGENTS = ("Claude Code", "Codex", "Cursor", "Gemini CLI", "Copilot CLI", "opencode")
 
 
@@ -62,6 +72,9 @@ class Item:
     # What it says it is, from its own manifest (a plugin's plugin.json, a skill's SKILL.md): its
     # author's words, shown as written, never trusted. Not part of its id, so an edit to it is not new.
     description: str = ""
+    # A skill: what its folder holds that deserves a look (skillfiles.describe), and a hash of each file.
+    signs: list = field(default_factory=list)
+    files: dict | None = None
     id: str = field(default="")
 
     def __post_init__(self):
@@ -73,9 +86,15 @@ class Item:
     def removable(self) -> bool:
         return self.loc is not None
 
+    @property
+    def presumed(self) -> bool:
+        """What a first look may take as yours: anything but a skill with a strong sign."""
+        return not any(s["strong"] for s in self.signs)
+
     def as_dict(self) -> dict:
         d = asdict(self)
         d.pop("loc")
+        d.pop("files")
         d["removable"] = self.removable
         return d
 
@@ -231,8 +250,30 @@ def _skills(out: list[Item], agent: str, root: Path) -> None:
     with contextlib.suppress(OSError):
         for d in sorted(root.iterdir()):
             if (d / "SKILL.md").is_file():
-                out.append(Item(agent, "skill", d.name, "", str(d), how=f"delete the folder {d}",
-                                description=_skill_description(d)))
+                how = f"delete the link {d} and the folder {os.path.realpath(d)}" if d.is_symlink() else f"delete the folder {d}"
+                out.append(Item(agent, "skill", d.name, "", str(d), how=how, description=_skill_description(d)))
+
+
+def _shared(out: list[Item], problems: list[str]) -> None:
+    """~/.agents/skills. A skill an agent's own folder links to is listed there, not twice."""
+    linked = {os.path.realpath(i.file) for i in out if i.kind == "skill"}
+    found: list[Item] = []
+    _skills(found, SHARED, Path.home() / ".agents" / "skills")
+    out.extend(i for i in found if os.path.realpath(i.file) not in linked)
+
+
+def _read_skills(items: list[Item], problems: list[str]) -> None:
+    """What each skill's folder holds. One that cannot be read keeps no hashes, and says so."""
+    looks = skillfiles.Looks()
+    for i in items:
+        if i.kind != "skill":
+            continue
+        try:
+            look = looks.look(Path(i.file))
+            i.files, i.signs = look.files, skillfiles.describe(look.signs)
+        except Exception as e:  # one odd folder never hides the others
+            problems.append(f"{i.file}: not readable ({type(e).__name__})")
+    looks.save()
 
 
 def _instructions(out: list[Item], agent: str, path: Path) -> None:
@@ -475,7 +516,7 @@ def scan() -> tuple[list[Item], list[str]]:
     """Everything each agent has now, and the files keepmum could not read."""
     items: list[Item] = []
     problems: list[str] = []
-    for read in (_claude, _codex, _others):
+    for read in (_claude, _codex, _others, _shared, _read_skills):
         try:
             read(items, problems)
         except Exception as e:  # one agent's odd file never hides the others
@@ -511,7 +552,14 @@ def _save(data: dict) -> None:
 
 
 def _entry(item: Item, since: float) -> dict:
-    return {"agent": item.agent, "kind": item.kind, "name": item.name, "since": round(since)}
+    entry = {"agent": item.agent, "kind": item.kind, "name": item.name, "since": round(since)}
+    return entry if item.files is None else entry | {"files": item.files}
+
+
+def _changed(item: Item, known: dict) -> list[str]:
+    """The files of a skill that differ from those you kept."""
+    before = (known.get(item.id) or {}).get("files")
+    return skillfiles.changed(before, item.files) if isinstance(before, dict) and item.files is not None else []
 
 
 def ensure_baseline() -> bool:
@@ -520,6 +568,7 @@ def ensure_baseline() -> bool:
         state = _load()
     if state is not None:
         _first_look_for_new_agents()
+        _first_look_at_skills()
         return False
     with _locked():
         if _load() is not None:
@@ -527,7 +576,7 @@ def ensure_baseline() -> bool:
         items, _ = scan()
         now = time.time()
         _save({"version": 1, "since": round(now), "agents": list(AGENTS),
-               "known": {i.id: _entry(i, now) for i in items}})
+               "known": {i.id: _entry(i, now) for i in items if i.presumed}})
         return True
 
 
@@ -544,9 +593,31 @@ def _first_look_for_new_agents() -> None:
         items, _ = scan()
         now = time.time()
         for i in items:
-            if i.agent in added and i.id not in state["known"]:
+            if i.agent in added and i.presumed and i.id not in state["known"]:
                 state["known"][i.id] = _entry(i, now)
         state["agents"] = list(dict.fromkeys([*looked, *added]))
+        _save(state)
+
+
+def _first_look_at_skills() -> None:
+    """Skills kept before keepmum read their files (0.1.0a18 and earlier) get their hashes now, and stay
+    yours; one with a strong sign is new until you keep it, since nobody was shown the sign."""
+    with _locked():
+        state = _load()
+        if state is None or all("files" in k for k in state["known"].values() if k.get("kind") == "skill"):
+            return
+        items, _ = scan()
+        current = {i.id: i for i in items}
+        for key, entry in list(state["known"].items()):
+            if entry.get("kind") != "skill" or "files" in entry:
+                continue
+            item = current.get(key)
+            if item is None:  # gone: if it comes back, all of it is a change
+                entry["files"] = {}
+            elif not item.presumed:
+                del state["known"][key]
+            elif item.files is not None:
+                entry["files"] = item.files
         _save(state)
 
 
@@ -562,13 +633,20 @@ def check() -> dict:
     for i in items:
         d = i.as_dict()
         # An agent keepmum has not looked at yet has nothing new: its first look is still to come.
-        d["new"] = state is not None and i.agent in looked and i.id not in known
+        d["changed"] = _changed(i, known)
+        d["new"] = state is not None and i.agent in looked and (i.id not in known or bool(d["changed"]))
         if i.id in known:
             d["since"] = known[i.id].get("since")
         rows.append(d)
     gone = [dict(v, id=k) for k, v in known.items() if k not in current]
     return {"items": rows, "new": sum(r["new"] for r in rows), "gone": gone, "problems": problems,
             "watching": state is not None, "watching_since": (state or {}).get("since")}
+
+
+def why(row: dict) -> list[str]:
+    """What deserves a look in one of check()'s rows, in words: what changed in a skill, then its signs."""
+    changed = row.get("changed") or []
+    return ([f"changed since you kept it: {skillfiles.named(changed)}"] if changed else []) + [s["text"] for s in row.get("signs") or []]
 
 
 def keep(ids: list[str] | None = None) -> int:
@@ -580,7 +658,7 @@ def keep(ids: list[str] | None = None) -> int:
         current = {i.id: i for i in items}
         added = 0
         for i in items:
-            if i.id not in state["known"] and (not ids or i.id in ids):
+            if (i.id not in state["known"] or _changed(i, state["known"])) and (not ids or i.id in ids):
                 state["known"][i.id] = _entry(i, now)
                 added += 1
         if not ids:

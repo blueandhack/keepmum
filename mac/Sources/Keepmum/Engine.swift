@@ -67,6 +67,12 @@ final class Engine {
         /// What it says it is, from its own manifest (plugin.json, SKILL.md): its author's words; nil
         /// from older engines, empty where it has none (a hook).
         var description: String? = nil
+        /// A skill: what its folder holds that deserves a look, in keepmum's words; nil from older engines.
+        var signs: [Sign]? = nil
+        /// A skill's files that differ from those you kept.
+        var changed: [String]? = nil
+
+        struct Sign: Decodable, Equatable { var id: String; var strong: Bool; var text: String }
     }
 
     /// In `keepmum status`: what is new, for the menu bar.

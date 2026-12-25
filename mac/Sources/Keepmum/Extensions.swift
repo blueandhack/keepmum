@@ -27,7 +27,7 @@ struct ExtensionsSection: View {
     @State private var lastFailed = false
     @Environment(\.isSnapshot) private var isSnapshot
 
-    static let order = ["Claude Code", "Codex", "Cursor", "Antigravity CLI", "Gemini CLI", "Copilot CLI", "opencode"]
+    static let order = ["Claude Code", "Codex", "Cursor", "Antigravity CLI", "Gemini CLI", "Copilot CLI", "opencode", "Shared"]
     /// Rows a group shows before "Show all".
     private static let preview = 4
 
@@ -342,6 +342,8 @@ enum ExtensionAbout {
         case "marketplace": return "A catalogue \(agent) can install plugins from"
         case "plugin": return "Adds skills, commands, hooks or tools to \(agent)"
         case "extension": return "Adds commands, tools or context to \(agent)"
+        case "skill" where agent == "Shared":
+            return "Guidance in ~/.agents/skills, a folder several agents read"
         case "skill": return "Guidance \(agent) loads when a task matches it; its description is in every session"
         case "instructions": return "Read as instructions at the start of every \(agent) session"
         default: return ""
@@ -392,7 +394,7 @@ private struct ExtensionRow: View {
                     Text(item.name).font(.km(.body).weight(.medium)).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.middle)
                     if item.kind == "trusted hook" { Chip(text: "Trusted") }
                     if item.kind == "status line" { Chip(text: "Status line") }
-                    if item.new == true { Chip(text: "New", tone: Theme.accent) }
+                    if item.new == true { Chip(text: changed.isEmpty ? "New" : "Changed", tone: Theme.accent) }
                 }
                 // Its author's words where it has some, in quotes: a claim, not keepmum's.
                 if let author {
@@ -409,6 +411,19 @@ private struct ExtensionRow: View {
                           : "Its output reaches the model as instructions, at every session start or prompt",
                           systemImage: "exclamationmark.triangle.fill")
                         .font(.km(.caption)).foregroundStyle(Theme.warning).fixedSize(horizontal: false, vertical: true)
+                }
+                if !changed.isEmpty {
+                    let more = changed.count > 3 ? " and \(changed.count - 3) more" : ""
+                    Label("Changed since you kept it: \(changed.prefix(3).map(Self.printable).joined(separator: ", "))\(more)",
+                          systemImage: "pencil.line")
+                        .font(.km(.caption)).foregroundStyle(Theme.warning).fixedSize(horizontal: false, vertical: true)
+                }
+                // Words and a different symbol for each strength, never the color alone.
+                ForEach(item.signs ?? [], id: \.id) { sign in
+                    Label(sign.text.prefix(1).uppercased() + sign.text.dropFirst(),
+                          systemImage: sign.strong ? "exclamationmark.triangle.fill" : "curlybraces")
+                        .font(.km(.caption)).foregroundStyle(sign.strong ? Theme.warning : Theme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 if !location.isEmpty {
                     Text(location).font(.km(.monoSmall)).foregroundStyle(Theme.textSecondary)
@@ -432,6 +447,14 @@ private struct ExtensionRow: View {
             .padding(.top, -Space.xxs)
         }
         .padding(.vertical, Space.s + Space.xxs)
+    }
+
+    private var changed: [String] { item.changed ?? [] }
+
+    /// A file name as it may be shown: its author chose it, and could hide control characters in it.
+    private static func printable(_ name: String) -> String {
+        String(String.UnicodeScalarView(name.unicodeScalars.map { $0.properties.generalCategory == .control
+            || $0.properties.generalCategory == .format ? "?" : $0 }))
     }
 
     /// What it runs or where it connects, then its file: the detail a search finds it by. A

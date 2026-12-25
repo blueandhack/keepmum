@@ -14,7 +14,8 @@ sidebar:
 | Request history for the Activity page: time, endpoint, outcome, counts by type, tool calls' decisions; never values | `~/.config/keepmum/history.jsonl` (0600), last 20,000 requests |
 | Audit log: requests (counts, rules, restore decisions per tool), protection changes, starts and stops; never values | `~/.config/keepmum/audit.jsonl` (0600), with its head in `audit.head.json`; `[audit] keep_days`, 90 by default, and at most 1 GB (about 2.8 million requests), the oldest going first |
 | Network tools seen: server and tool names, a hash of each tool's definition and the first sentence of its description, kept-call counts per day and type; never values | `~/.config/keepmum/tools.json` (0600), counts for the last 30 days |
-| Agent extensions you already have: agent, kind, name, and when first seen; never settings or instruction text | `~/.config/keepmum/extensions.json` (0600) |
+| Agent extensions you already have: agent, kind, name, and when first seen; for a skill, its files' names and a hash of each; never settings, instruction or skill text | `~/.config/keepmum/extensions.json` (0600) |
+| What each skill's folder held when last read: file names, hashes and which files a sign is about, so an unchanged skill is not read again | `~/.config/keepmum/skill-looks.json` (0600) |
 | A copy of an agent's settings file before keepmum takes an entry out of it | `~/.config/keepmum/backups/` (0600), one file per removal |
 | The optional checks' models, only after `keepmum guard setup` | `~/.local/share/keepmum/guard/` (`prompt-injection-guard-small-v2.7.1-km4/`, `content-safety-guard-small/`, `qwen3guard/`); `keepmum guard remove injection\|harm` deletes them |
 | Check hits: check, tool, score, length and categories; never the text | Process memory (the stats feed, the last 200) and the audit log |

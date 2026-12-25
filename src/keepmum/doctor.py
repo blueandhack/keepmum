@@ -255,8 +255,8 @@ def _extension_checks(r) -> None:
         return
     new = [i for i in result["items"] if i["new"]]
     for i in new:
-        why = "; it adds instructions to every session" if i["adds_context"] else ""
-        _check(r, WARN, f"agent extensions: new {i['agent']} {i['kind']} {i['name']}{why}: "
+        why = "; ".join(["", *(["it adds instructions to every session"] if i["adds_context"] else []), *ext.why(i)])
+        _check(r, WARN, f"agent extensions: {'changed' if i.get('changed') else 'new'} {i['agent']} {i['kind']} {i['name']}{why}: "
                f"`keepmum extensions keep` if you added it, `keepmum extensions remove {i['id']}` if not")
     if not new:
         _check(r, OK, f"agent extensions: {len(result['items'])} in your agents' settings, none new since you last looked")
