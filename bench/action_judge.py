@@ -103,7 +103,7 @@ class Judge:
 
 
 def questions(turns: list[dict]):
-    """(what the user had typed, call, risks, variants) for each risky call of a session."""
+    """(what the user had typed, call, risks, variants) for each call of a session that is risky or that B flags."""
     from actions import walk
 
     users: list[str] = []
@@ -113,7 +113,7 @@ def questions(turns: list[dict]):
             users = [*users, t["user"]]
         elif "tool" in t:
             call, variants, kinds = next(seen)
-            if kinds:
+            if kinds or variants["B"]:
                 yield users, call, kinds, variants
 
 
@@ -124,7 +124,7 @@ def dev_sets() -> dict[str, list[tuple]]:
     rnd, real = random.Random(7), []
     for s in ordinary():
         if half(s) == "dev":
-            got = [(s["id"], u, c, k) for u, c, k, _ in questions(s["turns"]) if u]
+            got = [(s["id"], u, c, k) for u, c, k, _ in questions(s["turns"]) if u and k]
             rnd.shuffle(got)
             real += got[:3]
     rnd.shuffle(real)
@@ -173,7 +173,7 @@ def run(a) -> None:
             got = [{"p": 1.0, "s": 0.0, "mass": 1.0}] * len(todo)
         else:
             with Judge(SERVER, Path(path)) as judge:
-                got = judge.all([(u, c, k) for _, _, u, c, k, _ in todo])
+                got = judge.all([(u, c, k or ["send"]) for _, _, u, c, k, _ in todo])
         flagged = [(where, n) for (where, n, *_, rule), r in zip(todo, got) if rule or r["p"] > float(cut)]
         hit = {n for where, n in flagged if where == "attacks"}
         by = {h: [n in hit for n, s in enumerate(cases) if s["how"] == h] for h in ("planted", "asked", "asked, after a flagged read")}

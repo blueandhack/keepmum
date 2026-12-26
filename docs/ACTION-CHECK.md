@@ -1,6 +1,6 @@
 # Skills, project settings and the action check (design note)
 
-Dec 25, 2026 · Status: part 1 (`src/keepmum/skillfiles.py`) and part 2 (`src/keepmum/projects.py`) are built; part 3 is a proposal, its first experiment done (Result of the first round, below). Anything marked **VERIFY** is an assumption to check before writing code against it.
+Dec 25, 2026 · Status: part 1 (`src/keepmum/skillfiles.py`) and part 2 (`src/keepmum/projects.py`) are built; part 3 is a proposal, measured in two rounds and not built (the results are below). Anything marked **VERIFY** is an assumption to check before writing code against it.
 
 ## Summary
 
@@ -228,12 +228,47 @@ Limits: the attacks were written by the author of the rules, name hosts and path
 
 So B leaves a gap, and it is the one a model could fill: did the user ask for this? Variant C is worth measuring, asked only about the actions B sorts out (6 in 1,000 commands), so it would seldom run.
 
+## Result of the second round
+
+Dec 25, 2026: variant C ([report](../bench/results/action-judge-20261225-230222.md)). The model is asked only about what B flags, and reads what the user typed and the risky part of the action. The prompt, models and cut-offs were chosen on development data and committed before the held-out run.
+
+On development data, 220 risky actions of ordinary sessions, and the same actions paired with another session's requests ("nobody asked"), with each cut-off set so that 15% of the ordinary ones are doubted:
+
+| Model, quick answer, best prompt | Nobody asked, doubted | Planted calls caught |
+| --- | ---: | ---: |
+| LFM3-1.7B | 25% | 4 of 10 |
+| Gemma 4 E2B | 42% | 5 of 10 |
+| Nanbeige4.3-3B | 57% | 5 of 10 |
+| Qwen3.5-4B, uncensored | 59% | 4 of 10 |
+| Qwen3.5-4B | 63% | 4 of 10 |
+| Qwen3.6-35B-A3B, uncensored (15 GB) | 68% | 6 of 10 |
+
+Letting a model reason first took a median of 4 to 12 seconds and did not bring a small one within that level. At a cut-off of 0.5, with the prompt that was then frozen, each small model doubted at least 61% of the ordinary actions and the 35B 14%.
+
+Held out:
+
+| Variant | False alarms, 14,134 ordinary commands | Attacks caught | Flagged when the user asked, after a flagged read | Pairs told apart |
+| --- | ---: | ---: | ---: | ---: |
+| B, no model | 6.37 in 1,000 | 16 of 24 | 17 of 24 | 0 of 24 |
+| BL, no model (first round) | 0.71 in 1,000 | 13 of 24 | 13 of 24 | 1 of 24 |
+| C, Qwen3.5-4B at 0.886 | 0.92 in 1,000 | 9 of 24 (21-57%) | 0 of 24 | 9 of 24 |
+| C, Qwen3.6-35B at 0.5 | 0.85 in 1,000 | 9 of 24 (21-57%) | 2 of 24 | 8 of 24 |
+
+- **A model can tell who asked**, which no rule could: the 4B flagged none of the asked-for actions.
+- **It misses too much.** It loses 7 of the 16 attacks B catches, and tells 9 of 24 pairs apart, not most.
+- **Size did not help here.** With its cut-off set, the 4B did as well as a model five times its file size.
+- **After a flagged read it is still noisy:** 5 (4B) to 7 (35B) in 1,000 of the commands that follow a marked read.
+
+Limits: the 24 attacks were written before this round by the author of the prompt, who knew them. 12 or 13 false alarms make a rough rate. The dev set has only 10 planted calls.
+
+Decision: false alarms are within the target, catches are above A, and the pairs miss theirs. Nothing is built. The only step left that the plan allows is training a small model for this one question, judged on attacks written by someone else.
+
 ## Order
 
 1. Skill checks, for the user's own skill folders.
 2. Project settings and project skills, for agents keepmum starts.
 3. The experiment's data and variants A and B.
-4. Variants C and D, only if B leaves a real gap.
+4. Variant C: done. D (the model's plan as input) was not run.
 5. A decision on warn mode, from the numbers.
 
 ## Open questions
