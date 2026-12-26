@@ -72,7 +72,8 @@ def run(bodies, answers, mode="all"):
                         waiting = got["reviews"] or got["turns"]
                         if waiting and not any(p.get("drafting") for p in waiting[0].get("pieces") or []):
                             seen["reviews"].append(waiting[0])
-                            await agent.post(f"/_keepmum/reviews/{waiting[0]['id']}", json=todo.pop(0), headers=AUTH)
+                            r = await agent.post(f"/_keepmum/reviews/{waiting[0]['id']}", json=todo.pop(0), headers=AUTH)
+                            assert r.status_code == 200, r.text
                             return
                         await anyio.sleep(0.01)
 

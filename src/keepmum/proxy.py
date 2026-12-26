@@ -1174,6 +1174,9 @@ class Proxy:
                 return {r.check: {"strategy": "turn", "review": "as before, for the same text"} for r in routes}
             for i, p in enumerate(pieces, 1):
                 p.id = str(i)
+                # Before anyone can see the turn: _draft sets it only once its task runs, and a turn seen in
+                # between looked done, with nothing to send.
+                p.drafting = p.default in WRITTEN_ACTIONS
             _, wait, timeout = self._review()
             checks = {p.check for p in pieces}
             send = ("harm" not in checks or self._handback_harm() == "rewrite") and ("injection" not in checks or strategy != "stay")
