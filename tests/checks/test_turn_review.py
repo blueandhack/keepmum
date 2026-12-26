@@ -110,6 +110,24 @@ def sent_text(seen, i=0):
     return json.dumps(seen["sent"][i])
 
 
+def test_a_turn_is_never_seen_before_its_drafts_are_being_written(monkeypatch):
+    """The app or `keepmum review --watch` could look between the turn's opening and its drafts' start, see
+    nothing being written and nothing written, and send: refused, with nothing to send (CI, Dec 25)."""
+    opened = []
+    real = review.Reviews.ask_turn
+
+    async def ask_turn(self, turn, timeout):
+        opened.append([(p.default, p.drafting, p.draft) for p in turn.pieces])
+        return await real(self, turn, timeout)
+
+    monkeypatch.setattr(review.Reviews, "ask_turn", ask_turn)
+    seen, _ = run_turn(send())
+    assert opened == [[("rewrite", True, None)] * 2] and len(seen["sent"]) == 1
+    opened.clear()
+    run_turn(send(), strategy="withhold")  # removed by default: nothing is written for the result
+    assert opened == [[("rewrite", True, None), ("remove", False, None)]]
+
+
 def test_one_window_shows_every_flagged_piece_with_its_draft_and_the_defaults_go():
     seen, proxy = run_turn(send())
     [turn] = seen["turns"]
