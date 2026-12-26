@@ -50,6 +50,33 @@ In December 2026 about 10,000 fake skills were listed on skills.sh, many under t
 
 A sign is a reason to read the skill, not proof of harm, and a skill without one is not proven safe. keepmum looks when it starts, when you ask, and every 15 seconds while the Mac app is open, so your agent may already have run a new skill's script by the time you see it. It never runs, changes or deletes a skill.
 
+## What a project brings
+
+A repository you clone can carry settings of its own for your agents: a hook in `.claude/settings.json`, an MCP server in `.mcp.json`, a plugin in `.opencode/plugins`. Most agents ask before they use them, but not always. Claude Code runs a repository's hooks without asking under `claude -p`, or when you trusted only a folder above it ([its docs](https://code.claude.com/docs/en/permissions#what-runs-before-you-trust-a-folder)), and Gemini CLI's [folder trust](https://github.com/google-gemini/gemini-cli/blob/main/docs/cli/trusted-folders.md) is off unless you turn it on.
+
+So in a project's folder, `keepmum extensions` also lists what the project brings, `keepmum doctor` warns of it, and `keepmum claude`, `codex`, `gemini` and `agy` say in one line what is there for that agent. It never stops the agent from starting.
+
+| Agent | Read in the project |
+| --- | --- |
+| Claude Code | `.claude/settings.json` and `settings.local.json` (hooks, plugins, marketplaces, the status line, helper commands such as `apiKeyHelper`), `.mcp.json`, `.claude/skills` |
+| Codex | `.codex/config.toml`, `.codex/hooks.json` |
+| Gemini CLI | `.gemini/settings.json`, `.gemini/skills` |
+| Antigravity CLI | `.agents/mcp_config.json`, `hooks.json` and `plugins/`; the same in `.agent/`, and `.agent/skills` |
+| opencode | `opencode.json` or `.jsonc`, there and in `.opencode/` (MCP servers, plugins, formatters, language servers, provider packages), `.opencode/plugins`, `.opencode/skills` |
+| pi | `.pi/settings.json`, `.pi/mcp.json`, `.pi/extensions`, `.pi/skills` |
+| Several | `.agents/skills` |
+
+It differs from your agents' own settings in four ways:
+
+- **The first look is no free pass.** Anything that can run is new until you keep it, since a repository you just cloned is where the first look matters.
+- **Instructions are only listed.** `CLAUDE.md`, `AGENTS.md`, rules and skills of text only are never new: most repositories have them.
+- **A change is new again:** a hook a `git pull` altered, any part of a server's entry, or a file in the agent's own folder that a command names, such as `.claude/hooks/check.sh`.
+- **keepmum does not edit a project's files.** It names the file; `keepmum extensions keep` marks what is there as yours.
+
+Environment variables a project sets for the agent count when they make something run, such as `NODE_OPTIONS` or `PATH`. keepmum shows their names, not their values.
+
+keepmum reads from the folder you are in up to the repository's root, and past it for opencode, which does the same. What you kept in a folder is kept for its subfolders, and for the repository's git worktrees.
+
 ## What it points out
 
 An item that can put instructions in front of the model by itself: a hook that runs at every session start or prompt, a plugin that brings one, a Codex hook trusted without you being asked, and the global instruction files.

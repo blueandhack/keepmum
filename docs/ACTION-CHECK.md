@@ -1,6 +1,6 @@
 # Skills, project settings and the action check (design note)
 
-Dec 25, 2026 · Status: part 1 is built for the user's own skill folders (`src/keepmum/skillfiles.py`); parts 2 and 3 are proposals. Anything marked **VERIFY** is an assumption to check before writing code against it.
+Dec 25, 2026 · Status: part 1 (`src/keepmum/skillfiles.py`) and part 2 (`src/keepmum/projects.py`) are built; part 3 is a proposal. Anything marked **VERIFY** is an assumption to check before writing code against it.
 
 ## Summary
 
@@ -79,31 +79,35 @@ The injection model (v2.7.1-km4, its text scored directly, offline) on two texts
 
 ## Part 2: project settings
 
-### The gap
+### The gap before part 2
 
-`extensions.py` reads each agent's global settings. It does not read a repository's own, which [Limitations](https://keepmum.app/docs/about/limitations/) states. A cloned repository can carry hooks and MCP servers, much as a USB stick once carried an autorun file.
+`extensions.py` reads each agent's global settings, not a repository's own. A cloned repository can carry hooks and MCP servers, much as a USB stick once carried an autorun file.
 
 `launch.bypass_risks` already reads `.claude/settings.json` and `settings.local.json` in the current folder and its parents, but only for environment variables that would route Claude Code around keepmum.
 
-### What to read
+### What the agents read, and when they ask
 
-| Agent | Files in the project (**VERIFY** each against the agent's docs) |
-| --- | --- |
-| Claude Code | `.claude/settings.json`, `.claude/settings.local.json`, `.mcp.json`, `.claude/skills/`, `CLAUDE.md` |
-| Codex | `.codex/config.toml`, `AGENTS.md` |
-| Gemini CLI | `.gemini/settings.json`, `GEMINI.md` |
-| Antigravity CLI | its project rules and MCP settings |
-| opencode | `opencode.json`, `.opencode/` |
-| pi | its project settings and extensions |
+Checked against each agent's docs on Dec 25, 2026 (pi's as shipped with 1.10.0). No agent was run.
 
-Also **VERIFY** what each agent asks the user before it uses these. Where an agent already asks well, keepmum should add detail and not a second question.
+| Agent | Files in the project | Asks first? |
+| --- | --- | --- |
+| Claude Code | `.claude/settings.json`, `settings.local.json`, `.mcp.json`, `.claude/skills/` | A trust dialog, and one for MCP servers. **Not** under `claude -p`; hooks also run when only a parent folder is trusted |
+| Codex | `.codex/config.toml`, `.codex/hooks.json`, `.agents/skills/` | Trusts the project, then each hook by hash |
+| Gemini CLI | `.gemini/settings.json`, `.gemini/skills/`, `.agents/skills/` | Folder trust is **off by default**; a changed hook is warned about |
+| Antigravity CLI | `.agents/mcp_config.json`, `hooks.json`, `plugins/`, `rules/`, `skills/`; older `.agent/` | Workspace trust is documented for the app; the docs do not say for the CLI |
+| opencode | `opencode.json(c)`, `.opencode/`, `.agents/skills/`, `.claude/skills/`, up to the filesystem's root | No trust step found in the docs read |
+| pi | `.pi/settings.json`, `mcp.json`, `extensions/`, `skills/`, `.agents/skills/` | Trusts the project |
+
+More than hooks and MCP servers can run: helper commands and environment variables in Claude Code's settings, formatters, language servers and provider packages in opencode's, and pi's extensions. These are read too.
 
 ### How it differs from the global check
 
 - **The first look is not a free pass.** Globally, whatever exists at the first look is yours. In a repository you just cloned, the first look is the one that matters, so everything that can run is shown as new.
-- **A change is new again.** A `git pull` that alters a hook shows it again. keepmum stores names and a hash, never the text.
+- **A change is new again.** A `git pull` that alters a hook shows it again, as does a change to a file in the agent's own folder that the hook names (`.claude/hooks/x.sh`). Scripts elsewhere in the project are not followed: they change with everyday work. keepmum stores names and a hash, never the text.
 - **Two levels.** Things that run or connect (hooks, MCP servers, plugins, status-line commands) get a notice. Instruction files are only listed, since most repositories have them. Skills follow part 1: text only is listed, code gets a notice.
 - **The same skill checks.** A skill in a repository is hashed and read as in part 1.
+- **Kept by folder.** What you keep is filed under the folder that holds it, so subfolders share it. A linked worktree shares its repository's, only if git's own record points back at it.
+- **A stranger's files.** Names print without control characters, an entry's hash covers all of it and not the shortened text shown, and one malformed file never hides the others.
 - **No edits.** These files belong to the repository. keepmum names the file and entry, and leaves the change to the user.
 
 ### Where it shows
@@ -111,6 +115,10 @@ Also **VERIFY** what each agent asks the user before it uses these. Where an age
 One line when `keepmum claude`, `codex`, `gemini` or `agy` starts, the full list in `keepmum extensions`, and `keepmum doctor`. It informs and never stops the agent from starting.
 
 With the background proxy, keepmum does not start the agent and does not know the folder. That case waits (see Open questions).
+
+### Measured
+
+On 57 project folders on one Mac (Dec 25, 2026): none brings anything that can run, so no notice; at most 1 ms a folder. That says the check is quiet there, not how it does on repositories that do carry hooks.
 
 ### Done when
 
@@ -212,6 +220,5 @@ At 1 in 1,000, someone whose agents run 300 commands a day sees a false alarm ab
 
 - **When to look at skills:** at start only, or also while an agent works? A skill installed mid-session is the case this attack used. Watching the skill folders would shorten the delay, and stays within "the settings files the agents read".
 - **Background proxy:** should keepmum learn the project's folder from what the agent says in its request, or have a small hook tell it? The first may be wrong; the second changes the agent's settings.
-- **Worktrees:** is a second worktree of the same repository a new project? Treating it as new would repeat notices.
 - **Sub-agents:** their first message is a task the model wrote, not the user. The check should judge against the parent session's requests, which taint already joins.
 - **Long sessions:** when the user's messages outgrow the model's context, which are kept?

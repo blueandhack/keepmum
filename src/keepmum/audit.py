@@ -592,6 +592,8 @@ def summary(entry: dict) -> str:
         return f"keepmum {entry.get('mode')} stopped (pid {entry.get('pid')})"
     if e == "extension_removed":
         return f"{entry.get('agent')} {entry.get('kind')} {entry.get('name')} removed from {entry.get('file')}"
+    if e == "extensions_kept" and entry.get("project"):
+        return f"{entry.get('count')} thing(s) the project {entry.get('project')} brings kept"
     if e == "extensions_kept":
         return f"{entry.get('count')} new item(s) in coding agents' settings kept"
     if e == "tools":

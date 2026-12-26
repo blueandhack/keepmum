@@ -248,5 +248,5 @@ def test_every_place_says_why(home, monkeypatch):
 
     lines = []
     monkeypatch.setattr("typer.echo", lambda text, err=False: lines.append(text))
-    _extension_news()
+    _extension_news("Claude Code")
     assert "(Claude Code skill react: brings packages" in lines[0]

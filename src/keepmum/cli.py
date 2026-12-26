@@ -100,9 +100,17 @@ def _proxy_or_exit(pii, rules_only, upstream, who, gateways=None):  # who: "serv
         raise typer.Exit(2)
 
 
-def _extension_news() -> None:
+def _extension_news(agent: str) -> None:
     """Start watching the agents' extensions, and say in one line if anything was added since you
-    last looked (a Postman-style install). Never stops a start: a problem here is skipped."""
+    last looked (a Postman-style install), and in another what this project brings to `agent` that you
+    have not kept. Never stops a start: a problem here is skipped."""
+    try:
+        from .projects import news
+
+        if line := news(Path.cwd(), agent):
+            typer.echo(f"keepmum: {line}", err=True)
+    except Exception:
+        pass
     try:
         from . import extensions as ext
 
@@ -137,7 +145,7 @@ def claude(ctx: typer.Context) -> None:
     if risks:
         typer.echo("keepmum: refusing to start, Claude Code could bypass the proxy:\n  " + "\n  ".join(risks), err=True)
         raise typer.Exit(2)
-    _extension_news()
+    _extension_news("Claude Code")
     if protected(cfg):
         # Claude Code's settings send it to the keepmum service whatever we set, so use that.
         port = shared_serve_port(cfg)
@@ -176,7 +184,7 @@ def codex(ctx: typer.Context) -> None:
         typer.echo("keepmum codex: `codex` is not on PATH", err=True)
         raise typer.Exit(2)
     cfg = _config()
-    _extension_news()
+    _extension_news("Codex")
     try:
         # In front of the gateway Codex's config points at, if it points at one.
         args, extra = codex_run_args(cfg.port, cfg.gateways)
@@ -219,7 +227,7 @@ def gemini(ctx: typer.Context) -> None:
         typer.echo("keepmum gemini: `gemini` is not on PATH (npm install -g @google/gemini-cli)", err=True)
         raise typer.Exit(2)
     cfg = _config()
-    _extension_news()
+    _extension_news("Gemini CLI")
     env = dict(os.environ)
     upstreams = gemini_upstreams(env, cfg.port)
     # The service forwards to Google; an address set here (another gateway) needs a proxy of its own.
@@ -265,7 +273,7 @@ def agy(ctx: typer.Context) -> None:
     if reason := antigravity_refusal(env, ctx.args, cfg.port):
         typer.echo(f"keepmum agy: {reason}; nothing was started", err=True)
         raise typer.Exit(2)
-    _extension_news()
+    _extension_news("Antigravity CLI")
     upstreams = antigravity_upstreams(env, cfg.port)
     gateways = antigravity_gateways(env, cfg.port)
     # The service forwards to Google and its own gateways; an address set here (a gateway) needs a proxy of its own.
@@ -2865,12 +2873,16 @@ extensions_app = typer.Typer(help="Plugins, plugin marketplaces, hooks and MCP s
 app.add_typer(extensions_app, name="extensions")
 
 
-def _extension_line(r: dict) -> str:
+def _extension_line(r: dict, project: str | None = None) -> str:
+    """One item; with `project`, one a project brings: its agent and file too, since those are yours to open."""
     from .extensions import why
 
     flags = [f for f, on in (("changed" if r.get("changed") else "new", r["new"]), ("adds instructions to every session", r["adds_context"])) if on]
     detail = f"  {r['detail']}" if r["detail"] else ""
-    line = f"  {r['id']}  {r['kind']}: {r['name']}{detail}" + (f"  [{'; '.join(flags)}]" if flags else "")
+    whose = f"{r['agent']} " if project else ""
+    line = f"  {r['id']}  {whose}{r['kind']}: {r['name']}{detail}" + (f"  [{'; '.join(flags)}]" if flags else "")
+    if project and r["runs"]:
+        line += f"\n              in {r['file'] if r['folder'] == project else r['folder'] + '/' + r['file']}"
     # Its author's words, from its manifest: quoted, under it. Then what keepmum saw in a skill's folder.
     line += f"\n              \u201c{r['description']}\u201d" if r.get("description") else ""
     return line + "".join(f"\n              ! {w}" for w in why(r))
@@ -2883,13 +2895,13 @@ def extensions_list(ctx: typer.Context, as_json: bool = typer.Option(False, "--j
         return
     import json
 
-    from . import extensions as ext
+    from . import extensions as ext, projects
 
     if ext.ensure_baseline() and not as_json:
         typer.echo("keepmum is watching your coding agents' extensions from now on; what they have now is yours.", err=True)
-    result = ext.check()
+    result, project = ext.check(), projects.check(Path.cwd())
     if as_json:
-        typer.echo(json.dumps(result))
+        typer.echo(json.dumps(result | {"project": project}))
         return
     agents: dict[str, list[dict]] = {}
     for r in result["items"]:
@@ -2900,10 +2912,17 @@ def extensions_list(ctx: typer.Context, as_json: bool = typer.Option(False, "--j
             typer.echo(_extension_line(r))
     if not result["items"]:
         typer.echo("no plugins, hooks or MCP servers in Claude Code, Codex, Cursor, Gemini CLI, the Antigravity CLI, Copilot CLI or opencode")
+    if project["items"]:
+        typer.echo(f"This project ({project['folder']})")
+        for r in sorted(project["items"], key=lambda r: (not r["new"], not r["runs"], r["agent"], r["kind"], r["name"])):
+            typer.echo(_extension_line(r, project["folder"]))
     for g in result["gone"]:
         typer.echo(f"gone since you last looked: {g['agent']} {g['kind']} {g['name']}")
-    for p in result["problems"]:
+    for p in result["problems"] + project["problems"]:
         typer.echo(f"not read: {p}", err=True)
+    if project["new"]:
+        typer.echo(f"{project['new']} in this project can run on your Mac and you have not kept: read the files named, then "
+                   "`keepmum extensions keep` (or name ids). keepmum does not edit a project's files", err=True)
     if result["new"]:
         typer.echo(f"{result['new']} new since you last looked: `keepmum extensions keep` if you added them, "
                    "`keepmum extensions remove <id>` if not", err=True)
@@ -2911,23 +2930,32 @@ def extensions_list(ctx: typer.Context, as_json: bool = typer.Option(False, "--j
 
 @extensions_app.command("keep")
 def extensions_keep(ids: list[str] = typer.Argument(None, help="Items to keep; none: every new one.")) -> None:
-    """Mark new items as yours: keepmum stops pointing at them."""
-    from . import extensions as ext
+    """Mark new items as yours, those of the project you are in too: keepmum stops pointing at them."""
+    from . import extensions as ext, projects
     from .audit import AuditLog, caller
 
     ext.ensure_baseline()
     n = ext.keep(ids or None)
     if n:
         AuditLog().append("extensions_kept", count=n, by=caller("keepmum extensions keep"))
+    if brought := projects.keep(Path.cwd(), ids or None):
+        AuditLog().append("extensions_kept", count=brought, project=str(projects.folders(Path.cwd())[0][-1]),
+                          by=caller("keepmum extensions keep"))
+        n += brought
     typer.echo(f"kept {n}" if n else "nothing new to keep", err=True)
 
 
 @extensions_app.command("remove")
 def extensions_remove(item_id: str = typer.Argument(..., help="The item's id, from `keepmum extensions`.")) -> None:
     """Take one item out of its agent's settings, after a backup; restart the agent afterwards."""
-    from . import extensions as ext
+    from . import extensions as ext, projects
     from .audit import AuditLog, caller
 
+    mine = next((r for r in projects.check(Path.cwd())["items"] if r["id"] == item_id), None)
+    if mine:
+        typer.echo(f"keepmum extensions remove: {mine['name']} is this project's own, and keepmum does not edit a project's files: "
+                   f"see {mine['folder']}/{mine['file']}", err=True)
+        raise typer.Exit(1)
     try:
         item, backup = ext.remove(item_id)
     except ext.ExtensionError as e:

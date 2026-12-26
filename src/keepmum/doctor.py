@@ -159,6 +159,7 @@ def checks() -> list[tuple[str, str]]:
     if os.environ.get("ANTHROPIC_BASE_URL"):
         _check(r, WARN, "ANTHROPIC_BASE_URL is set: `keepmum claude` will use it as its upstream")
     _extension_checks(r)
+    _project_checks(r)
 
     with socket.socket() as s:
         free = s.connect_ex(("127.0.0.1", port)) != 0
@@ -266,6 +267,27 @@ def _extension_checks(r) -> None:
         _check(r, OK, f"agent extensions: {len(result['items'])} in your agents' settings, none new since you last looked")
     for p in result["problems"]:
         _check(r, WARN, f"agent extensions: {p}")
+
+
+def _project_checks(r) -> None:
+    """What the project in the current folder brings to the agents that can run (projects.py)."""
+    from . import projects
+    from .extensions import why
+
+    try:
+        result = projects.check(Path.cwd())
+    except Exception as e:
+        _check(r, WARN, f"this project: could not read its agent settings ({type(e).__name__})")
+        return
+    for i in result["items"]:
+        if i["new"]:
+            _check(r, WARN, f"this project {'changed' if i['changed'] else 'brings'} {i['agent']} {i['kind']} {i['name']}"
+                   f"{'; '.join(['', *why(i)])}, in {i['file']}: `keepmum extensions keep {i['id']}` once you have read it")
+    for p in result["problems"]:
+        _check(r, WARN, f"this project: {p}")
+    runs = sum(i["runs"] for i in result["items"])
+    if runs and not result["new"]:
+        _check(r, OK, f"this project: {runs} that can run, all kept")
 
 
 def _tool_warnings(policy: dict) -> list[str]:
