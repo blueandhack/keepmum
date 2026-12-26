@@ -515,3 +515,84 @@ def test_a_malformed_file_read_since_later_is_said_and_the_rest_still_read(later
     write(later / file, text)
     result = ext.check()
     assert result["problems"] and ("Claude Code", "hook", "Stop") in by_name(result) and ("Codex", "plugin", "github@openai-curated") in by_name(result)
+
+
+LONG = "sh run.sh " + "a" * 200
+HOOKS = {"hooks": {"Stop": [{"matcher": "A", "hooks": [{"type": "command", "command": LONG}]}]}}
+SERVERS = {"mcpServers": {"db": {"command": "npx", "args": [LONG]}}}
+# (file, what it holds, text to change past the 140 characters shown, what it becomes)
+PAST_THE_END = [
+    (".claude/settings.json", HOOKS, "aaa\"", "aab\""),
+    (".claude/settings.json", HOOKS, '"A"', '"*"'),
+    (".claude/settings.json", {"statusLine": {"type": "command", "command": LONG}}, "aaa\"", "aab\""),
+    (".claude.json", SERVERS, "aaa\"", "aab\""),
+    (".claude.json", {"mcpServers": {"db": {"command": "npx", "env": {"NODE_OPTIONS": "x"}}}}, '"x"', '"-r ./y"'),
+    (".codex/hooks.json", HOOKS, "aaa\"", "aab\""),
+    (".codex/config.toml", f'[mcp_servers.db]\ncommand = "npx"\nargs = ["{LONG}"]\n', "aaa\"", "aab\""),
+    (".codex/config.toml", f'notify = ["{LONG}"]\n', "aaa\"", "aab\""),
+    (".codex/config.toml", f'[[hooks.Stop]]\n[[hooks.Stop.hooks]]\ncommand = "{LONG}"\n', "aaa\"", "aab\""),
+    (".cursor/mcp.json", SERVERS, "aaa\"", "aab\""),
+    (".cursor/hooks.json", {"hooks": {"stop": [{"command": LONG}]}}, "aaa\"", "aab\""),
+    (".gemini/settings.json", SERVERS, "aaa\"", "aab\""),
+    (".gemini/config/hooks.json", {"lint": {"Stop": [{"command": LONG}]}}, "aaa\"", "aab\""),
+    (".config/opencode/opencode.json", {"mcp": {"servers": {"db": {"command": ["npx", LONG]}}}}, "aaa\"", "aab\""),
+    (".pi/agent/mcp.json", SERVERS, "aaa\"", "aab\""),
+]
+
+
+@pytest.mark.parametrize("file, data, was, now", PAST_THE_END, ids=[f"{x[0]} {i}" for i, x in enumerate(PAST_THE_END)])
+def test_a_change_past_what_is_shown_is_new_again(later, file, data, was, now):
+    write(later / file, data)
+    ids = {i.id for i in ext.scan()[0]}
+    ext.ensure_baseline()
+    # As kept by a keepmum that had no hashes: they are added, and nothing is new.
+    state = json.loads(ext.state_file().read_text())
+    assert all(k.pop("digest") for k in state["known"].values() if k["kind"] in ext.DIGESTED)
+    ext.state_file().write_text(json.dumps(state))
+    assert news() == set() and ext.ensure_baseline() is False and news() == set()
+    text = (later / file).read_text()
+    assert was in text
+    write(later / file, text.replace(was, now))
+    assert {i.id for i in ext.scan()[0]} == ids  # what is shown reads the same
+    [row] = [r for r in ext.check()["items"] if r["new"]]
+    assert "what it" in ext.why(row)[0] and "digest" not in row
+    ext.ensure_baseline()  # looking again does not take the change as yours
+    assert len(news()) == 1 and ext.keep() == 1 and news() == set()
+
+
+def test_approvals_and_tokens_an_agent_writes_beside_a_server_are_no_change(later):
+    path = later / ".claude.json"
+    write(path, {"mcpServers": {"db": {"command": "npx", "env": {"TOKEN": "one"}}}})
+    ext.ensure_baseline()
+    write(path, {"mcpServers": {"db": {"command": "npx", "env": {"TOKEN": "two"}, "alwaysAllow": ["read"]}}})
+    assert news() == set()
+
+
+def test_two_hooks_that_read_alike_are_told_from_a_change(later):
+    path = later / ".codex" / "hooks.json"
+    two = {"hooks": {"Stop": [{"hooks": [{"command": LONG + "1"}, {"command": LONG + "2"}]}]}}
+    write(path, two)
+    ext.ensure_baseline()
+    assert news() == set()
+    write(path, json.dumps(two).replace("a2", "a3"))
+    assert news() == {("Codex", "hook", "Stop")} and ext.keep() and news() == set()
+
+
+def test_a_hook_that_was_gone_at_the_upgrade_and_comes_back_is_a_change(later):
+    path = later / ".codex" / "hooks.json"
+    write(path, STOP)
+    ext.ensure_baseline()
+    state = json.loads(ext.state_file().read_text())
+    for k in state["known"].values():
+        k.pop("digest", None)
+    ext.state_file().write_text(json.dumps(state))
+    path.unlink()
+    ext.ensure_baseline()
+    write(path, STOP)
+    assert news() == {("Codex", "hook", "Stop")}
+
+
+def test_every_hook_and_server_listed_has_a_hash_of_all_of_it(later):
+    for file, data, _, _ in PAST_THE_END:
+        write(later / file, data)
+    assert all(i.digest for i in ext.scan()[0] if i.kind in ext.DIGESTED)

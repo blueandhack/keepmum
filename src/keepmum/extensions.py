@@ -53,6 +53,13 @@ AGENTS = ("Claude Code", "Codex", "Cursor", "Gemini CLI", "Antigravity CLI", "Co
 # Files of an agent already read that keepmum started reading later (December 2026): each its own first look.
 CODEX_HOOKS, OPENCODE_2 = "Codex hooks.json", "opencode 2"
 LOOKS = (*AGENTS, CODEX_HOOKS, OPENCODE_2)
+DIGESTED = frozenset({"hook", "status line", "MCP server"})  # kinds with a hash of all they run (Item.digest)
+# Variables that make a shell, git or a language's runtime load or run something.
+LOADERS = frozenset(
+    "PATH SHELL BASH_ENV ENV ZDOTDIR PROMPT_COMMAND NODE_OPTIONS NODE_PATH PYTHONPATH PYTHONSTARTUP PYTHONHOME RUBYOPT "
+    "RUBYLIB PERL5OPT PERL5LIB JAVA_TOOL_OPTIONS LD_PRELOAD LD_LIBRARY_PATH DYLD_INSERT_LIBRARIES DYLD_LIBRARY_PATH "
+    "GIT_SSH GIT_SSH_COMMAND GIT_EXTERNAL_DIFF GIT_ASKPASS GIT_PAGER GIT_EDITOR SSH_ASKPASS PAGER EDITOR VISUAL "
+    "CLAUDE_CODE_SHELL CLAUDE_CODE_SHELL_PREFIX CLAUDE_ENV_FILE".split())
 FIRST_AGENTS = ("Claude Code", "Codex", "Cursor", "Gemini CLI", "Copilot CLI", "opencode")
 
 
@@ -79,6 +86,9 @@ class Item:
     # A skill: what its folder holds that deserves a look (skillfiles.describe), and a hash of each file.
     signs: list = field(default_factory=list)
     files: dict | None = None
+    # A hook, status line or MCP server: a hash of all it runs or connects to. `detail` is shortened to be
+    # read, and the id comes from that, so a change past its end shows only here.
+    digest: str = ""
     look: str = ""       # the first look that covers it (LOOKS): its agent's, unless read since later
     id: str = field(default="")
 
@@ -102,6 +112,7 @@ class Item:
         d.pop("loc")
         d.pop("files")
         d.pop("look")
+        d.pop("digest")
         d["removable"] = self.removable
         return d
 
@@ -156,6 +167,25 @@ def _server_detail(spec) -> str:
     if isinstance(cmd, list):
         return _short(" ".join(map(str, cmd)))
     return _short(" ".join([str(cmd or "")] + [str(a) for a in spec.get("args", [])]))
+
+
+def _digest(whole) -> str:
+    return hashlib.sha256(json.dumps(whole, sort_keys=True, default=str).encode("utf-8", "backslashreplace")).hexdigest()[:16]
+
+
+def _hook_digest(hooks: dict, event: str, gi: int, hi: int) -> str:
+    """One of _hook_commands' hooks, whole, with the matcher that says when it runs."""
+    group = hooks[event][gi]
+    return _digest([group.get("matcher"), group["hooks"][hi]])
+
+
+def _server_digest(spec) -> str:
+    """What a server runs or where it connects, whole. Not the rest of its entry: agents write your approvals
+    of its tools there, and a token in its environment is renewed."""
+    spec = spec if isinstance(spec, dict) else {}
+    env = next((spec[k] for k in ("env", "environment") if isinstance(spec.get(k), dict)), {})
+    return _digest([{k: spec.get(k) for k in ("command", "args", "cwd", "url", "httpUrl", "serverUrl", "headersHelper", "http_headers_helper")},
+                    {k: v for k, v in env.items() if k.upper() in LOADERS}])
 
 
 def _described(value) -> str:
@@ -325,10 +355,11 @@ def _claude(out: list[Item], problems: list[str]) -> None:
                         description=_claude_marketplace_description(name, markets)))
     for event, gi, hi, cmd in _hook_commands(s.get("hooks")):
         out.append(Item(agent, "hook", event, _short(cmd), str(settings), adds_context=event in CONTEXT_EVENTS,
-                        loc=["claude-hook", event, gi, hi]))
+                        digest=_hook_digest(s["hooks"], event, gi, hi), loc=["claude-hook", event, gi, hi]))
     line = s.get("statusLine")
     if isinstance(line, dict) and line.get("command"):
-        out.append(Item(agent, "status line", "statusLine", _short(line["command"]), str(settings), loc=["json", "statusLine"]))
+        out.append(Item(agent, "status line", "statusLine", _short(line["command"]), str(settings), loc=["json", "statusLine"],
+                        digest=_digest(line["command"])))
     known = _claude_dir() / "plugins" / "known_marketplaces.json"
     with contextlib.suppress(OSError, ValueError, AttributeError):
         for name, spec in markets.items():
@@ -348,7 +379,8 @@ def _claude(out: list[Item], problems: list[str]) -> None:
         problems.append(f"{cj}: not readable ({type(e).__name__})")
         servers = {}
     for name, spec in servers.items():
-        out.append(Item(agent, "MCP server", name, _server_detail(spec), str(cj), loc=["json", "mcpServers", name]))
+        out.append(Item(agent, "MCP server", name, _server_detail(spec), str(cj), loc=["json", "mcpServers", name],
+                        digest=_server_digest(spec)))
 
 
 def _codex(out: list[Item], problems: list[str]) -> None:
@@ -357,9 +389,11 @@ def _codex(out: list[Item], problems: list[str]) -> None:
     _instructions(out, agent, _codex_dir() / "AGENTS.md")
     hooks_file = _codex_dir() / "hooks.json"
     try:
-        for event, gi, hi, cmd in _hook_commands((_read_json(hooks_file) or {}).get("hooks")):
+        listed = (_read_json(hooks_file) or {}).get("hooks")
+        for event, gi, hi, cmd in _hook_commands(listed):
             out.append(Item(agent, "hook", event, _short(cmd), str(hooks_file), adds_context=event in CONTEXT_EVENTS,
-                            loc=["claude-hook", event, gi, hi], look=CODEX_HOOKS))
+                            loc=["claude-hook", event, gi, hi], look=CODEX_HOOKS,
+                            digest=_hook_digest(listed, event, gi, hi)))
     except (OSError, ValueError, AttributeError) as e:
         problems.append(f"{hooks_file}: not readable ({type(e).__name__})")
     path = _codex_dir() / "config.toml"
@@ -378,7 +412,8 @@ def _codex(out: list[Item], problems: list[str]) -> None:
         where = spec.get("source", "") if isinstance(spec, dict) else ""
         out.append(Item(agent, "marketplace", name, str(where), str(path), loc=["toml", "marketplaces", name]))
     for name, spec in (cfg.get("mcp_servers") or {}).items():
-        out.append(Item(agent, "MCP server", name, _server_detail(spec), str(path), loc=["toml", "mcp_servers", name]))
+        out.append(Item(agent, "MCP server", name, _server_detail(spec), str(path), loc=["toml", "mcp_servers", name],
+                        digest=_server_digest(spec)))
     hooks = cfg.get("hooks") or {}
     for hook_id in (hooks.get("state") or {}):
         # "postman@postman:hooks/codex-hooks.json:session_start:0:0": its plugin, file and event.
@@ -389,11 +424,11 @@ def _codex(out: list[Item], problems: list[str]) -> None:
     for event, spec in hooks.items():
         if event != "state":
             out.append(Item(agent, "hook", event, _short(json.dumps(spec)), str(path), adds_context=event in CONTEXT_EVENTS,
-                            how=f"edit [hooks.{event}] in {path}"))
+                            how=f"edit [hooks.{event}] in {path}", digest=_digest(spec)))
     if cfg.get("notify"):
         out.append(Item(agent, "hook", "notify", _short(" ".join(map(str, cfg["notify"]))
                                                         if isinstance(cfg["notify"], list) else cfg["notify"]),
-                        str(path), how=f"edit notify in {path}"))
+                        str(path), how=f"edit notify in {path}", digest=_digest(cfg["notify"])))
 
 
 def _mcp_json(out: list[Item], problems: list[str], agent: str, path: Path, key: str = "mcpServers") -> None:
@@ -403,7 +438,8 @@ def _mcp_json(out: list[Item], problems: list[str], agent: str, path: Path, key:
         problems.append(f"{path}: not readable ({type(e).__name__})")
         return
     for name, spec in (data.get(key) or {}).items():
-        out.append(Item(agent, "MCP server", name, _server_detail(spec), str(path), loc=["json", key, name]))
+        out.append(Item(agent, "MCP server", name, _server_detail(spec), str(path), loc=["json", key, name],
+                        digest=_server_digest(spec)))
 
 
 def _agy_hook_events(group) -> dict[str, list[str]]:
@@ -466,7 +502,7 @@ def _antigravity(out: list[Item], problems: list[str], gemini: Path) -> None:
         events = _agy_hook_events(group)
         detail = "; ".join(f"{e}: {', '.join(cmds)}" for e, cmds in sorted(events.items()))
         out.append(Item(agent, "hook", name, _short(detail), str(hooks), adds_context=bool(set(events) & CONTEXT_EVENTS),
-                        loc=["json", name]))
+                        loc=["json", name], digest=_digest({k: v for k, v in group.items() if k != "enabled"})))
     with contextlib.suppress(OSError):
         for d in sorted((config / "plugins").iterdir()):
             manifest = next((m for m in (d / ".antigravity-plugin" / "plugin.json", d / "plugin.json") if m.is_file()), None)
@@ -502,7 +538,7 @@ def _others(out: list[Item], problems: list[str]) -> None:
                 cmd = entry.get("command", "") if isinstance(entry, dict) else entry
                 out.append(Item("Cursor", "hook", event, _short(cmd), str(home / ".cursor" / "hooks.json"),
                                 adds_context=event in ("sessionStart", "beforeSubmitPrompt"),
-                                how="edit ~/.cursor/hooks.json"))
+                                how="edit ~/.cursor/hooks.json", digest=_digest(entry)))
     gemini = home / ".gemini"
     _mcp_json(out, problems, "Gemini CLI", gemini / "settings.json")
     _instructions(out, "Gemini CLI", gemini / "GEMINI.md")
@@ -527,7 +563,7 @@ def _others(out: list[Item], problems: list[str]) -> None:
         two = isinstance(mcp.get("servers"), dict) and all(isinstance(v, dict) for v in mcp["servers"].values())
         for server, spec in (mcp["servers"] if two else mcp).items():
             out.append(Item("opencode", "MCP server", server, _server_detail(spec), str(path), how=f"edit mcp in {path}",
-                            look=OPENCODE_2 if two else ""))
+                            look=OPENCODE_2 if two else "", digest=_server_digest(spec)))
         for key, look in (("plugin", ""), ("plugins", OPENCODE_2)):
             for plugin in data.get(key) if isinstance(data.get(key), list) else []:
                 name = str(plugin.get("package", "")) if isinstance(plugin, dict) else str(plugin)
@@ -589,6 +625,13 @@ def scan() -> tuple[list[Item], list[str]]:
             read(items, problems)
         except Exception as e:  # one agent's odd file never hides the others
             problems.append(f"{read.__name__.strip('_')}: {type(e).__name__}")
+    # Two that read alike up to where `detail` is cut share an id: a change to either is a change to both.
+    alike: dict[str, list[str]] = {}
+    for i in items:
+        alike.setdefault(i.id, []).append(i.digest)
+    for i in items:
+        if len(alike[i.id]) > 1 and i.digest:
+            i.digest = _digest(sorted(alike[i.id]))
     return items, problems
 
 
@@ -621,12 +664,15 @@ def _save(data: dict) -> None:
 
 def _entry(item: Item, since: float) -> dict:
     entry = {"agent": item.agent, "kind": item.kind, "name": item.name, "since": round(since)}
-    return entry if item.files is None else entry | {"files": item.files}
+    return entry | ({} if item.files is None else {"files": item.files}) | ({"digest": item.digest} if item.digest else {})
 
 
 def _changed(item: Item, known: dict) -> list[str]:
-    """The files of a skill that differ from those you kept."""
-    before = (known.get(item.id) or {}).get("files")
+    """What differs from what you kept: a skill's files, or what a hook or server runs."""
+    kept = known.get(item.id) or {}
+    if item.digest and kept.get("digest", item.digest) != item.digest:
+        return ["what it connects to or runs" if item.kind == "MCP server" else "what it runs, or when"]
+    before = kept.get("files")
     return skillfiles.changed(before, item.files) if isinstance(before, dict) and item.files is not None else []
 
 
@@ -637,6 +683,7 @@ def ensure_baseline() -> bool:
     if state is not None:
         _first_look_for_new_agents()
         _first_look_at_skills()
+        _first_look_at_whole_entries()
         return False
     with _locked():
         if _load() is not None:
@@ -690,6 +737,24 @@ def _first_look_at_skills() -> None:
                 del state["known"][key]
             elif item.files is not None:
                 entry["files"] = item.files
+        _save(state)
+
+
+def _first_look_at_whole_entries() -> None:
+    """Hooks, status lines and servers kept when keepmum compared only the start of a long command (0.1.0a18
+    and earlier) get their hash now, and stay yours."""
+    def without(entry: dict) -> bool:
+        return entry.get("kind") in DIGESTED and "digest" not in entry
+
+    with _locked():
+        state = _load()
+        if state is None or not any(map(without, state["known"].values())):
+            return
+        items, _ = scan()
+        current = {i.id: i.digest for i in items}
+        for key, entry in state["known"].items():
+            if without(entry):
+                entry["digest"] = current.get(key, "")  # gone: if it comes back, it is a change
         _save(state)
 
 

@@ -37,10 +37,12 @@ from pathlib import Path
 from . import skillfiles
 from .extensions import (
     CONTEXT_EVENTS,
+    LOADERS,
     SHARED,
     _agy_hook_events,
     _agy_plugin,
     _described,
+    _digest,
     _hook_commands,
     _server_detail,
     _short,
@@ -53,12 +55,6 @@ AGENT_FOLDERS = (".claude", ".codex", ".gemini", ".agents", ".agent", ".opencode
 # Claude Code settings that hold a shell command it runs by itself.
 CLAUDE_HELPERS = ("apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "gcpAuthRefresh", "otelHeadersHelper",
                   "customHeadersHelper", "statusLine", "subagentStatusLine", "fileSuggestion")
-# Variables that make a shell, git or a language's runtime load or run something.
-LOADERS = frozenset(
-    "PATH SHELL BASH_ENV ENV ZDOTDIR PROMPT_COMMAND NODE_OPTIONS NODE_PATH PYTHONPATH PYTHONSTARTUP PYTHONHOME RUBYOPT "
-    "RUBYLIB PERL5OPT PERL5LIB JAVA_TOOL_OPTIONS LD_PRELOAD LD_LIBRARY_PATH DYLD_INSERT_LIBRARIES DYLD_LIBRARY_PATH "
-    "GIT_SSH GIT_SSH_COMMAND GIT_EXTERNAL_DIFF GIT_ASKPASS GIT_PAGER GIT_EDITOR SSH_ASKPASS PAGER EDITOR VISUAL "
-    "CLAUDE_CODE_SHELL CLAUDE_CODE_SHELL_PREFIX CLAUDE_ENV_FILE".split())
 _NAMED = re.compile(r"(?:%s)/[^\s\"'`;|&<>()$\\]+" % "|".join(map(re.escape, AGENT_FOLDERS)))
 
 
@@ -121,10 +117,6 @@ def _main_checkout(root: Path) -> Path:
 
 def _dict(value) -> dict:
     return value if isinstance(value, dict) else {}
-
-
-def _digest(spec) -> str:
-    return hashlib.sha256(json.dumps(spec, sort_keys=True, default=str).encode("utf-8", "backslashreplace")).hexdigest()[:16]
 
 
 class _Reader:
