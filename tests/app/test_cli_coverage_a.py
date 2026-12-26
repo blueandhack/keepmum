@@ -935,3 +935,47 @@ def test_guard_local_with_one_server_says_nothing_of_order(home):
     write(home, '[guard]\nlocal_servers = [{ url = "http://localhost:8080", model = "z" }]\n')
     r = cli.invoke(app, ["guard", "local"])
     assert r.exit_code == 0 and "1. z at http://localhost:8080" in r.output and "first that answers" not in r.output
+
+
+# (typed after `keepmum <agent>`, what the agent gets)
+PASSED_ON = [
+    (["-p", "--allowedTools", "Bash", "--", "a prompt"], None),
+    (["-p", "--", "-starts with a dash"], None),
+    (["exec", "--", "a", "--", "b"], None),
+    (["-p", "hi", "--"], None),
+    (["fix", "-x", "it", "--model=m", ""], None),
+    ([], None),
+    (["--", "--help"], ["--help"]),
+    (["--", "-p", "--", "hi"], ["-p", "--", "hi"]),
+]
+
+
+@pytest.mark.parametrize("typed, given", PASSED_ON, ids=[" ".join(x[0]) or "nothing" for x in PASSED_ON])
+@pytest.mark.parametrize("agent", ["claude", "codex", "gemini", "agy"])
+def test_an_agent_gets_its_arguments_as_typed(tmp_path, agent, typed, given):
+    """The real launcher, with a stand-in for the agent that prints what it was given."""
+    import os
+    import subprocess
+    import sys
+
+    conf, bin_ = tmp_path / ".config" / "keepmum", tmp_path / "bin"
+    conf.mkdir(parents=True)
+    bin_.mkdir()
+    (conf / "config.toml").write_text("[detect]\nmodel = false\n[server]\nport = 1\n")
+    (conf / "config.toml").chmod(0o600)
+    (bin_ / agent).write_text(f"#!{sys.executable}\nimport json, sys\nprint(json.dumps(sys.argv[1:]))\n")
+    (bin_ / agent).chmod(0o755)
+    r = subprocess.run([sys.executable, "-c", "from keepmum.cli import app; app()", agent, *typed], cwd=tmp_path,
+                       env={"HOME": str(tmp_path), "PATH": f"{bin_}:/usr/bin:/bin", "LANG": os.environ.get("LANG", "C.UTF-8")},
+                       capture_output=True, text=True, timeout=60)
+    got = json.loads(r.stdout)
+    want = typed if given is None else given
+    assert r.returncode == 0 and got[len(got) - len(want):] == want
+    # Before them only what keepmum adds: Codex's settings.
+    assert len(got) == len(want) or (agent == "codex" and got[0] == "-c" and "--" not in got[:len(got) - len(want)])
+
+
+@pytest.mark.parametrize("agent", ["claude", "codex", "gemini", "agy"])
+def test_a_launcher_still_has_its_own_help(agent):
+    r = cli.invoke(app, [agent, "--help"])
+    assert r.exit_code == 0 and f"{agent} [OPTIONS]" in r.output

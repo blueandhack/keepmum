@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 
 import typer
+from typer.core import TyperCommand
 
 app = typer.Typer(help="Local secret and PII redaction for Claude Code.", no_args_is_help=True, add_completion=False)
 
@@ -100,6 +101,18 @@ def _proxy_or_exit(pii, rules_only, upstream, who, gateways=None):  # who: "serv
         raise typer.Exit(2)
 
 
+class _Launcher(TyperCommand):
+    """A command that hands its arguments to an agent as typed. The parser drops a `--`, and an agent may
+    need it: without it `claude --allowedTools Bash -- "prompt"` takes the prompt for a tool. One typed first
+    is keepmum's own (`keepmum claude -- --help` is Claude Code's help) and goes no further."""
+
+    def parse_args(self, ctx, args: list[str]) -> list[str]:
+        typed = args[1:] if args[:1] == ["--"] else list(args)
+        super().parse_args(ctx, args)  # keepmum's own --help
+        ctx.args = typed
+        return ctx.args
+
+
 def _extension_news(agent: str) -> None:
     """Start watching the agents' extensions, and say in one line if anything was added since you
     last looked (a Postman-style install), and in another what this project brings to `agent` that you
@@ -126,7 +139,7 @@ def _extension_news(agent: str) -> None:
                    "`keepmum extensions`", err=True)
 
 
-@app.command(context_settings={"allow_extra_args": True, "ignore_unknown_options": True})
+@app.command(cls=_Launcher, context_settings={"allow_extra_args": True, "ignore_unknown_options": True})
 def claude(ctx: typer.Context) -> None:
     """Start Claude Code with every request scanned. Arguments go to `claude` unchanged."""
     import os
@@ -169,7 +182,7 @@ def claude(ctx: typer.Context) -> None:
     raise typer.Exit(code)
 
 
-@app.command(context_settings={"allow_extra_args": True, "ignore_unknown_options": True})
+@app.command(cls=_Launcher, context_settings={"allow_extra_args": True, "ignore_unknown_options": True})
 def codex(ctx: typer.Context) -> None:
     """Start Codex with every request scanned. Arguments go to `codex` unchanged."""
     import os
@@ -207,7 +220,7 @@ def codex(ctx: typer.Context) -> None:
     raise typer.Exit(code)
 
 
-@app.command(context_settings={"allow_extra_args": True, "ignore_unknown_options": True})
+@app.command(cls=_Launcher, context_settings={"allow_extra_args": True, "ignore_unknown_options": True})
 def gemini(ctx: typer.Context) -> None:
     """Start Gemini CLI with every request scanned. Arguments go to `gemini` unchanged."""
     import os
@@ -246,7 +259,7 @@ def gemini(ctx: typer.Context) -> None:
     raise typer.Exit(code)
 
 
-@app.command(context_settings={"allow_extra_args": True, "ignore_unknown_options": True})
+@app.command(cls=_Launcher, context_settings={"allow_extra_args": True, "ignore_unknown_options": True})
 def agy(ctx: typer.Context) -> None:
     """Start the Antigravity CLI with every request scanned. Arguments go to `agy` unchanged."""
     import os
