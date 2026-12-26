@@ -120,6 +120,9 @@ def mac(tmp_path, monkeypatch):
     monkeypatch.setattr(subprocess, "run", run)
     monkeypatch.setattr(doctor, "socket", SimpleNamespace(socket=lambda: FakeSocket(m)))
     monkeypatch.setattr(launch, "shared_serve_port", lambda cfg, need="messages": m.serve_port)
+    m.answering, m.alive, m.asked = set(), {4242}, []  # ports a keepmum answers on, live processes, ports asked
+    monkeypatch.setattr(launch, "_stats", lambda port: m.asked.append(port) or ({"mode": "serve"} if port in m.answering else None))
+    monkeypatch.setattr(launch, "_pid_alive", lambda pid: pid in m.alive)
 
     import keepmum.clients
 
@@ -441,13 +444,43 @@ def test_a_port_in_use_by_something_else_warns(mac):
 
 def test_a_port_in_use_by_keepmum_itself_is_fine(mac):
     mac.port_in_use = True
+    mac.answering = {mac.port}
     _runtime(mac, pid=4242, port=mac.port)
     r = checks()
     assert line(r, f"keepmum running (pid 4242, port {mac.port})")[0] == doctor.OK
     assert not any(f"port {mac.port}" in t and "keepmum serve" in t for _, t in r)
 
 
+@pytest.mark.parametrize("alive", [False, True], ids=["its process ended", "its pid is another program's"])
+@pytest.mark.parametrize("record", [{"pid": 4242, "port": 17788}, {"pid": 4242, "port": 9999}])
+def test_a_record_left_by_a_keepmum_that_stopped_is_not_running(mac, alive, record):
+    mac.alive = {4242} if alive else set()
+    _runtime(mac, **record)
+    r = checks()
+    assert not any("keepmum running" in t for _, t in r) and line(r, "keepmum not running")[0] == doctor.OK
+    assert line(r, f"port {mac.port} free")[0] == doctor.OK
+    assert alive or 9999 not in mac.asked  # the token goes to no port only an ended process named
+
+
+@pytest.mark.parametrize("record", [None, {"pid": 1, "port": 9999}, {"pid": "x", "port": "y"}, {"pid": 4242, "port": 0}, {}])
+def test_a_keepmum_that_answers_is_running_whatever_the_record_says(mac, record):
+    mac.port_in_use, mac.answering = True, {mac.port}
+    if record is not None:
+        _runtime(mac, **record)
+    r = checks()
+    assert line(r, f"keepmum running (port {mac.port})")[0] == doctor.OK
+    assert not any("in use for" in t for _, t in r)
+
+
+def test_a_keepmum_that_hangs_is_not_running_and_its_port_is_in_use(mac):
+    mac.port_in_use = True
+    _runtime(mac, pid=4242, port=mac.port)
+    r = checks()
+    assert line(r, "keepmum not running") and line(r, f"port {mac.port} in use")[0] == doctor.WARN
+
+
 def test_keepmum_running_on_another_port_still_checks_this_one(mac):
+    mac.answering = {9999}
     _runtime(mac, pid=4242, port=9999)
     r = checks()
     assert line(r, "keepmum running (pid 4242, port 9999)")[0] == doctor.OK

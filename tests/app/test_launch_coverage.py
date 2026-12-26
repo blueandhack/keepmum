@@ -340,6 +340,18 @@ def test_shared_serve_port_ignores_what_is_not_this_users_service(service):
     assert launch.shared_serve_port(service.cfg) is None
 
 
+def test_running_asks_the_keepmum_the_record_names(service):
+    rf = launch.runtime_file()
+    rf.write_text(json.dumps({"pid": os.getpid(), "port": service.cfg.port}))
+    service.info = {"mode": "vscode"}  # a per-session proxy is a running keepmum too
+    assert launch.running(1) == (service.cfg.port, os.getpid())
+    service.token.write_text("someone-else")
+    assert launch.running(service.cfg.port) is None
+    rf.write_text("[]")
+    service.token.write_text("tok")
+    assert launch.running(service.cfg.port) == (service.cfg.port, None)
+
+
 def test_an_old_service_only_serves_the_messages_api(service):
     service.info = {"mode": "serve"}  # started before it listed its APIs
     assert launch.shared_serve_port(service.cfg) == service.cfg.port

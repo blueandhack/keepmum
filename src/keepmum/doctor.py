@@ -163,13 +163,11 @@ def checks() -> list[tuple[str, str]]:
 
     with socket.socket() as s:
         free = s.connect_ex(("127.0.0.1", port)) != 0
-    try:
-        running = json.loads(launch.runtime_file().read_text())
-    except (OSError, ValueError):
-        running = None
-    if running:
-        _check(r, OK, f"keepmum running (pid {running.get('pid')}, port {running.get('port')})")
-    if not (running and running.get("port") == port):  # in use by keepmum itself is fine
+    if up := launch.running(port):
+        _check(r, OK, f"keepmum running ({f'pid {up[1]}, ' if up[1] else ''}port {up[0]})")
+    else:  # a failure only with protection on, said above
+        _check(r, OK, "keepmum not running")
+    if not (up and up[0] == port):  # in use by keepmum itself is fine
         _check(r, OK if free else WARN, f"port {port} {'free' if free else 'in use'} for `keepmum serve`")
     if cfg is not None:
         _guard_checks(r, cfg)

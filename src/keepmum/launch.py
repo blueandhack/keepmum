@@ -592,22 +592,43 @@ def protected(cfg: Config) -> bool:
         return False
 
 
-def shared_serve_port(cfg: Config, need: str = "messages") -> int | None:
-    """The port of a running `keepmum serve`, if there is one. It must answer the stats endpoint
-    with this user's private token and say it is in serve mode: something else listening on
-    the port gets nothing."""
+def _stats(port: int) -> dict | None:
+    """What the keepmum on `port` says of itself, or None when none answers there: it must take this
+    user's private token, so something else listening on the port does not count."""
     import httpx
 
     from .stats import token_file
 
     try:
         token = token_file().read_text().strip()
-        r = httpx.get(f"http://127.0.0.1:{cfg.port}/_keepmum/stats", headers={"authorization": f"Bearer {token}"}, timeout=1.5)
-        info = r.json() if r.status_code == 200 else {}
-        # A service started before Responses API support only scans the Messages API.
-        return cfg.port if info.get("mode") == "serve" and need in info.get("apis", ["messages"]) else None
+        r = httpx.get(f"http://127.0.0.1:{port}/_keepmum/stats", headers={"authorization": f"Bearer {token}"}, timeout=1.5)
+        info = r.json() if r.status_code == 200 else None
+        return info if isinstance(info, dict) else None
     except (OSError, ValueError, httpx.HTTPError):
         return None
+
+
+def shared_serve_port(cfg: Config, need: str = "messages") -> int | None:
+    """The port of a running `keepmum serve`, if there is one that says it is in serve mode."""
+    info = _stats(cfg.port) or {}
+    # A service started before Responses API support only scans the Messages API.
+    return cfg.port if info.get("mode") == "serve" and need in info.get("apis", ["messages"]) else None
+
+
+def running(port: int) -> tuple[int, int | None] | None:
+    """The port and process of a keepmum that answers now: the one runtime.json names, else one on `port`.
+    The file alone proves nothing: a restart of the Mac or a crash leaves it behind, and its process id
+    may since be another program's. A port named by a process that ended is not asked: no token goes there."""
+    try:
+        rec = json.loads(runtime_file().read_text())
+        pid, at = rec.get("pid"), rec.get("port")
+    except (OSError, ValueError, AttributeError):
+        pid = at = None
+    named = (isinstance(pid, int) and _pid_alive(pid)
+             and isinstance(at, int) and not isinstance(at, bool) and 0 < at < 65536)
+    if named and _stats(at) is not None:
+        return at, pid
+    return (port, None) if not (named and at == port) and _stats(port) is not None else None
 
 
 def wrap_main() -> int:
