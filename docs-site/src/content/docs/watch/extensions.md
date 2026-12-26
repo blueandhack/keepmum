@@ -20,17 +20,18 @@ keepmum extensions remove <id>  # you did not: take that one entry out, after a 
 Plugins, plugin marketplaces, hooks (and the status-line command), Codex's trusted-hook records, MCP servers, skills, and the global instruction file every session reads, in:
 
 - **Claude Code:** `~/.claude/settings.json`, `~/.claude.json`, `~/.claude/skills`, `~/.claude/CLAUDE.md`
-- **Codex:** `~/.codex/config.toml`, `~/.codex/skills`, `~/.codex/AGENTS.md`
+- **Codex:** `~/.codex/config.toml`, `hooks.json`, `~/.codex/skills`, `~/.codex/AGENTS.md`
 - **Cursor:** `~/.cursor/mcp.json`, `hooks.json`
 - **Gemini CLI:** `~/.gemini/settings.json`, `extensions/`, `GEMINI.md`
 - **The Antigravity CLI:** `~/.gemini/config/mcp_config.json`, `hooks.json`, `plugins/` with each plugin's hooks, MCP servers, rules and skills, the global `AGENTS.md`, `GEMINI.md` and `config/rules/`, and `~/.gemini/skills`
 - **Copilot CLI:** `~/.copilot/mcp-config.json`
-- **opencode**
+- **opencode:** `~/.config/opencode/opencode.json` or `.jsonc` (version 1's layout and version 2's), `plugins/`, `skills/`, `AGENTS.md`
+- **pi:** `~/.pi/agent/settings.json` (packages and extensions), `mcp.json`, `extensions/`, `skills/`, `AGENTS.md`, `CLAUDE.md` and the system prompt files
 - **Shared:** `~/.agents/skills`, the folder skill installers fill for several agents and Codex reads itself. A skill there that an agent's own folder links to is listed under that agent.
 
 ## What counts as new
 
-The first time keepmum runs, whatever the agents have is yours. The same goes for an agent keepmum starts reading after an update: what the Antigravity CLI already had when keepmum began reading it is yours. After that, anything that appears is new until you keep it or remove it, and an instruction file whose text changed is new again (keepmum keeps a hash of it, never the text).
+The first time keepmum runs, whatever the agents have is yours. The same goes for an agent keepmum starts reading after an update: what the Antigravity CLI already had when keepmum began reading it is yours. So is what was in a file keepmum began reading later, such as Codex's `hooks.json`; to see it, run `keepmum extensions` once and look through the list. After that, anything that appears is new until you keep it or remove it, and an instruction file whose text changed is new again (keepmum keeps a hash of it, never the text).
 
 A skill is new again when any file in it changes, and keepmum names the files. What using a skill leaves behind does not count: `.DS_Store`, a `.git` folder, and the bytecode Python writes beside a script it ran.
 
@@ -87,6 +88,6 @@ The Mac app's menu bar and Extensions, `keepmum doctor`, and one line when `keep
 
 ## How it removes
 
-Only the entry you choose, after a copy of the file in `~/.config/keepmum/backups/`, and only if the file reads the same otherwise (a Claude Code plugin is disabled, as `/plugin disable` leaves it). Each removal and each keep is in the [audit log](/docs/watch/audit/). It does not edit opencode's commented JSON, Gemini extension folders, Antigravity plugins, skills, instruction files or Claude Code's own marketplace registry; for those it says how to remove them with the agent. Restart the agent afterwards.
+Only the entry you choose, after a copy of the file in `~/.config/keepmum/backups/`, and only if the file reads the same otherwise (a Claude Code plugin is disabled, as `/plugin disable` leaves it). Each removal and each keep is in the [audit log](/docs/watch/audit/). It does not edit opencode's commented JSON, pi's packages and extensions, Gemini extension folders, Antigravity plugins, skills, instruction files or Claude Code's own marketplace registry; for those it says how to remove them with the agent. Restart the agent afterwards.
 
 keepmum itself changes an agent's settings only when you turn on its protection, and only the one setting that points it at keepmum.

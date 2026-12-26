@@ -27,7 +27,7 @@ struct ExtensionsSection: View {
     @State private var lastFailed = false
     @Environment(\.isSnapshot) private var isSnapshot
 
-    static let order = ["Claude Code", "Codex", "Cursor", "Antigravity CLI", "Gemini CLI", "Copilot CLI", "opencode", "Shared"]
+    static let order = ["Claude Code", "Codex", "Cursor", "Antigravity CLI", "Gemini CLI", "Copilot CLI", "opencode", "pi", "Shared"]
     /// Rows a group shows before "Show all".
     private static let preview = 4
 
@@ -341,7 +341,7 @@ enum ExtensionAbout {
             return "Gives \(agent) tools from a program on this Mac"
         case "marketplace": return "A catalogue \(agent) can install plugins from"
         case "plugin": return "Adds skills, commands, hooks or tools to \(agent)"
-        case "extension": return "Adds commands, tools or context to \(agent)"
+        case "extension", "package": return "Adds commands, tools or context to \(agent)"
         case "skill" where agent == "Shared":
             return "Guidance in ~/.agents/skills, a folder several agents read"
         case "skill": return "Guidance \(agent) loads when a task matches it; its description is in every session"

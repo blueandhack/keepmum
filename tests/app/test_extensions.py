@@ -346,7 +346,7 @@ def test_a_fresh_look_covers_every_agent(home):
     agy_arrives(home)
     assert ext.ensure_baseline() is True
     state = json.loads(ext.state_file().read_text())
-    assert state["agents"] == list(ext.AGENTS) and not [r for r in ext.check()["items"] if r["new"]]
+    assert state["agents"] == list(ext.LOOKS) and not [r for r in ext.check()["items"] if r["new"]]
 
 
 def test_an_unreadable_antigravity_file_is_reported_and_the_rest_still_read(home):
@@ -417,3 +417,101 @@ def test_an_edited_skill_is_the_same_item_changed(home):
     again = {i["name"]: i for i in ext.check()["items"]}["notes"]
     assert again["id"] == first["id"] and again["description"] == "second"
     assert again["new"] and again["changed"] == ["SKILL.md"]
+
+
+def write(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(data if isinstance(data, str) else json.dumps(data))
+
+
+SKILL = "---\nname: s\ndescription: d\n---\nUse tabs.\n"
+STOP = {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "sh a.sh"}]}]}}
+SERVER = {"type": "local", "command": ["npx", "db"]}
+# (what is written, what it lists): files keepmum began reading in December 2026.
+LATER = [
+    (".codex/hooks.json", STOP, ("Codex", "hook", "Stop")),
+    (".config/opencode/opencode.json", {"mcp": {"servers": {"db": SERVER}}}, ("opencode", "MCP server", "db")),
+    (".config/opencode/opencode.jsonc", '{"plugins": [{"package": "@acme/p"}, "-opencode.x", "*"], // c\n}', ("opencode", "plugin", "@acme/p")),
+    (".config/opencode/plugins/a.ts", "x", ("opencode", "plugin", "a.ts")),
+    (".config/opencode/skills/s/SKILL.md", SKILL, ("opencode", "skill", "s")),
+    (".config/opencode/AGENTS.md", "Be brief.", ("opencode", "instructions", "AGENTS.md")),
+    (".pi/agent/settings.json", {"packages": ["npm:a"]}, ("pi", "package", "npm:a")),
+    (".pi/agent/settings.json", {"extensions": ["~/x.ts"]}, ("pi", "extension", "~/x.ts")),
+    (".pi/agent/mcp.json", {"mcpServers": {"db": {"command": "npx"}}}, ("pi", "MCP server", "db")),
+    (".pi/agent/extensions/e/index.ts", "x", ("pi", "extension", "e")),
+    (".pi/agent/skills/s/SKILL.md", SKILL, ("pi", "skill", "s")),
+    (".pi/agent/SYSTEM.md", "Be brief.", ("pi", "instructions", "SYSTEM.md")),
+]
+
+
+@pytest.fixture
+def later(home, monkeypatch):
+    monkeypatch.delenv("PI_CODING_AGENT_DIR", raising=False)
+    return home
+
+
+def news():
+    return {k for k, r in by_name(ext.check()).items() if r["new"]}
+
+
+@pytest.mark.parametrize("file, data, item", LATER, ids=[f"{x[0]} {x[2][1]}" for x in LATER])
+def test_a_file_read_since_later_gets_its_own_first_look(later, file, data, item):
+    # Added while keepmum watches: new.
+    ext.ensure_baseline()
+    write(later / file, data)
+    assert news() == {item} and ext.check()["problems"] == []
+    # There when an earlier keepmum's state is first read by this one: yours, before that look and after it.
+    ext.state_file().unlink()
+    (later / file).rename(later / "aside")
+    ext.ensure_baseline()
+    state = json.loads(ext.state_file().read_text())
+    state["agents"] = [a for a in state["agents"] if a not in ("pi", ext.CODEX_HOOKS, ext.OPENCODE_2)]
+    ext.state_file().write_text(json.dumps(state))
+    (later / "aside").rename(later / file)
+    assert news() == set()
+    assert ext.ensure_baseline() is False and news() == set()
+    assert set(json.loads(ext.state_file().read_text())["agents"]) == set(ext.LOOKS)
+
+
+def test_opencode_1_is_read_as_before_and_its_misread_servers_entry_is_not_gone(later):
+    path = later / ".config" / "opencode" / "opencode.json"
+    write(path, {"mcp": {"db": SERVER, "servers": SERVER}, "plugin": ["old"]})  # 1.x: a server may be named "servers"
+    assert {("opencode", "MCP server", "db"), ("opencode", "MCP server", "servers"), ("opencode", "plugin", "old")} <= set(by_name(ext.check()))
+    # What an earlier keepmum kept for a version 2 file.
+    write(path, {"mcp": {"servers": {"db": SERVER}}})
+    ext.ensure_baseline()
+    state = json.loads(ext.state_file().read_text())
+    state["agents"] = [a for a in state["agents"] if a != ext.OPENCODE_2]
+    state["known"] = {"x": {"agent": "opencode", "kind": "MCP server", "name": "servers", "since": 1}}
+    ext.state_file().write_text(json.dumps(state))
+    ext.ensure_baseline()
+    assert [g for g in ext.check()["gone"] if g["name"] == "servers"] == []
+
+
+def test_a_codex_hooks_json_hook_and_a_pi_server_come_out_alone(later):
+    hooks, mcp = later / ".codex" / "hooks.json", later / ".pi" / "agent" / "mcp.json"
+    write(hooks, {"hooks": STOP["hooks"] | {"SessionStart": [{"hooks": [{"command": "sh b.sh"}]}]}})
+    write(mcp, {"mcpServers": {"a": {"command": "a"}, "b": {"command": "b"}}})
+    rows = by_name(ext.check())
+    assert rows[("Codex", "hook", "SessionStart")]["adds_context"]
+    ext.remove(rows[("Codex", "hook", "SessionStart")]["id"])
+    ext.remove(rows[("pi", "MCP server", "a")]["id"])
+    assert json.loads(hooks.read_text()) == STOP and json.loads(mcp.read_text()) == {"mcpServers": {"b": {"command": "b"}}}
+
+
+@pytest.mark.parametrize("file", [".pi/agent/extensions/e/lib/h.ts", ".pi/agent/extensions/e.ts", ".config/opencode/plugins/p/i.js"])
+def test_agent_code_that_changes_is_new_again(later, file):
+    write(later / file, "1")
+    ext.ensure_baseline()
+    assert news() == set()
+    write(later / file, "22")
+    [row] = [r for r in ext.check()["items"] if r["new"]]
+    assert "changed since you kept it" in ext.why(row)[0] and ext.keep() == 1 and news() == set()
+
+
+@pytest.mark.parametrize("file", [".codex/hooks.json", ".pi/agent/settings.json", ".pi/agent/mcp.json", ".config/opencode/opencode.json"])
+@pytest.mark.parametrize("text", ["{ broken", "[1]"])
+def test_a_malformed_file_read_since_later_is_said_and_the_rest_still_read(later, file, text):
+    write(later / file, text)
+    result = ext.check()
+    assert result["problems"] and ("Claude Code", "hook", "Stop") in by_name(result) and ("Codex", "plugin", "github@openai-curated") in by_name(result)

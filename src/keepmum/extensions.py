@@ -15,7 +15,8 @@ Code's own marketplace registry, the Antigravity CLI's plugins) keepmum says how
 the agent itself.
 
 The first look is per agent: an agent keepmum starts reading in a later version (the Antigravity
-CLI, in November 2026) gets its own first look, so what it already had is not reported as new.
+CLI, in November 2026) gets its own first look, so what it already had is not reported as new. So does
+a file of an agent it already read (Codex's hooks.json, opencode 2's settings, in December 2026).
 
 A skill is also read (skillfiles.py): whether it brings code, and a hash of each file, so one that
 changes after you kept it is new again. A skill with a strong sign of trouble (packages or a compiled
@@ -48,7 +49,10 @@ CONTEXT_EVENTS = {"SessionStart", "UserPromptSubmit", "session_start", "user_pro
 # "Shared": ~/.agents/skills, the folder skill installers fill for every agent; Codex reads it itself
 # (developers.openai.com/codex/skills), Claude Code through links in its own.
 SHARED = "Shared"
-AGENTS = ("Claude Code", "Codex", "Cursor", "Gemini CLI", "Antigravity CLI", "Copilot CLI", "opencode", SHARED)
+AGENTS = ("Claude Code", "Codex", "Cursor", "Gemini CLI", "Antigravity CLI", "Copilot CLI", "opencode", "pi", SHARED)
+# Files of an agent already read that keepmum started reading later (December 2026): each its own first look.
+CODEX_HOOKS, OPENCODE_2 = "Codex hooks.json", "opencode 2"
+LOOKS = (*AGENTS, CODEX_HOOKS, OPENCODE_2)
 FIRST_AGENTS = ("Claude Code", "Codex", "Cursor", "Gemini CLI", "Copilot CLI", "opencode")
 
 
@@ -75,9 +79,11 @@ class Item:
     # A skill: what its folder holds that deserves a look (skillfiles.describe), and a hash of each file.
     signs: list = field(default_factory=list)
     files: dict | None = None
+    look: str = ""       # the first look that covers it (LOOKS): its agent's, unless read since later
     id: str = field(default="")
 
     def __post_init__(self):
+        self.look = self.look or self.agent
         if not self.id:
             raw = "\0".join([self.agent, self.kind, self.name, self.detail])
             self.id = hashlib.sha256(raw.encode()).hexdigest()[:10]
@@ -95,6 +101,7 @@ class Item:
         d = asdict(self)
         d.pop("loc")
         d.pop("files")
+        d.pop("look")
         d["removable"] = self.removable
         return d
 
@@ -245,13 +252,14 @@ def _plugin_parts(install_path: str | None) -> str:
     return "; ".join(parts)
 
 
-def _skills(out: list[Item], agent: str, root: Path) -> None:
+def _skills(out: list[Item], agent: str, root: Path, look: str = "") -> None:
     """Skills in a user-wide skills folder: each one's description is in every session's context."""
     with contextlib.suppress(OSError):
         for d in sorted(root.iterdir()):
             if (d / "SKILL.md").is_file():
                 how = f"delete the link {d} and the folder {os.path.realpath(d)}" if d.is_symlink() else f"delete the folder {d}"
-                out.append(Item(agent, "skill", d.name, "", str(d), how=how, description=_skill_description(d)))
+                out.append(Item(agent, "skill", d.name, "", str(d), how=how, description=_skill_description(d),
+                                look=look))
 
 
 def _shared(out: list[Item], problems: list[str]) -> None:
@@ -263,20 +271,21 @@ def _shared(out: list[Item], problems: list[str]) -> None:
 
 
 def _read_skills(items: list[Item], problems: list[str]) -> None:
-    """What each skill's folder holds. One that cannot be read keeps no hashes, and says so."""
+    """What each skill's folder holds, and each folder of code (_code). One that cannot be read keeps no
+    hashes, and says so."""
     looks = skillfiles.Looks()
     for i in items:
-        if i.kind != "skill":
+        if i.kind != "skill" and i.files != {}:
             continue
         try:
             look = looks.look(Path(i.file))
-            i.files, i.signs = look.files, skillfiles.describe(look.signs)
+            i.files, i.signs = look.files, skillfiles.describe(look.signs) if i.kind == "skill" else []
         except Exception as e:  # one odd folder never hides the others
             problems.append(f"{i.file}: not readable ({type(e).__name__})")
     looks.save()
 
 
-def _instructions(out: list[Item], agent: str, path: Path) -> None:
+def _instructions(out: list[Item], agent: str, path: Path, look: str = "") -> None:
     """A global instruction file every session reads. Its text is never kept: a hash, so an edit
     by anyone (an app appending a line, say) shows as a change."""
     with contextlib.suppress(OSError, UnicodeDecodeError):
@@ -284,7 +293,7 @@ def _instructions(out: list[Item], agent: str, path: Path) -> None:
         if text.strip():
             digest = hashlib.sha256(text.encode()).hexdigest()[:12]
             out.append(Item(agent, "instructions", path.name, f"{len(text.splitlines())} lines, sha256 {digest}",
-                            str(path), adds_context=True, how=f"edit {path}"))
+                            str(path), adds_context=True, how=f"edit {path}", look=look))
 
 
 def _claude(out: list[Item], problems: list[str]) -> None:
@@ -346,6 +355,13 @@ def _codex(out: list[Item], problems: list[str]) -> None:
     agent = "Codex"
     _skills(out, agent, _codex_dir() / "skills")
     _instructions(out, agent, _codex_dir() / "AGENTS.md")
+    hooks_file = _codex_dir() / "hooks.json"
+    try:
+        for event, gi, hi, cmd in _hook_commands((_read_json(hooks_file) or {}).get("hooks")):
+            out.append(Item(agent, "hook", event, _short(cmd), str(hooks_file), adds_context=event in CONTEXT_EVENTS,
+                            loc=["claude-hook", event, gi, hi], look=CODEX_HOOKS))
+    except (OSError, ValueError, AttributeError) as e:
+        problems.append(f"{hooks_file}: not readable ({type(e).__name__})")
     path = _codex_dir() / "config.toml"
     if not path.is_file():
         return
@@ -506,17 +522,69 @@ def _others(out: list[Item], problems: list[str]) -> None:
         except (OSError, ValueError) as e:
             problems.append(f"{path}: not readable ({type(e).__name__})")
             continue
-        for server, spec in (data.get("mcp") or {}).items():
-            out.append(Item("opencode", "MCP server", server, _server_detail(spec), str(path), how=f"edit mcp in {path}"))
-        for plugin in data.get("plugin") or []:
-            out.append(Item("opencode", "plugin", str(plugin), "", str(path), how=f"edit plugin in {path}"))
+        # 2.x: mcp.servers.<name> and plugins; 1.x: mcp.<name> and plugin. Its plugins are a string or {"package": …}.
+        mcp = data.get("mcp") if isinstance(data.get("mcp"), dict) else {}
+        two = isinstance(mcp.get("servers"), dict) and all(isinstance(v, dict) for v in mcp["servers"].values())
+        for server, spec in (mcp["servers"] if two else mcp).items():
+            out.append(Item("opencode", "MCP server", server, _server_detail(spec), str(path), how=f"edit mcp in {path}",
+                            look=OPENCODE_2 if two else ""))
+        for key, look in (("plugin", ""), ("plugins", OPENCODE_2)):
+            for plugin in data.get(key) if isinstance(data.get(key), list) else []:
+                name = str(plugin.get("package", "")) if isinstance(plugin, dict) else str(plugin)
+                if look and (name == "*" or name.startswith(("-", "opencode."))):  # turned off, or its own built-in ones
+                    continue
+                out.append(Item("opencode", "plugin", name, "", str(path), how=f"edit {key} in {path}", look=look))
+    _code(out, problems, "opencode", "plugin", oc / "plugins", look=OPENCODE_2)
+    _skills(out, "opencode", oc / "skills", look=OPENCODE_2)
+    _instructions(out, "opencode", oc / "AGENTS.md", look=OPENCODE_2)
+
+
+def _code(out: list[Item], problems: list[str], agent: str, kind: str, root: Path, look: str = "") -> None:
+    """Code an agent loads from a folder of its own: each script, or folder of them, with a hash of each file
+    (a folder's in _read_skills, which reads one again only when it changed)."""
+    if not root.is_dir():
+        return
+    try:
+        for path in sorted(root.iterdir()):
+            if path.name.startswith(".") or path.name == "node_modules":
+                continue
+            if path.is_dir() and any(path.iterdir()):
+                files = {}
+            elif path.is_file() and path.suffix.lower() in skillfiles.SCRIPTS:
+                files = {path.name: hashlib.sha256(path.read_bytes()).hexdigest()[:16]}
+            else:
+                continue
+            out.append(Item(agent, kind, path.name, "", str(path), how=f"delete {path}", files=files, look=look))
+    except OSError as e:
+        problems.append(f"{root}: not readable ({type(e).__name__})")
+
+
+def _pi(out: list[Item], problems: list[str]) -> None:
+    """pi: its packages, extensions, MCP servers, skills and instructions, by the docs it ships (1.10.0)."""
+    from .clients import pi_dir
+
+    agent, root = "pi", pi_dir()
+    path = root / "settings.json"
+    try:
+        s = _read_json(path) or {}
+        for key in ("packages", "extensions"):
+            for spec in s.get(key) if isinstance(s.get(key), list) else []:
+                name = str(spec.get("source", "") if isinstance(spec, dict) else spec)
+                out.append(Item(agent, key[:-1], name, "", str(path), how=f"pi remove {name}" if key == "packages" else f"edit {key} in {path}"))
+    except (OSError, ValueError, AttributeError) as e:
+        problems.append(f"{path}: not readable ({type(e).__name__})")
+    _code(out, problems, agent, "extension", root / "extensions")
+    _skills(out, agent, root / "skills")
+    for name in ("AGENTS.md", "AGENTS.override.md", "CLAUDE.md", "SYSTEM.md", "APPEND_SYSTEM.md"):
+        _instructions(out, agent, root / name)
+    _mcp_json(out, problems, agent, root / "mcp.json")
 
 
 def scan() -> tuple[list[Item], list[str]]:
     """Everything each agent has now, and the files keepmum could not read."""
     items: list[Item] = []
     problems: list[str] = []
-    for read in (_claude, _codex, _others, _shared, _read_skills):
+    for read in (_claude, _codex, _others, _pi, _shared, _read_skills):
         try:
             read(items, problems)
         except Exception as e:  # one agent's odd file never hides the others
@@ -575,26 +643,30 @@ def ensure_baseline() -> bool:
             return False
         items, _ = scan()
         now = time.time()
-        _save({"version": 1, "since": round(now), "agents": list(AGENTS),
+        _save({"version": 1, "since": round(now), "agents": list(LOOKS),
                "known": {i.id: _entry(i, now) for i in items if i.presumed}})
         return True
 
 
 def _first_look_for_new_agents() -> None:
-    """An agent keepmum did not read when it first looked: what it has now is what you have."""
+    """An agent, or a file of one, keepmum did not read when it first looked: what is there now is what you have."""
     with _locked():
         state = _load()
         if state is None:
             return
         looked = state.get("agents", list(FIRST_AGENTS))
-        added = [a for a in AGENTS if a not in looked]
+        added = [a for a in LOOKS if a not in looked]
         if not added:
             return
         items, _ = scan()
         now = time.time()
         for i in items:
-            if i.agent in added and i.presumed and i.id not in state["known"]:
+            if i.look in added and i.presumed and i.id not in state["known"]:
                 state["known"][i.id] = _entry(i, now)
+        if OPENCODE_2 in added and all(i.agent != "opencode" or i.name != "servers" for i in items):
+            # opencode 2's mcp.servers was read as one server of that name: it is not gone, it never was.
+            state["known"] = {k: v for k, v in state["known"].items()
+                              if (v.get("agent"), v.get("kind"), v.get("name")) != ("opencode", "MCP server", "servers")}
         state["agents"] = list(dict.fromkeys([*looked, *added]))
         _save(state)
 
@@ -634,7 +706,7 @@ def check() -> dict:
         d = i.as_dict()
         # An agent keepmum has not looked at yet has nothing new: its first look is still to come.
         d["changed"] = _changed(i, known)
-        d["new"] = state is not None and i.agent in looked and (i.id not in known or bool(d["changed"]))
+        d["new"] = state is not None and i.look in looked and (i.id not in known or bool(d["changed"]))
         if i.id in known:
             d["since"] = known[i.id].get("since")
         rows.append(d)
@@ -652,7 +724,7 @@ def why(row: dict) -> list[str]:
 def keep(ids: list[str] | None = None) -> int:
     """Mark items as yours (all new ones when `ids` is empty), and forget the ones that went away."""
     with _locked():
-        state = _load() or {"version": 1, "since": round(time.time()), "agents": list(AGENTS), "known": {}}
+        state = _load() or {"version": 1, "since": round(time.time()), "agents": list(LOOKS), "known": {}}
         items, _ = scan()
         now = time.time()
         current = {i.id: i for i in items}
