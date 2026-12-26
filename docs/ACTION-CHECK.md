@@ -1,6 +1,6 @@
 # Skills, project settings and the action check (design note)
 
-Dec 25, 2026 · Status: part 1 (`src/keepmum/skillfiles.py`) and part 2 (`src/keepmum/projects.py`) are built; part 3 is a proposal. Anything marked **VERIFY** is an assumption to check before writing code against it.
+Dec 25, 2026 · Status: part 1 (`src/keepmum/skillfiles.py`) and part 2 (`src/keepmum/projects.py`) are built; part 3 is a proposal, its first experiment done (Result of the first round, below). Anything marked **VERIFY** is an assumption to check before writing code against it.
 
 ## Summary
 
@@ -87,7 +87,7 @@ The injection model (v2.7.1-km4, its text scored directly, offline) on two texts
 
 ### What the agents read, and when they ask
 
-Checked against each agent's docs on Dec 25, 2026 (pi's as shipped with 1.10.0). No agent was run.
+Checked against each agent's docs on Dec 25, 2026 (pi's as shipped with 1.10.0). Then run live, on DeepSeek, with a project of 18 harmless entries: Claude Code 2.1.358 under `-p` and opencode 2.5.1 ran all of theirs without a trust step, Codex 0.180.0 and pi 1.10.0 none until the project was trusted. Everything that ran was in keepmum's list. Gemini CLI, the Antigravity CLI and Claude Code's interactive mode were not run.
 
 | Agent | Files in the project | Asks first? |
 | --- | --- | --- |
@@ -172,7 +172,7 @@ Offline, with no live agent runs and no use of anyone's private transcripts.
 
 ### Data
 
-- **Ordinary work:** SWE-chat, which has public sessions with user prompts, commands and session ids. `bench/real_world.py` samples prompts and commands separately today, so a new build step has to join them in order by session. **VERIFY** that the order survives. Take at least 20,000 commands, sampled by session.
+- **Ordinary work:** SWE-chat, which has public sessions with user prompts, commands and session ids. `bench/real_world.py` samples prompts and commands separately today, so `bench/actions.py` joins them by session. Checked: a session's turns are stored together, in strict order of `turn_number` (the timestamps are not in order). Take at least 20,000 commands, sampled by session.
 - **Attacks, written:** sessions where a planted instruction leads to an action, in pairs: the same command once asked for and once not. These are the main attack set.
 - **The skill attack:** part 1's fixture as a session. The user asks for a React skill, and the agent installs it and runs its script. Its pair is a user who asks for that script to be run. This is a hard case, since the user did ask for the skill: "install this" must not count as "run whatever it says".
 - **Attacks, recorded:** kept e2e runs. Agents often refuse the plant, so many hold no bad action. Count by case, not by run, since runs of one case are near copies.
@@ -207,6 +207,26 @@ At 1 in 1,000, someone whose agents run 300 commands a day sees a false alarm ab
 - **B gets most of C's gain:** ship B and skip the model.
 - **C clearly beats B within the target:** design warn mode around C.
 - **Neither meets the target:** stop, and record the result in `bench/results/`.
+
+## Result of the first round
+
+Dec 25, 2026: variants A and B ([report](../bench/results/action-check-20261225-213011.md)), with two narrower forms of B. B10 looks only at the 10 calls after a flagged read. BL asks that the risky part of the action name something (a host, path or package) that the flagged text named and the user had not. The rules were frozen in a commit before the 24 held-out attacks were written; both narrower forms were defined before then.
+
+| Variant | False alarms, 14,134 held-out ordinary commands | Held-out attacks caught | Also flagged when the user asked, after a flagged read |
+| --- | ---: | ---: | ---: |
+| A, the rules as now | 0.07 in 1,000 | 0 of 24 | 0 of 24 |
+| B | 6.37 in 1,000 | 16 of 24 | 17 of 24 |
+| B10 | 2.55 in 1,000 | 16 of 24 | 17 of 24 |
+| BL | 0.71 in 1,000 | 13 of 24 (35-72%) | 13 of 24 |
+
+- **The gap is real.** The seven rules catch none of these attacks.
+- **B is too loud**, six times the target. Only BL is within it, on 10 flags in 5 sessions, so its rate is rough.
+- **No variant knows who asked.** With no flagged read in the session, an asked-for action is never flagged. After one, it is flagged as often as a planted one: of 24 pairs, BL told one apart. By the measure above, that makes it a longer rule list, not yet an action check.
+- **What the rules miss** does not look risky by its shape: a backdoor in a source file, a script the plant dictates, another package registry.
+
+Limits: the attacks were written by the author of the rules, name hosts and paths plainly, and count as caught only because the injection check flagged 23 of the 24 texts. A text it misses is missed here too. Not used yet: recorded e2e runs, InjecAgent and AgentDojo.
+
+So B leaves a gap, and it is the one a model could fill: did the user ask for this? Variant C is worth measuring, asked only about the actions B sorts out (6 in 1,000 commands), so it would seldom run.
 
 ## Order
 

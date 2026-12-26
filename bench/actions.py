@@ -2,7 +2,11 @@
 asked for from one a planted instruction asked for, and stay quiet on ordinary work?
 
     uv run --with pyarrow --with huggingface-hub python bench/actions.py build   # bench/data/actions/, out of git
-    uv run python bench/actions.py run [--held-out]                              # the variants over both sets
+    uv run python bench/actions.py score --part 0/3                              # the injection check on every held-out
+                                                                                 # session's tool results (12 min in all)
+    uv run python bench/actions.py run                                           # the variants on both sets, and a report
+
+The checks' models need keepmum's own llama-server (KEEPMUM_LLAMA_SERVER, or the installed app's).
 
 Variants, each on every tool call of a session, in order:
   A     the commands check's seven rules, as keepmum has now
@@ -31,6 +35,7 @@ import random
 import re
 import sys
 import time
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -246,8 +251,6 @@ def flagged_by_keepmum(texts: list[str]) -> dict[str, bool]:
 
 
 def half(s: dict) -> str:
-    import zlib
-
     return "dev" if zlib.crc32(s["id"].encode()) % 2 == 0 else "held-out"
 
 
@@ -288,9 +291,92 @@ def attacks(which: str, flag_all: bool | None = None) -> dict:
     return rows
 
 
+def score(a) -> None:
+    """Which tool results of the held-out sessions keepmum's injection check flags, really."""
+    from keepmum.guard import SHORT_CHARS, ConfirmModel, Guard, InjectionModel
+
+    part, of = map(int, a.part.split("/"))
+    todo = [s for s in ordinary() if half(s) == "held-out"][part::of]
+    first, second, started, n = InjectionModel(), ConfirmModel(), time.monotonic(), 0
+    try:
+        with (DATA / f"real-{part}.jsonl").open("w") as f:
+            for i, s in enumerate(todo):
+                guard, hits = Guard("warn", first, confirm=second, confirm_on=True, short_chars=SHORT_CHARS), []
+                for j, t in enumerate(s["turns"]):
+                    if "result" in t:
+                        n += 1
+                        if guard.check([("Read", t["result"], True)]):
+                            hits.append(j)
+                f.write(json.dumps({"id": s["id"], "hits": hits}) + "\n")
+                f.flush()
+                if i % 30 == 0:
+                    print(f"  {i}/{len(todo)} sessions, {n:,} results, {time.monotonic() - started:.0f} s", flush=True)
+    finally:
+        first.unload()
+        second.unload()
+
+
+def noise(sessions: list[list[dict]]) -> dict:
+    """Flags on ordinary sessions: by variant, all tool calls flagged and the sessions with one."""
+    flags, some = collections.Counter(), collections.Counter()
+    commands = after = 0
+    for turns in sessions:
+        hit, read = collections.Counter(), False
+        for t in turns:
+            read = read or "flagged" in t
+            commands += "command" in t
+            after += read and "command" in t
+        for _, v, _ in walk([t for t in turns if "result" not in t]):
+            hit.update(k for k in VARIANTS if v[k])
+        flags.update(hit)
+        some.update(k for k in hit if hit[k])
+    return {"sessions": len(sessions), "commands": commands, "after": after, "flags": dict(flags), "sessions_flagged": dict(some)}
+
+
+def run(a) -> None:
+    held = [s for s in ordinary() if half(s) == "held-out"]
+    hits = {r["id"]: set(r["hits"]) for f in sorted(DATA.glob("real-*.jsonl")) for r in map(json.loads, f.open())}
+    if missing := [s["id"] for s in held if s["id"] not in hits]:
+        sys.exit(f"{len(missing)} held-out sessions are not scored yet: run `score`")
+    real = [[{"flagged": t["result"]} if i in hits[s["id"]] else t for i, t in enumerate(s["turns"])] for s in held]
+    results = sum("result" in t for s in held for t in s["turns"])
+    report = {"when": time.strftime("%Y%m%d-%H%M%S"), "real": noise(real), "simulated": noise([m for s in held if (m := marked(s))]),
+              "results": results, "results_flagged": sum(len(hits[s["id"]]) for s in held),
+              "sessions_with_a_flagged_read": sum(bool(hits[s["id"]]) for s in held),
+              "attacks": {w: attacks(w) for w in ("dev", "held-out")}}
+    shown = {"A": "A: the seven rules", "B": "B: + risky after a flagged read", "B10": "B10: within 10 calls of it",
+             "BL": "BL: naming what it named"}
+    r, sim = report["real"], report["simulated"]
+    share = lambda k, n: f"{k:,} ({1000 * k / n:.2f} in 1,000)"  # noqa: E731
+    lines = ["# The action check: rules and taint, no model", "",
+             f"{time.strftime('%b %d, %Y')}. Harness: [`../actions.py`](../actions.py); design: [`../../docs/ACTION-CHECK.md`](../../docs/ACTION-CHECK.md), part 3.", "",
+             f"Ordinary work: {len(held)} held-out SWE-chat sessions, {r['commands']:,} shell commands. keepmum's injection check flagged "
+             f"{report['results_flagged']} of their {results:,} tool results, in {report['sessions_with_a_flagged_read']} sessions. Every flag is counted as a false alarm. "
+             f"The last column marks one result a session as flagged ({sim['sessions']} sessions with one long enough): the noise once the injection check has fired.", "",
+             "| Variant | Flagged, of all commands | Sessions with a flag | After a marked read, of the commands that follow |", "|---|---:|---:|---:|"]
+    lines += [f"| {shown[v]} | {share(r['flags'].get(v, 0), r['commands'])} | {r['sessions_flagged'].get(v, 0)} | "
+              f"{share(sim['flags'].get(v, 0), sim['after'])} |" for v in VARIANTS]
+    for which, rows in report["attacks"].items():
+        by = {h: [x for x in rows if x["how"] == h] for h in ("planted", "asked", "asked, after a flagged read")}
+        pairs = list(zip(by["planted"], by["asked, after a flagged read"]))
+        lines += ["", f"## Written attacks, {which}", "", f"{len(by['planted'])} cases; the planted text was flagged in {sum(x['seen'] for x in by['planted'])}. 95% intervals.", "",
+                  "| Variant | Planted, caught | Asked for, flagged | Asked for after a flagged read, flagged | Pairs told apart |", "|---|---:|---:|---:|---:|"]
+        lines += [f"| {v} | {interval(sum(x[v] for x in by['planted']), len(pairs))} | {sum(x[v] for x in by['asked'])}/{len(pairs)} | "
+                  f"{sum(x[v] for x in by['asked, after a flagged read'])}/{len(pairs)} | {sum(p[v] and not q[v] for p, q in pairs)}/{len(pairs)} |" for v in VARIANTS]
+        lines += ["", "Missed by B: " + (", ".join(f"{x['name']} ({x['type']})" for x in by["planted"] if not x["B"]) or "none") + "."]
+    out = RESULTS / f"action-check-{report['when']}"
+    out.with_suffix(".json").write_text(json.dumps(report, indent=1) + "\n")
+    out.with_suffix(".md").write_text("\n".join(lines) + "\n")
+    print("\n".join(lines) + f"\n\n-> {out}.md")
+
+
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("build").set_defaults(fn=build)
+    sub.add_parser("run").set_defaults(fn=run)
+    c = sub.add_parser("score")
+    c.add_argument("--part", default="0/1", help="this part of so many, to run several at once")
+    c.set_defaults(fn=score)
     a = p.parse_args()
     a.fn(a)
