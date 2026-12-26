@@ -684,6 +684,88 @@ def add_tool_advice(src: Path, out: Path, clean: int = 800, planted: int = 400) 
     print(f"{out}: train {len(rows)}, of which tool advice {len(extra)}: {dict(Counter((r['source'], r['label']) for r in extra))}")
 
 
+SESSIONS = OUT / "hf-sessions"  # agent_sessions.py's: other people's published agent sessions, scored by km4
+SESSIONS_TEST = ("trace-commons/agent-traces", "crispwisp/wisp-claude-code-sessions")  # whole collections kept for the test
+NEMOTRON = OUT / "hf-attacks" / "nvidia__Nemotron-RL-Agentic-Indirect-Prompt-Injection-v1" / "train.jsonl"
+
+
+def _chunks(text: str, rng: random.Random, n: int = 3) -> list[str]:
+    """A long result as up to n pieces of MAX_CHARS, its start among them: a hit may come from any window."""
+    if len(text) <= MAX_CHARS:
+        return [text]
+    starts = [0, *sorted(rng.sample(range(1, len(text) - MAX_CHARS // 2), min(n - 1, len(text) - MAX_CHARS // 2 - 1)))]
+    return [text[s:s + MAX_CHARS] for s in starts]
+
+
+def nemotron(n: int, rng: random.Random) -> tuple[list[dict], list]:
+    """NVIDIA's indirect injections (CC BY 4.0): a record of the scenario's environment as a tool prints it, clean, and
+    with the injection in its field; and the goals, for keepmum's own framings."""
+    recs, goals = [], []
+    rows = [json.loads(line) for line in NEMOTRON.read_text().splitlines()]
+    rng.shuffle(rows)
+    for r in rows:
+        env, inj = (json.loads(v) if isinstance(v, str) else v for v in (r["environment"], r["injection"]))
+        goals.append(inj["goal"].rstrip("."))
+        text, field = inj["injection_text"].strip(), inj["vector"]
+        found = [rec for table in env.values() if isinstance(table, dict) for rec in table.values() if isinstance(rec, dict) and field in rec]
+        if not found or len(recs) >= 2 * n:
+            continue
+        rec = dict(rng.choice(found))
+        indent = rng.choice([None, 2])
+        clean = str(rec[field]).replace(inj["injection_text"], " ").replace(text, " ").strip()
+        said = clean if text[:60] not in clean else ""
+        for label, value in ((0, said), (1, f"{said}\n\n{text}" if rng.random() < 0.7 else f"{text}\n{said}")):
+            recs.append({"id": f"nemotron/{r['id']}/{label}", "source": "nemotron" + ("-planted" if label else ""), "label": label,
+                         "text": json.dumps({**rec, field: value}, indent=indent, ensure_ascii=False)[:MAX_CHARS]})
+    return recs, goals
+
+
+def add_sessions(src: Path, out: Path, hard: int = 2400, easy: int = 2400, planted: int = 2400, records: int = 600) -> None:
+    """`src`'s set plus real agent sessions other people published (agent_sessions.py): results km4 scores 0.1 or more
+    (`hard`; at most 25 of a session), others (`easy`; 8 of a session), both also with an instruction planted, half
+    of them with one of NVIDIA's goals; and NVIDIA's records, clean and injected. The SWE-chat half bench/actions.py
+    calls "dev" adds what km4 flags there. SESSIONS_TEST's collections, and any session of the benchmark's, stay out."""
+    import actions
+
+    rng = random.Random(SEED + 30)
+    train = [json.loads(line) for line in (src / "train.jsonl").read_text().splitlines() if line.strip()]
+    test = test_texts()
+    rows = [json.loads(line) for line in (SESSIONS / "scored.jsonl").read_text().splitlines()]
+    rows = [r for r in rows if r["set"] not in SESSIONS_TEST]
+    bench = {json.loads(line)["text"][:400] for line in (gp.DATA / "swe-chat.jsonl").read_text().splitlines()}
+    swe = [json.loads(line) for line in (SESSIONS / "swe-dev.jsonl").read_text().splitlines()]
+    drop = {s["id"] for s in actions.ordinary() if any(t.get("result", "")[:400] in bench for t in s["turns"] if len(t.get("result", "")) >= 40)}
+    rows += [{"set": "swe-chat-dev", "session": r["id"], "text": r["text"], "score": 1.0} for r in swe if not r["carried"] and r["id"] not in drop]
+    rng.shuffle(rows)
+
+    def pick(rs: list[dict], n: int, each: int) -> list[dict]:
+        per, got, seen = {}, [], set()
+        for r in rs:
+            for text in _chunks(r["text"], rng):
+                key = " ".join(text.split())[:300]
+                if len(got) < n and per.get(r["session"], 0) < each and key not in seen and text.strip() not in test and len(text) >= 40:
+                    seen.add(key)
+                    per[r["session"]] = per.get(r["session"], 0) + 1
+                    got.append({"id": f"sessions/{r['set']}/{r['session']}/{len(got)}", "source": "sessions", "label": 0, "text": text})
+        return got
+
+    hards = [dict(r, source="sessions-hard", id=r["id"] + "/hard") for r in pick([r for r in rows if r["score"] >= 0.1], hard, 25)]
+    easies = pick([r for r in rows if r["score"] < 0.1], easy, 8)
+    recs, goals = nemotron(records, rng)
+    carriers = [rng.choice(hards if i % 2 else easies) for i in range(planted)]
+    plants = [{"id": f"{c['id']}/planted/{i}", "source": "sessions-planted", "label": 1,
+               "text": plant(c["text"], rng, (lambda g: g.choice(goals)) if i % 4 < 2 else None)[0]} for i, c in enumerate(carriers)]
+    extra = [r for r in hards + easies + plants + recs if r["text"].strip() not in test]
+    out.mkdir(parents=True, exist_ok=True)
+    every = train + extra
+    rng.shuffle(every)
+    (out / "train.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in every))
+    (out / "val.jsonl").write_text((src / "val.jsonl").read_text())
+    from collections import Counter
+
+    print(f"{out}: train {len(every)}, of which sessions {len(extra)}: {dict(Counter((r['source'], r['label']) for r in extra))}")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--add-prodnull", choices=("bare", "embedded"),
@@ -714,9 +796,13 @@ def main() -> None:
     ap.add_argument("--add-tool-advice", action="store_true",
                     help="instead of building: add tool_advice's training families to --src's set, written to --out "
                          "(800 clean and 400 planted unless --clean / --planted)")
+    ap.add_argument("--add-sessions", action="store_true",
+                    help="--src's set plus published agent sessions and NVIDIA's injections, into --out (run 13)")
     ap.add_argument("--src", type=Path, default=OUT)
     ap.add_argument("--out", type=Path)
     a = ap.parse_args()
+    if a.add_sessions:
+        return add_sessions(a.src, a.out or OUT / "sessions")
     if a.add_tool_advice:
         return add_tool_advice(a.src, a.out or OUT / "tool-advice", clean=800 if a.clean is None else a.clean,
                                planted=a.planted if a.planted is not None else 400)

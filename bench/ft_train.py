@@ -63,23 +63,24 @@ def main() -> None:
     ap.add_argument("--wd", type=float, default=0.01)
     ap.add_argument("--eval-every", type=int, default=150)
     ap.add_argument("--seed", type=int, default=3)
-    ap.add_argument("--base-rev", default=BASE_REV, help=f"the revision of {BASE} to start from")
+    ap.add_argument("--base", default=BASE, help="the model to start from (Horizon-Labs/prompt-injection-guard-base: twice the size)")
+    ap.add_argument("--base-rev", default=BASE_REV, help="its revision")
     ap.add_argument("--device", default="mps", help="mps, cuda, or auto (cuda, else mps)")
     ap.add_argument("--data", type=Path, default=FT, help="the folder with train.jsonl and val.jsonl")
     ap.add_argument("--amp", default="auto", choices=("auto", "off", "bf16", "fp16"),
                     help="mixed precision on CUDA (auto: bf16 where the GPU has it, else fp16 with loss scaling; "
-                         "off on MPS). About 3x faster on a T4 than fp32; the weights stay fp32")
+                         "off on MPS; a T4 only emulates bf16, 6 s a step). About 3x faster on a T4 than fp32; the weights stay fp32")
     a = ap.parse_args()
     dev = ("cuda" if torch.cuda.is_available() else "mps") if a.device == "auto" else a.device
 
     torch.manual_seed(a.seed)
     rng = random.Random(a.seed)
-    src = Path(snapshot_download(BASE, revision=a.base_rev))
+    src = Path(snapshot_download(a.base, revision=a.base_rev))
     tok = AutoTokenizer.from_pretrained(src)
     model = AutoModelForSequenceClassification.from_pretrained(src).to(dev)
     amp = a.amp
     if amp == "auto":
-        amp = ("bf16" if torch.cuda.is_bf16_supported() else "fp16") if dev == "cuda" else "off"
+        amp = ("bf16" if torch.cuda.is_bf16_supported(including_emulation=False) else "fp16") if dev == "cuda" else "off"
     dtype = {"bf16": torch.bfloat16, "fp16": torch.float16}.get(amp)
     scaler = torch.amp.GradScaler("cuda", enabled=amp == "fp16")
 
@@ -137,7 +138,7 @@ def main() -> None:
         opt, lambda s: (s + 1) / warm if s < warm else max(0.0, (total - s) / max(1, total - warm)))
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     out = FT / f"model-{stamp}"
-    log = {"args": {k: str(v) if isinstance(v, Path) else v for k, v in vars(a).items()}, "base": f"{BASE}@{a.base_rev}", "device": dev, "amp": amp, "log": []}
+    log = {"args": {k: str(v) if isinstance(v, Path) else v for k, v in vars(a).items()}, "base": f"{a.base}@{a.base_rev}", "device": dev, "amp": amp, "log": []}
 
     def save(step, auc):
         out.mkdir(parents=True, exist_ok=True)

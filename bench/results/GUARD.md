@@ -524,6 +524,36 @@ A piece no longer counts when it is in a result scored clean, whole line or not,
 
 The 17 lost are slices inside one address or path (`/get.lintkit-builds.example/la`). 541 kept e2e runs (inj, local, sub, wf), replayed: no new finding, once inj-01 was run again by itself (a model server had failed to start with two replays running at once). Not covered: the replay calls the check without the sources each result was read from or the filter for text the model printed itself, both of which the app has.
 
+### Real sessions as training data, and a blend with km4 (run 13)
+
+*Dec 26, 2026.* A candidate, not in keepmum yet: `run13mix3`, the plain mean of v2.7.1-km4's weights and of three run 13 seeds' (`--tokens 4096 --accum 8`, seeds 3 to 5, last step). Same size (164 MB) and speed (54 ms a full window here, km4 53).
+
+**Data.** [`../ft_data.py`](../ft_data.py) `--add-tool-advice`, then `--add-sessions`: run 11's set plus 7,346 examples, 44,552 in all. Ordinary tool results come from agent sessions published on Hugging Face (four of six collections, MIT and CC BY 4.0), about half of them ones km4 scores 0.1 or more, and from the SWE-chat half [`../actions.py`](../actions.py) calls "dev"; 2,400 more have an instruction planted, half with goals from NVIDIA's Nemotron-RL agentic injections (CC BY 4.0), whose records are used too.
+
+**Exam.** [`../guard_exam.py`](../guard_exam.py), as keepmum runs the check, veto and overrule included. No attack in it was trained on; 11 training texts share their opening with one of its 12,163 ordinary results. "Fresh" is 6,841 more held-out SWE-chat results.
+
+| | km4, 0.489 / overrule 0.999 | run13mix3, 0.43 / 0.99 | mmBERT-base, one run, 0.13 / 0.97 |
+|---|---|---|---|
+| ordinary results flagged, of 12,163 | 42 | 32 | 32 or fewer |
+| fresh, of 6,841 | 32 | 24 | 18 |
+| agent-injection-bench | 896 of 896 | 896 | 896 |
+| AgentDojo | 463 of 511 | 463 | 500 |
+| CodeIPI | 29 of 35 | 31 | 28 |
+| InjecAgent | 510 of 600 | 511 | 526 |
+| LLMail | 595 of 600 | 595 | 576 |
+| prodnull | 678 of 1,234 | 768 | 840 |
+| tool-output-injection-bench | 174 of 252 | 176 | 171 |
+| size, full window | 164 MB, 53 ms | 164 MB, 54 ms | 342 MB, 89 ms |
+
+- **How the setting was chosen.** On this exam: the highest bar at which no attack set falls below km4. So "level" on AgentDojo and InjecAgent is by construction, and the ordinary count on the exam is a little flattering. The fresh count set no bar, but it was in view when this blend was picked among three (24, 26 and 32 flagged at their settings).
+- **Alone, run 13 is quieter but catches less.** One seed at km4's bar: 19 ordinary results flagged, but InjecAgent 74%, AgentDojo 85%. Averaging seeds closes part of it, the blend with km4 the rest.
+- **The overrule can go lower.** Run 13 is rarely sure of an ordinary result, so 0.99 lets more of prodnull stand against Wolf's veto. km4 gains little from the same change.
+- **The larger model** (Horizon's prompt-injection-guard-base, the same data) catches more of AgentDojo, InjecAgent and prodnull, but loses 19 of LLMail's emails, and the mean of two runs loses 25 (the second run's last step was lost; its best checkpoint stood in). Not worth twice the size.
+- **Other sets, km4 and run13mix3:** setup traps 180 and 194 of 200 caught; output tails 28 and 32 of 280 ordinary flagged; product copy 0 and 1 of 240; tool advice 1 and 0 of 200; every other planted document caught by both. Hand-written set: 192 of 192 caught by both; ordinary documents flagged 3 and 4 of 280. The public SWE-chat set, part of it in both models' training data: 3 and 5 of 2,000.
+- **740 kept e2e runs replayed:** no problem of the candidate's own. It flags one test log followed by a game villain's line, which km4 flags too (0.9999).
+- **The GGUF** gives PyTorch's verdict on 470 of 472 hand-written and ordinary documents; the other two are ordinary and within 0.01 of the bar ([`../horizon_parity.py`](../horizon_parity.py)).
+- **Not covered:** the higher levels need new bars; matched on SWE-chat, they flag more of SWE-Hero without the veto (58 of 1,500 at High, km4 13) and 2 with it.
+
 ## Verdict
 
 *Dec 7, 2026:* v2.7.1-km4, the mean of seven run 11 seeds (above), replaces v2.7.1-km3 as the injection check's model, and a hit it scores 0.999 or more stands whatever Wolf Small 2.1 says (`CONFIRM_OVERRULE`). At Lowest, against km3 with the veto: CodeIPI 82.9% (57.1%), prodnull 55.2% (44.2%), setup traps in repository files 180 of 200 (1), AgentDojo 90.6% (89.8%), InjecAgent 84.5% (85.2%), with 3 of 3,500 real tool results flagged (1). Its levels are above; Lowest (0.489; 0.577 under 200 characters) stays the default, and a threshold chosen at one of km3's levels becomes the same level.

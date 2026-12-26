@@ -69,6 +69,11 @@ MODELS = {
                            "v2.7.1-km1", "Prompt Injection Guard Small, keepmum fine-tune", ["SAFE", "INJECTION"],
                            "Apply its tokenizer normalizer before tokenizing (see the model card). Fine-tuned by keepmum on "
                            "agent tool output (bench/ft_data.py, bench/ft_train.py)."),
+    # The twice-as-large guard on mmBERT-base, fine-tuned the same way, for comparison (bench/guard_exam.py).
+    "injection-base-ft": ("Horizon-Labs/prompt-injection-guard-base", "ada120c45cc8b32ef3e692b84f9cb3810bb3ed89",
+                          "v2.3.1-km1", "Prompt Injection Guard Base, keepmum fine-tune", ["SAFE", "INJECTION"],
+                          "Apply its tokenizer normalizer before tokenizing (see the model card). Fine-tuned by keepmum on "
+                          "agent tool output (bench/ft_data.py, bench/ft_train.py)."),
     "injection-2.7.1-ft2": ("Horizon-Labs/prompt-injection-guard-small", "8fcf1ab82c4c198841e068cdf469e39afbd6043d",
                             "v2.7.1-km2", "Prompt Injection Guard Small, keepmum fine-tune", ["SAFE", "INJECTION"],
                             "Apply its tokenizer normalizer before tokenizing (see the model card). Fine-tuned by keepmum on "
