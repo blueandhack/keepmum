@@ -47,8 +47,8 @@ struct ExtensionsSection: View {
             }
             if !new.isEmpty {
                 Banner(tone: .warning, icon: "puzzlepiece.extension",
-                       title: new.count == 1 ? "Something was added." : "\(new.count) things were added.",
-                       message: "Keep what you added yourself; remove what you did not ask for.") {
+                       title: Self.news(new),
+                       message: "Keep what you did yourself; remove what you did not ask for.") {
                     HStack(spacing: Space.s) {
                         if !onlyNew { PillButton(title: "Show only these") { onlyNew = true } }
                         PillButton(title: "Keep all", loading: working == "all") { act("all") { await engine.keepExtensions() } }
@@ -126,6 +126,15 @@ struct ExtensionsSection: View {
         }
     }
 
+    /// "3 things were added and 2 changed.": what changed since you kept it was not added.
+    static func news(_ new: [Engine.Extension]) -> String {
+        let changed = new.filter { !($0.changed ?? []).isEmpty }.count, added = new.count - changed
+        func things(_ n: Int) -> String { n == 1 ? "1 thing" : "\(n) things" }
+        if changed == 0 { return "\(things(added)) \(added == 1 ? "was" : "were") added." }
+        if added == 0 { return "\(things(changed)) changed." }
+        return "\(things(added)) \(added == 1 ? "was" : "were") added and \(changed) changed."
+    }
+
     // MARK: Finding
 
     private var filtering: Bool { !query.isEmpty || !agents.isEmpty || !kinds.isEmpty || onlyNew || onlyContext }
@@ -165,7 +174,7 @@ struct ExtensionsSection: View {
             }
             ChipFlow(spacing: Space.xs + Space.xxs) {
                 if new > 0 {
-                    FilterChip(title: "New", count: new, icon: "sparkle", tint: Theme.accent, on: onlyNew) { onlyNew.toggle() }
+                    FilterChip(title: "New or changed", count: new, icon: "sparkle", tint: Theme.accent, on: onlyNew) { onlyNew.toggle() }
                 }
                 if context > 0 {
                     FilterChip(title: "Reaches the model", count: context, icon: "text.bubble", tint: Theme.warning, on: onlyContext) {
@@ -219,13 +228,15 @@ struct ExtensionsSection: View {
                 .sorted { ($0.new == true ? 0 : 1, $0.name.lowercased()) < ($1.new == true ? 0 : 1, $1.name.lowercased()) }
             return r.isEmpty ? nil : (kind, r)
         }
-        let newCount = rows.filter { $0.new == true }.count
+        let new = rows.filter { $0.new == true }
+        let changedCount = new.filter { !($0.changed ?? []).isEmpty }.count, addedCount = new.count - changedCount
         return VStack(alignment: .leading, spacing: Space.s) {
             HStack(alignment: .firstTextBaseline, spacing: Space.s) {
                 Text(agent).font(.km(.headline)).foregroundStyle(Theme.text)
                 Text(rows.count == total ? "\(total)" : "\(rows.count) of \(total)")
                     .font(.km(.caption)).foregroundStyle(Theme.textSecondary).monospacedDigit()
-                if newCount > 0 { Chip(text: "\(newCount) new", tone: Theme.accent) }
+                if addedCount > 0 { Chip(text: "\(addedCount) new", tone: Theme.accent) }
+                if changedCount > 0 { Chip(text: "\(changedCount) changed", tone: Theme.accent) }
                 Spacer(minLength: 0)
                 if !agents.contains(agent) && Set(engine.extensionList?.items.map(\.agent) ?? []).count > 1 {
                     Button("Only \(agent)") { agents = [agent] }

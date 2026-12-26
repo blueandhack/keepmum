@@ -53,6 +53,10 @@ AGENTS = ("Claude Code", "Codex", "Cursor", "Gemini CLI", "Antigravity CLI", "Co
 # Files of an agent already read that keepmum started reading later (December 2026): each its own first look.
 CODEX_HOOKS, OPENCODE_2 = "Codex hooks.json", "opencode 2"
 LOOKS = (*AGENTS, CODEX_HOOKS, OPENCODE_2)
+# What differs when an entry of the same agent, kind and name is there in place of the one you kept.
+# Not a trusted hook, whose detail says which hook it is.
+REPLACED = {"hook": "what it runs, or when", "status line": "what it runs, or when", "MCP server": "what it connects to or runs",
+            "plugin": "its hooks or servers", "marketplace": "where it comes from", "instructions": "its text"}
 DIGESTED = frozenset({"hook", "status line", "MCP server"})  # kinds with a hash of all they run (Item.digest)
 # Variables that make a shell, git or a language's runtime load or run something.
 LOADERS = frozenset(
@@ -322,8 +326,12 @@ def _instructions(out: list[Item], agent: str, path: Path, look: str = "") -> No
         text = path.read_text()
         if text.strip():
             digest = hashlib.sha256(text.encode()).hexdigest()[:12]
-            out.append(Item(agent, "instructions", path.name, f"{len(text.splitlines())} lines, sha256 {digest}",
-                            str(path), adds_context=True, how=f"edit {path}", look=look))
+            n = len(text.splitlines())
+            item = Item(agent, "instructions", path.name, f"{n} lines, sha256 {digest}",
+                        str(path), adds_context=True, how=f"edit {path}", look=look)
+            if n == 1:  # after its id is made: ids kept so far come from "1 lines"
+                item.detail = f"1 line, sha256 {digest}"
+            out.append(item)
 
 
 def _claude(out: list[Item], problems: list[str]) -> None:
@@ -667,11 +675,26 @@ def _entry(item: Item, since: float) -> dict:
     return entry | ({} if item.files is None else {"files": item.files}) | ({"digest": item.digest} if item.digest else {})
 
 
+def _replaced(items: list[Item], known: dict) -> dict[str, str]:
+    """Items there in place of one you kept, whose id changed with what it runs: {id now: id kept}. Only
+    where one went and one came under a name: of two, keepmum cannot say which took the place of which."""
+    def by_name(rows) -> dict[tuple, set[str]]:
+        out: dict[tuple, set[str]] = {}
+        for key, name in rows:
+            out.setdefault(name, set()).add(key)
+        return out
+
+    current = {i.id for i in items}
+    came = by_name((i.id, (i.agent, i.kind, i.name)) for i in items if i.id not in known and i.kind in REPLACED)
+    went = by_name((k, (v.get("agent"), v.get("kind"), v.get("name"))) for k, v in known.items() if k not in current)
+    return {min(ids): min(went[name]) for name, ids in came.items() if len(ids) == 1 == len(went.get(name, ()))}
+
+
 def _changed(item: Item, known: dict) -> list[str]:
-    """What differs from what you kept: a skill's files, or what a hook or server runs."""
+    """What differs from what you kept under the same id: a skill's files, or what a hook or server runs."""
     kept = known.get(item.id) or {}
     if item.digest and kept.get("digest", item.digest) != item.digest:
-        return ["what it connects to or runs" if item.kind == "MCP server" else "what it runs, or when"]
+        return [REPLACED[item.kind]]
     before = kept.get("files")
     return skillfiles.changed(before, item.files) if isinstance(before, dict) and item.files is not None else []
 
@@ -765,19 +788,27 @@ def check() -> dict:
     state = _load()
     known = (state or {}).get("known", {})
     looked = set((state or {}).get("agents", FIRST_AGENTS))
-    current = {i.id for i in items}
+    # What stands in for one you kept has changed; that one is not gone.
+    replaced = _replaced([i for i in items if i.look in looked], known)
+    current = {i.id for i in items} | set(replaced.values())
     rows = []
     for i in items:
         d = i.as_dict()
         # An agent keepmum has not looked at yet has nothing new: its first look is still to come.
-        d["changed"] = _changed(i, known)
+        d["changed"] = [REPLACED[i.kind]] if i.id in replaced else _changed(i, known)
         d["new"] = state is not None and i.look in looked and (i.id not in known or bool(d["changed"]))
-        if i.id in known:
-            d["since"] = known[i.id].get("since")
+        if (kept := replaced.get(i.id, i.id)) in known:
+            d["since"] = known[kept].get("since")
         rows.append(d)
     gone = [dict(v, id=k) for k, v in known.items() if k not in current]
     return {"items": rows, "new": sum(r["new"] for r in rows), "gone": gone, "problems": problems,
             "watching": state is not None, "watching_since": (state or {}).get("since")}
+
+
+def tally(rows: list[dict]) -> str:
+    """How many of check()'s new rows were added and how many changed: "3 new and 2 changed"."""
+    changed = sum(bool(r.get("changed")) for r in rows)
+    return " and ".join(f"{n} {what}" for n, what in ((len(rows) - changed, "new"), (changed, "changed")) if n)
 
 
 def why(row: dict) -> list[str]:
@@ -792,11 +823,13 @@ def keep(ids: list[str] | None = None) -> int:
         state = _load() or {"version": 1, "since": round(time.time()), "agents": list(LOOKS), "known": {}}
         items, _ = scan()
         now = time.time()
-        current = {i.id: i for i in items}
+        current = {i.id for i in items}
+        replaced = _replaced(items, state["known"])
         added = 0
         for i in items:
             if (i.id not in state["known"] or _changed(i, state["known"])) and (not ids or i.id in ids):
                 state["known"][i.id] = _entry(i, now)
+                state["known"].pop(replaced.get(i.id), None)  # what it took the place of: if that comes back, it is a change
                 added += 1
         if not ids:
             state["known"] = {k: v for k, v in state["known"].items() if k in current}
@@ -908,6 +941,6 @@ def remove(item_id: str) -> tuple[Item, Path]:
     with _locked():
         state = _load()
         if state is not None:
-            state["known"].pop(item.id, None)
+            state["known"].pop(_replaced(items, state["known"]).get(item.id, item.id), None)
             _save(state)
     return item, saved

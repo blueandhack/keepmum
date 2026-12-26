@@ -216,7 +216,7 @@ enum Attention {
         }
         if let added = engine.status?.extensions?.new, let first = added.first {
             out.append(.init(id: "extensions", tone: .warning, icon: "puzzlepiece.extension",
-                             title: added.count == 1 ? "\(first.agent) changed: \(first.name)" : "\(added.count) added to your agents",
+                             title: added.count == 1 ? "\(first.agent) changed: \(first.name)" : "\(added.count) new or changed in your agents",
                              detail: "Another app changed a coding agent's settings",
                              button: "Review", action: .settings(.extensions)))
         }

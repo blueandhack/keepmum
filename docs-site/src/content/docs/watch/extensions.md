@@ -31,9 +31,9 @@ Plugins, plugin marketplaces, hooks (and the status-line command), Codex's trust
 
 ## What counts as new
 
-The first time keepmum runs, whatever the agents have is yours. The same goes for an agent keepmum starts reading after an update: what the Antigravity CLI already had when keepmum began reading it is yours. So is what was in a file keepmum began reading later, such as Codex's `hooks.json`; to see it, run `keepmum extensions` once and look through the list. After that, anything that appears is new until you keep it or remove it, and an instruction file whose text changed is new again (keepmum keeps a hash of it, never the text).
+The first time keepmum runs, whatever the agents have is yours. The same goes for an agent keepmum starts reading after an update: what the Antigravity CLI already had when keepmum began reading it is yours. So is what was in a file keepmum began reading later, such as Codex's `hooks.json`; to see it, run `keepmum extensions` once and look through the list. After that, anything that appears is new until you keep it or remove it, and an instruction file whose text changed is new again (keepmum keeps a hash of it, never the text). What you kept and has since changed is marked changed, not new, with what differs.
 
-A hook, status line or MCP server is new again when any part of what it runs, or the address it connects to, changes, however long the command. A server's tokens and your approvals of its tools can change without that.
+A hook, status line or MCP server is new again when any part of what it runs, or the address it connects to, changes, however long the command. A server's tokens and your approvals of its tools can change without that. If several entries of one name went and came at once, such as two `Stop` hooks, keepmum cannot tell which replaced which: it lists them as new and gone.
 
 A skill is new again when any file in it changes, and keepmum names the files. What using a skill leaves behind does not count: `.DS_Store`, a `.git` folder, and the bytecode Python writes beside a script it ran.
 

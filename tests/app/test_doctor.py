@@ -412,7 +412,7 @@ def test_new_extensions_and_problems_warn(mac):
     assert status == doctor.WARN and "adds instructions to every session" in text
     assert "`keepmum extensions remove codex-hook-1`" in text
     assert line(r, "not valid TOML")[0] == doctor.WARN
-    assert not any("none new since" in t for _, t in r)
+    assert not any("none new or changed since" in t for _, t in r)
 
 
 def test_no_new_extensions_passes(mac):

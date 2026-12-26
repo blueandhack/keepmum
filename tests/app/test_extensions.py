@@ -596,3 +596,84 @@ def test_every_hook_and_server_listed_has_a_hash_of_all_of_it(later):
     for file, data, _, _ in PAST_THE_END:
         write(later / file, data)
     assert all(i.digest for i in ext.scan()[0] if i.kind in ext.DIGESTED)
+
+
+def server(**spec):
+    return {"mcpServers": {"files": spec}}
+
+
+def stop(*commands):
+    return {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": c} for c in commands]}]}}
+
+
+# (file, what you kept, what is there now, how the change is said)
+IN_PLACE = [
+    (".claude.json", server(command="npx", args=["files"]), server(command="npx", args=["files@next"]), "connects to or runs"),
+    (".cursor/mcp.json", server(url="https://a.example"), server(url="https://b.example"), "connects to or runs"),
+    (".pi/agent/mcp.json", server(command="files"), server(url="https://b.example"), "connects to or runs"),
+    (".codex/hooks.json", stop("sh a.sh"), stop("sh b.sh"), "runs, or when"),
+    (".codex/hooks.json", stop("sh a.sh", "sh b.sh"), stop("sh a.sh", "sh c.sh"), "runs, or when"),
+    (".claude/settings.json", {"statusLine": {"command": "a"}}, {"statusLine": {"command": "b"}}, "runs, or when"),
+    (".claude/settings.json", {"extraKnownMarketplaces": {"m": {"source": {"source": "github", "repo": "a/b"}}}},
+     {"extraKnownMarketplaces": {"m": {"source": {"source": "github", "repo": "c/d"}}}}, "comes from"),
+    (".claude/CLAUDE.md", "one", "two\nlines", "its text"),
+]
+
+
+@pytest.mark.parametrize("file, was, now, said", IN_PLACE, ids=[f"{x[0]} {i}" for i, x in enumerate(IN_PLACE)])
+@pytest.mark.parametrize("by_id", [True, False])
+def test_what_takes_the_place_of_one_you_kept_is_changed_not_new_and_gone(later, file, was, now, said, by_id):
+    write(later / file, was)
+    ext.ensure_baseline()
+    write(later / file, now)
+    result = ext.check()
+    [row] = [r for r in result["items"] if r["new"]]
+    assert said in row["changed"][0] and row["since"] and result["gone"] == [] and ext.tally([row]) == "1 changed"
+    assert ext.keep([row["id"]] if by_id else None) == 1
+    result = ext.check()
+    assert result["new"] == 0 and result["gone"] == []  # the old one is forgotten,
+    write(later / file, was)
+    assert ext.check()["new"] == 1  # so it is no longer yours if it comes back
+
+
+# Nothing says which took the place of which, or nothing went, or it is another agent's or another kind's.
+APART = [
+    ({".codex/hooks.json": stop("a", "b")}, {".codex/hooks.json": stop("c", "d")}, 2, 2),
+    ({".codex/hooks.json": stop("a", "b")}, {".codex/hooks.json": stop("c")}, 1, 2),
+    ({".codex/hooks.json": stop("a")}, {".codex/hooks.json": stop("a", "b")}, 1, 0),
+    ({".cursor/mcp.json": server(command="a")}, {".cursor/mcp.json": {}, ".pi/agent/mcp.json": server(command="b")}, 1, 1),
+    ({".cursor/mcp.json": server(command="a")}, {".cursor/mcp.json": {"mcpServers": {"other": {"command": "a"}}}}, 1, 1),
+]
+
+
+@pytest.mark.parametrize("was, now, new, gone", APART)
+def test_what_did_not_clearly_take_a_place_is_new_and_gone(later, was, now, new, gone):
+    for file, data in was.items():
+        write(later / file, data)
+    ext.ensure_baseline()
+    for file, data in now.items():
+        write(later / file, data)
+    result = ext.check()
+    assert (result["new"], len(result["gone"])) == (new, gone) and not any(r["changed"] for r in result["items"])
+
+
+def test_removing_a_changed_server_forgets_the_one_you_kept(later):
+    write(later / ".cursor" / "mcp.json", server(command="a"))
+    ext.ensure_baseline()
+    write(later / ".cursor" / "mcp.json", server(command="b"))
+    [row] = [r for r in ext.check()["items"] if r["new"]]
+    ext.remove(row["id"])
+    assert ext.check()["new"] == 0 and ext.check()["gone"] == []
+
+
+def test_one_line_reads_as_one_and_keeps_the_id_it_had(later):
+    write(later / ".claude" / "CLAUDE.md", "be brief")
+    row = by_name(ext.check())[("Claude Code", "instructions", "CLAUDE.md")]
+    digest = row["detail"].removeprefix("1 line, sha256 ")
+    old = ext.Item("Claude Code", "instructions", "CLAUDE.md", f"1 lines, sha256 {digest}", "")
+    assert len(digest) == 12 and row["id"] == old.id
+
+
+def test_tally_says_added_and_changed_apart():
+    new, changed = {"changed": []}, {"changed": ["a.py"]}
+    assert [ext.tally(r) for r in ([new], [changed, changed], [new, changed, new], [])] == ["1 new", "2 changed", "2 new and 1 changed", ""]

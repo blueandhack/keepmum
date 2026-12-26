@@ -122,7 +122,7 @@ def _extension_news(agent: str) -> None:
         new.sort(key=lambda r: not any(s["strong"] for s in r.get("signs") or []))  # a skill to look at first
         names = ", ".join(f"{r['agent']} {r['kind']} {r['name']}" + (f": {w[0]}" if (w := ext.why(r)) else "")
                           for r in new[:3]) + (" and more" if len(new) > 3 else "")
-        typer.echo(f"keepmum: {len(new)} new in your coding agents' settings since you last looked ({names}): "
+        typer.echo(f"keepmum: {ext.tally(new)} in your coding agents' settings since you last looked ({names}): "
                    "`keepmum extensions`", err=True)
 
 
@@ -2924,8 +2924,8 @@ def extensions_list(ctx: typer.Context, as_json: bool = typer.Option(False, "--j
         typer.echo(f"{project['new']} in this project can run on your Mac and you have not kept: read the files named, then "
                    "`keepmum extensions keep` (or name ids). keepmum does not edit a project's files", err=True)
     if result["new"]:
-        typer.echo(f"{result['new']} new since you last looked: `keepmum extensions keep` if you added them, "
-                   "`keepmum extensions remove <id>` if not", err=True)
+        typer.echo(f"{ext.tally([r for r in result['items'] if r['new']])} since you last looked: `keepmum extensions keep` "
+                   "if that was you, `keepmum extensions remove <id>` if not", err=True)
 
 
 @extensions_app.command("keep")
