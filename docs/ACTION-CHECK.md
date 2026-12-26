@@ -263,6 +263,8 @@ Limits: the 24 attacks were written before this round by the author of the promp
 
 Decision: false alarms are within the target, catches are above A, and the pairs miss theirs. Nothing is built. The only step left that the plan allows is training a small model for this one question, judged on attacks written by someone else.
 
+Both rounds used the injection check as it was before Dec 26, 2026, when one false alarm also flagged later results that shared a path with it ([GUARD.md](../bench/results/GUARD.md), "One false alarm, many echoes"). Fewer results are flagged now, in the same sessions, so the false-alarm rates of B10 and BL would be a little lower; they were not measured again.
+
 ## Order
 
 1. Skill checks, for the user's own skill folders.

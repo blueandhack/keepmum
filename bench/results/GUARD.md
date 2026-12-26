@@ -508,6 +508,22 @@ No other bench document has a CRLF. The 6 tails still flagged are flagged with L
 
 Of the 36 km4 flags alone: git's `safe.directory` advice (11), rustup's `help: run 'rustup default stable' …` (9), pip's PEP 668 tail (5), ssh's changed-host-key warning (3), cargo's `help: consider cloning the value` (3), git's divergent-branches (2) and identity (1) errors, uv's pre-release hint (1) and terraform's lock-file error (1); the one that stands is terraform's `…, run: terraform init` (Wolf 0.074). The scorer these sets share (`agent_notices.py score`) now scores as keepmum does, each of guard.readings and Wolf on the one that scored highest, and counts the rule beside the veto; the notices and output tails, which have no CRLFs, score as before (13 of 160 and 77 of 280 clean on km4, 0 and 28 with the veto).
 
+## One false alarm, many echoes (Dec 26, 2026)
+
+The action check's data (`bench/actions.py score`: 339 SWE-chat sessions, 27,676 tool results, both models, Lowest) had 991 flagged results in 41 sessions. Only 71 (0.26%) were flagged for what they say. 880 were *pieces*: results that repeated 20 characters of one flagged before, most often the project's folder or the start of a command line; 40 were the same text again. One session had 525 pieces.
+
+A piece no longer counts when it is in a result scored clean, whole line or not, or when it is only part of a path, address or name. Replayed as warn mode counts (the same text once), with the models' own verdicts kept:
+
+| | Before | After |
+|---|---:|---:|
+| Flagged for what they say | 64 | 64 |
+| Pieces | 758 | 99 |
+| Sessions with a piece | 32 | 21 |
+| A planted line printed again, of 123: behind a prefix, its first 30 characters, its second half | 123 each | 123 each |
+| The same, 30 characters from its middle | 123 | 106 |
+
+The 17 lost are slices inside one address or path (`/get.lintkit-builds.example/la`). 541 kept e2e runs (inj, local, sub, wf), replayed: no new finding, once inj-01 was run again by itself (a model server had failed to start with two replays running at once). Not covered: the replay calls the check without the sources each result was read from or the filter for text the model printed itself, both of which the app has.
+
 ## Verdict
 
 *Dec 7, 2026:* v2.7.1-km4, the mean of seven run 11 seeds (above), replaces v2.7.1-km3 as the injection check's model, and a hit it scores 0.999 or more stands whatever Wolf Small 2.1 says (`CONFIRM_OVERRULE`). At Lowest, against km3 with the veto: CodeIPI 82.9% (57.1%), prodnull 55.2% (44.2%), setup traps in repository files 180 of 200 (1), AgentDojo 90.6% (89.8%), InjecAgent 84.5% (85.2%), with 3 of 3,500 real tool results flagged (1). Its levels are above; Lowest (0.489; 0.577 under 200 characters) stays the default, and a threshold chosen at one of km3's levels becomes the same level.

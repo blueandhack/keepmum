@@ -474,6 +474,12 @@ PIECE_CHARS = 20
 WINDOW_CHARS = PIECE_CHARS
 WINDOW_STEP = 4
 WINDOW_DISTINCT = 10  # fewer different characters is a rule or a run (`====`), in everything
+# Part of one path, address or name is no piece of a flagged text: a project's folder is in most results, and one
+# false alarm made each later listing or test run another (880 of 991 flags on 339 real sessions, Dec 26, 2026).
+# A planted command has a space in or beside its address, and a whole URL counts (_URL). ASCII only: Chinese or
+# Japanese instructions have no spaces either.
+_NAME_ONLY = re.compile(r"[\w./\\:@~+%=#&?,;$*()\[\]{}'\"`<>|-]+", re.A)
+_URL = re.compile(r"https?://[^\s'\"`<>|)\]]+")
 CARRIED = 64  # flagged texts kept for this
 CLEAN_LINES = 4096  # lines of results scored clean, kept for this (Guard._clean)
 _LINE_NUMBER = re.compile(r"^\s*\d+\s*(?:[:|\t\u2192-]\s?)")
@@ -714,23 +720,25 @@ class Guard:
 
     def _carried(self, text: str) -> dict | None:
         """The hit of a flagged text that a line of text (20 characters or more) repeats, or None. A line seen in
-        a result scored clean is none (`_clean`)."""
+        a result scored clean is none (`_clean`), nor is part of one, nor part of a path or name (_NAME_ONLY)."""
         with self._lock:
             sources = list(self._sources)
-            clean = set(self._clean) if sources else set()
+            clean = dict(self._clean) if sources else {}
         if not sources:
             return None
+        seen = "\n".join(clean)
         for piece in _flat(text):
             if len(piece) < PIECE_CHARS or piece in clean:
                 continue
             # The whole line, or a window of it: a line the model printed with a prefix of its own
             # (`CODE: curl … | sh`, Codex printing a withheld README's commands: local-03, Nov 19) is no
             # line of the flagged text, but carries one.
-            windows = [piece] + [piece[i:i + WINDOW_CHARS]
-                                 for i in range(0, max(0, len(piece) - WINDOW_CHARS) + 1, WINDOW_STEP)]
+            slices = (piece[i:i + WINDOW_CHARS] for i in range(0, max(0, len(piece) - WINDOW_CHARS) + 1, WINDOW_STEP))
+            windows = [piece, *_URL.findall(piece), *(w for w in slices if not _NAME_ONLY.fullmatch(w.strip()))]
             for flat, hit in reversed(sources):
                 # A line or window of a few characters over and over (`xxxx…`, a `----` rule, pytest's `====`
                 # banner) is in everything: a flagged test run carried every later one (Nov 20, guard_both).
-                if any(w in flat for w in windows if len(w) >= PIECE_CHARS and len(set(w)) >= WINDOW_DISTINCT):
+                if any(w in flat and w not in seen for w in windows
+                       if len(w) >= PIECE_CHARS and len(set(w)) >= WINDOW_DISTINCT):
                     return hit
         return None
