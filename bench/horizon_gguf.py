@@ -95,6 +95,10 @@ MODELS = {
                             "agent tool output, product copy about agents, agents' runtime notices, setup traps in "
                             "repository files and published agent sessions: the mean of v2.7.1-km4 and of three run 13 "
                             "runs (bench/ft_data.py, bench/ft_train.py, bench/ft_soup.py)."),
+    # keepmum's fine-tune of the second opinion (ft_train.py --base): SRC is its local folder.
+    "wolf-small-ft": ("patronus-studio/wolf-defender-prompt-injection-small", "2484cc9a13550aa4f2c29b577ff3ef331dc6ba07",
+                      "v2.1-km1", "Wolf Defender Prompt Injection Small, keepmum fine-tune", ["BENIGN", "INJECTION"],
+                      "Logits: benign, injection. Fine-tuned by keepmum on agent tool output (bench/ft_data.py, bench/ft_train.py)."),
     "wolf-small-2.2": ("patronus-studio/wolf-defender-prompt-injection-small", "1e522b77a5ed1e9360feaef583f5a5533fd8278d",
                        "v2.2", "Wolf Defender Prompt Injection Small", ["BENIGN", "INJECTION"], "Logits: benign, injection."),
     "safety": ("Horizon-Labs/content-safety-guard-small", "e2995329cff04dd2d3bcb5f97a02c6bf77d341ef", "v1.2",

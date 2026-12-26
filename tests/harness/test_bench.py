@@ -38,9 +38,9 @@ def test_a_gguf_names_who_made_it():
         base = meta["general.base_models"][0]
         if "-km" in version:
             assert meta["general.organization"] == "keepmum", model
-            assert meta["general.description"].startswith("keepmum's fine-tune of Horizon-Labs'"), model
-            assert base["organization"] == "Horizon-Labs" and base["version"] == version.partition("-km")[0], model
-            assert base["name"].lower().replace(" ", "-") == repo.split("/")[1], model  # Small, or Base
+            assert meta["general.description"].startswith(f"keepmum's fine-tune of {repo.split('/')[0]}'"), model
+            assert base["organization"] == repo.split("/")[0] and base["version"] == version.partition("-km")[0], model
+            assert sorted(base["name"].lower().split()) == sorted(repo.split("/")[1].split("-")), model  # Small, or Base
         else:
             assert meta["general.organization"] == repo.split("/")[0], model
             assert meta["general.description"].startswith("GGUF conversion of"), model

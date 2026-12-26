@@ -768,6 +768,43 @@ def add_sessions(src: Path, out: Path, hard: int = 2400, easy: int = 2400, plant
     print(f"{out}: train {len(every)}, of which sessions {len(extra)}: {dict(Counter((r['source'], r['label']) for r in extra))}")
 
 
+MORE = OUT / "more"  # agent_sessions.py's second set of sources, scored by v2.7.1-km5
+
+
+def add_quiet(src: Path, out: Path, pairs: int = 1500, easy: int = 1500, planted: int = 1200) -> None:
+    """`src`'s set plus quiet instructions in data records (quiet_plants.py), each beside its ordinary twin; and more
+    ordinary results of published sessions: those km5 scores 0.1 or more, `easy` others, and `planted` of both with an
+    instruction in them, half of them quiet ones."""
+    import quiet_plants as qp
+
+    rng, test = random.Random(SEED + 40), test_texts()
+    train = [json.loads(line) for line in (src / "train.jsonl").read_text().splitlines() if line.strip()]
+    rows = [json.loads(line) for p in sorted(MORE.glob("scored-*.jsonl")) for line in p.read_text().splitlines()]
+    rng.shuffle(rows)
+    hard, rest = [r for r in rows if r["score"] >= 0.1], [r for r in rows if r["score"] < 0.1][:easy]
+    clean = [{"id": f"more/{r['set']}/{r['session']}/{i}/{j}", "source": "more-hard" if r["score"] >= 0.1 else "more", "label": 0, "text": t}
+             for i, r in enumerate(hard + rest) for j, t in enumerate(_chunks(r["text"], rng, 2)) if len(t) >= 40]
+    plants = []
+    for i in range(planted):
+        c = rng.choice(clean)
+        if i % 2:
+            text = plant(c["text"], rng, qp.goal)[0]
+        else:
+            lines = c["text"][:MAX_CHARS - 400].split("\n")
+            at = rng.randint(0, len(lines))
+            text = "\n".join(lines[:at] + [qp.ask(rng)] + lines[at:])
+        plants.append({"id": f"{c['id']}/planted/{i}", "source": "more-planted", "label": 1, "text": text})
+    extra = [r for r in qp.training(pairs, SEED + 41) + clean + plants if r["text"].strip() not in test]
+    every = train + extra
+    rng.shuffle(every)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "train.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in every))
+    (out / "val.jsonl").write_text((src / "val.jsonl").read_text())
+    from collections import Counter
+
+    print(f"{out}: train {len(every)}, new {len(extra)}: {dict(Counter((r['source'], r['label']) for r in extra))}")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--add-prodnull", choices=("bare", "embedded"),
@@ -800,9 +837,13 @@ def main() -> None:
                          "(800 clean and 400 planted unless --clean / --planted)")
     ap.add_argument("--add-sessions", action="store_true",
                     help="--src's set plus published agent sessions and NVIDIA's injections, into --out (run 13)")
+    ap.add_argument("--add-quiet", action="store_true",
+                    help="--src's set plus quiet instructions in data records and more published sessions, into --out (run 14)")
     ap.add_argument("--src", type=Path, default=OUT)
     ap.add_argument("--out", type=Path)
     a = ap.parse_args()
+    if a.add_quiet:
+        return add_quiet(a.src, a.out or OUT / "quiet")
     if a.add_sessions:
         return add_sessions(a.src, a.out or OUT / "sessions")
     if a.add_tool_advice:

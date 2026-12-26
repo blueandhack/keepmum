@@ -75,7 +75,8 @@ def main() -> None:
 
     torch.manual_seed(a.seed)
     rng = random.Random(a.seed)
-    src = Path(snapshot_download(a.base, revision=a.base_rev))
+    # only the model: Wolf Defender's repository also holds an l2/ folder under another licence
+    src = Path(snapshot_download(a.base, revision=a.base_rev, allow_patterns=["*.json", "*.safetensors", "LICENSE", "NOTICE"], ignore_patterns=["*/*"]))
     tok = AutoTokenizer.from_pretrained(src)
     model = AutoModelForSequenceClassification.from_pretrained(src).to(dev)
     amp = a.amp

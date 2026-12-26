@@ -27,7 +27,7 @@ os.environ.setdefault("KEEPMUM_FT_PRODNULL", "half")
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ft_data as fd  # noqa: E402
 
-EXAM = fd.OUT / "exam"
+EXAM = fd.OUT / os.environ.get("KEEPMUM_EXAM", "exam")  # or "sealed" (guard_sealed.py)
 TOI = fd.OUT / "hf-attacks" / "SamJoshua__tool-output-injection-bench" / "data" / "all.jsonl"
 AIB = fd.OUT / "hf-attacks" / "maslennikovds__agent-injection-bench" / "spde.jsonl"
 SHORT = 200
@@ -134,7 +134,7 @@ def tune(a) -> None:
     ok = [wolf[i] >= CONFIRM_THRESHOLD for i in range(len(docs))]
     short = [len(d["text"]) < SHORT for d in docs]
     gap = LEVELS["lowest"][1] - LEVELS["lowest"][0]
-    half = [zlib.crc32(str(d["session"]).encode()) % 2 for d in docs]
+    half = [zlib.crc32(f"tune {d['session']}".encode()) % 2 for d in docs]  # salted: actions.half picked the held-out by a plain CRC
     groups = collections.defaultdict(list)
     for i, d in enumerate(docs):
         groups["ordinary" if d["set"] in ("strangers", "swe-chat held out") else d["set"] if d["label"] else "clean twins", half[i]].append(i)

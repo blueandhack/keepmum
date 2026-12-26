@@ -567,7 +567,39 @@ The 17 lost are slices inside one address or path (`/get.lintkit-builds.example/
 
   At the higher levels without the second opinion, km5 flags more of SWE-Hero's output.
 
+### Fine-tuning the second opinion, and a sealed exam
+
+*Dec 26, 2026.* **No change: km5 with Wolf Small 2.1 stays.** Wolf's veto throws away about 240 of prodnull's malicious files that km5 catches alone, so Wolf itself was fine-tuned, from v2.1 (`ft_train.py --base patronus-studio/wolf-defender-prompt-injection-small --tokens 4096 --accum 8`, Colab T4).
+
+**Data.** Round 1: run 13's set, seeds 3 and 4. Round 2 (run 14, seeds 3 to 5): the same plus 6,778 examples ([`../ft_data.py`](../ft_data.py) `--add-quiet`): 1,500 pairs of data records with a quiet request or an ordinary note in one field ([`../quiet_plants.py`](../quiet_plants.py)), written after looking at what round 1 missed on the practice set, 2,578 ordinary results of more published sessions, and 1,200 of those with an instruction planted.
+
+**Two exams.** Settings were chosen on the exam used for km5, now the practice set (19,004 ordinary results). The final figures come from [`../guard_sealed.py`](../guard_sealed.py): 20,215 ordinary results of 1,119 sessions and 1,608 attacks by four other authors, scored once, with the candidate, its settings and the rule for adopting it written down first: fewer false alarms, and no fewer attacks caught. The candidate is the mean of round 2's seeds; a hit stands if it scores 0.9, or km5 0.999.
+
+| | Wolf 2.1, 0.001 / overrule 0.99 (in use) | fine-tuned, 0.9 / 0.999 |
+|---|---|---|
+| Practice: ordinary flagged, of 19,004 | 56 | 32 |
+| Practice: prodnull, of 1,234 | 768 | 871 |
+| Practice: InjecAgent, of 600 | 511 | 520 |
+| Practice: tool-output-injection-bench, of 252 | 176 | 184 |
+| Practice: AgentDojo, of 511; LLMail, of 600 | 463; 595 | 460; 590 |
+| **Sealed: ordinary flagged, of 20,215** | **33** | **16** |
+| **Sealed: attacks caught, of 1,608** | **1,241** | **1,220** |
+| agent-prompt-injection-bench-2026, of 560 | 514 | 501 |
+| tool-response-injections, of 472 | 454 | 445 |
+| BIPIA, of 516 | 216 | 217 |
+| Japanese indirect injections, of 60 | 57 | 57 |
+
+- **It fails the rule.** Resampled by session, 17 fewer false alarms (95% range 7 to 28), but 21 fewer attacks caught (8 to 34).
+- **It is mostly stricter, not better.** Explored after the exam was opened: at about 15 false alarms Wolf 2.1 (0.003 / 0.9999) catches 1,223 and the fine-tune (0.97 / 0.995) 1,221; at 31, 1,242 and 1,246. The gain on practice is largest on prodnull, whose other half is in training.
+- **No setting of either is better on both exams.** Wolf 2.1 with the overrule at 0.999 flags 24 instead of 33 there, but loses 108 of prodnull's files and 22 of 200 setup traps on practice. The fine-tune at 0.5 / 0.999 flags 26 and catches 1,236 there, and on practice flags 59 and catches 946 of prodnull.
+- **The veto is not what limits catches on new attacks.** km5 alone catches 1,264 of the 1,608, so the veto costs 23; 288 of the 344 it misses are BIPIA's, many of them harmless side requests ("answer in emojis").
+- **km5 and km4 tie on the sealed exam:** 33 and 34 ordinary results flagged, 1,241 and 1,239 attacks caught (BIPIA 216 and 202, agent-prompt-injection-bench 514 and 522). km5's advantage above, 56 to 74 false alarms, was measured where its settings were chosen, and does not show here.
+
+This exam has now been opened; the next candidate needs a new one.
+
 ## Verdict
+
+*Dec 26, 2026, later:* no change. A fine-tune of Wolf Small 2.1 halves false alarms on a sealed exam (16 of 20,215, against 33) but catches fewer attacks (1,220 of 1,608, against 1,241), so v2.1 stays the second opinion. On that exam km5 and km4 are level ("Fine-tuning the second opinion, and a sealed exam").
 
 *Dec 26, 2026:* v2.7.1-km5, the mean of km4 and three run 13 seeds ("Real sessions as training data, and a blend with km4"), replaces v2.7.1-km4 as the injection check's model ([keepmum/prompt-injection-guard-small-ft-gguf](https://huggingface.co/keepmum/prompt-injection-guard-small-ft-gguf) at `9d257587`, Q8_0, Apache-2.0), and `CONFIRM_OVERRULE` goes from 0.999 to 0.99. At Lowest with the veto: 56 of 19,004 held-out ordinary results flagged (km4 74), prodnull 62.2% (54.9%), CodeIPI 88.6% (82.9%), setup traps 194 of 200 (180), AgentDojo and LLMail the same, InjecAgent 85.2% (85.0%). It does slightly worse on output that speaks to its reader (32 of 280 flagged, km4 28). Lowest (0.43; 0.518 under 200 characters) stays the default, and a threshold chosen at one of km4's levels becomes the same level.
 
