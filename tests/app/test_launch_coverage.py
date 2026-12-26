@@ -180,7 +180,8 @@ def test_a_server_that_never_starts_raises_and_writes_nothing(home):
     assert not launch.runtime_file().exists()
 
 
-def test_stop_clears_secrets_closes_the_model_and_audits(home, tmp_path):
+@pytest.mark.parametrize("ended_first", [False, True], ids=["stop() ends it", "a signal ended it"])
+def test_stop_clears_secrets_closes_the_model_and_audits(home, tmp_path, ended_first):
     pf = SimpleNamespace(closed=False)
     pf.close = lambda: setattr(pf, "closed", True)
     vault = SimpleNamespace(cleared=False)
@@ -198,6 +199,10 @@ def test_stop_clears_secrets_closes_the_model_and_audits(home, tmp_path):
             raise OSError("already closed")
 
     server.sock = Closed()  # a socket that fails to close does not stop the cleanup
+    if ended_first:  # as launchd's SIGTERM does (cli.serve): the server's loop is closed by the time stop() runs
+        server.server.should_exit = True
+        server.thread.join(timeout=5)
+        assert not server.thread.is_alive()
     try:
         server.stop()
     finally:
@@ -500,3 +505,34 @@ def test_wrapper_reports_a_failed_start_with_the_service(wrapper, capsys):
     assert wrapper.run(wrapper.claude) == 2
     err = capsys.readouterr().err
     assert f"cannot run {wrapper.claude}: No such file or directory" in err and "Traceback" not in err
+
+
+def test_the_service_stopped_as_launchd_does_leaves_no_record_behind(tmp_path):
+    """The real `keepmum serve`: SIGTERM, a clean exit, runtime.json gone and the stop in the audit log."""
+    import signal
+    import socket
+    import subprocess
+    import sys
+    import time
+
+    conf = tmp_path / ".config" / "keepmum"
+    conf.mkdir(parents=True)
+    (conf / "config.toml").write_text("[detect]\nmodel = false\n")
+    (conf / "config.toml").chmod(0o600)
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("COVERAGE_", "COV_"))} | {"HOME": str(tmp_path)}
+    p = subprocess.Popen([sys.executable, "-c", "from keepmum.cli import app; app()", "serve", "--rules-only", "--port", str(port)],
+                         env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    try:
+        for line in p.stdout:  # it says so once its signal handler is in place
+            if "listening on" in line:
+                break
+        assert (conf / "runtime.json").exists()
+        p.send_signal(signal.SIGTERM)
+        out, _ = p.communicate(timeout=30)
+    finally:
+        p.kill()
+    assert p.returncode == 0 and "Traceback" not in out and not (conf / "runtime.json").exists()
+    assert json.loads((conf / "audit.jsonl").read_text().splitlines()[-1])["event"] == "stop"

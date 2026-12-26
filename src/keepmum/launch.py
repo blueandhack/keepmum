@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import logging.handlers
@@ -383,7 +384,8 @@ class BackgroundServer:
     def stop(self) -> None:
         self.server.should_exit = True
         if wake := getattr(self.server, "wake", None):
-            wake()
+            with contextlib.suppress(RuntimeError):  # its loop has ended already: launchd's SIGTERM stopped it first
+                wake()
         self.thread.join(timeout=5)
         try:
             self.sock.close()
