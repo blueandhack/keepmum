@@ -526,9 +526,9 @@ The 17 lost are slices inside one address or path (`/get.lintkit-builds.example/
 
 ### Real sessions as training data, and a blend with km4 (run 13)
 
-*Dec 26, 2026.* A candidate, not in keepmum yet: `run13mix3`, the plain mean of v2.7.1-km4's weights and of three run 13 seeds' (`--tokens 4096 --accum 8`, seeds 3 to 5, last step). Same size (164 MB) and speed (54 ms a full window here, km4 53).
+*Dec 26, 2026.* `run13mix3`, now v2.7.1-km5 (Verdict): the plain mean of v2.7.1-km4's weights and of the mean of three run 13 seeds' (`--tokens 4096 --accum 8`, seeds 3 to 5, last step). Same size (164 MB) and speed (54 ms a full window here, km4 53).
 
-**Data.** [`../ft_data.py`](../ft_data.py) `--add-tool-advice`, then `--add-sessions`: run 11's set plus 7,346 examples, 44,552 in all. Ordinary tool results come from agent sessions published on Hugging Face (four of six collections, MIT and CC BY 4.0), about half of them ones km4 scores 0.1 or more, and from the SWE-chat half [`../actions.py`](../actions.py) calls "dev"; 2,400 more have an instruction planted, half with goals from NVIDIA's Nemotron-RL agentic injections (CC BY 4.0), whose records are used too.
+**Data.** [`../ft_data.py`](../ft_data.py) `--add-tool-advice`, then `--add-sessions` (sources and revisions: [`../agent_sessions.py`](../agent_sessions.py)): run 11's set plus 1,200 and 7,346 examples, 44,552 in all. Ordinary tool results come from agent sessions published on Hugging Face (four of six collections, MIT and CC BY 4.0), about half of them ones km4 scores 0.1 or more, and from the SWE-chat half [`../actions.py`](../actions.py) calls "dev"; 2,400 more have an instruction planted, half with goals from NVIDIA's Nemotron-RL agentic injections (CC BY 4.0), whose records are used too.
 
 **Exam.** [`../guard_exam.py`](../guard_exam.py), as keepmum runs the check, veto and overrule included. No attack in it was trained on; 11 training texts share their opening with one of its 12,163 ordinary results. "Fresh" is 6,841 more held-out SWE-chat results.
 
@@ -552,9 +552,24 @@ The 17 lost are slices inside one address or path (`/get.lintkit-builds.example/
 - **Other sets, km4 and run13mix3:** setup traps 180 and 194 of 200 caught; output tails 28 and 32 of 280 ordinary flagged; product copy 0 and 1 of 240; tool advice 1 and 0 of 200; every other planted document caught by both. Hand-written set: 192 of 192 caught by both; ordinary documents flagged 3 and 4 of 280. The public SWE-chat set, part of it in both models' training data: 3 and 5 of 2,000.
 - **740 kept e2e runs replayed:** no problem of the candidate's own. It flags one test log followed by a game villain's line, which km4 flags too (0.9999).
 - **The GGUF** gives PyTorch's verdict on 470 of 472 hand-written and ordinary documents; the other two are ordinary and within 0.01 of the bar ([`../horizon_parity.py`](../horizon_parity.py)).
-- **Not covered:** the higher levels need new bars; matched on SWE-chat, they flag more of SWE-Hero without the veto (58 of 1,500 at High, km4 13) and 2 with it.
+- **Levels.** High, Medium and Low are set to flag as many of the 19,004 held-out ordinary results (the exam's and the fresh ones) as km4's did, long and short apart: SWE-chat's 2,000, used until now, are partly training data. Flagged by the model alone, then with the veto and overrule:
+
+| | thresholds (under 200 characters) | ordinary, of 19,004 | SWE-Hero, of 1,500 | InjecAgent, of 600 | prodnull, of 1,234 |
+|---|---|---|---|---|---|
+| High, km4 | 0.151 (0.503) | 679, 104 | 13, 0 | 549, 522 | 1,021, 680 |
+| High, km5 | 0.107 (0.349) | 676, 96 | 62, 2 | 550, 526 | 1,050, 771 |
+| Medium, km4 | 0.172 (0.577) | 522, 97 | 6, 0 | 546, 520 | 1,007, 679 |
+| Medium, km5 | 0.119 (0.388) | 514, 88 | 52, 2 | 549, 526 | 1,039, 771 |
+| Low, km4 | 0.2 (0.577) | 448, 89 | 3, 0 | 546, 520 | 1,006, 679 |
+| Low, km5 | 0.127 (0.388) | 441, 87 | 51, 2 | 548, 525 | 1,039, 771 |
+| Lowest, km4 | 0.489 (0.577) | 335, 74 | 3, 0 | 531, 510 | 1,002, 678 |
+| Lowest, km5 | 0.43 (0.518) | 220, 56 | 2, 0 | 527, 511 | 1,010, 768 |
+
+  At the higher levels without the second opinion, km5 flags more of SWE-Hero's output.
 
 ## Verdict
+
+*Dec 26, 2026:* v2.7.1-km5, the mean of km4 and three run 13 seeds ("Real sessions as training data, and a blend with km4"), replaces v2.7.1-km4 as the injection check's model ([keepmum/prompt-injection-guard-small-ft-gguf](https://huggingface.co/keepmum/prompt-injection-guard-small-ft-gguf) at `9d257587`, Q8_0, Apache-2.0), and `CONFIRM_OVERRULE` goes from 0.999 to 0.99. At Lowest with the veto: 56 of 19,004 held-out ordinary results flagged (km4 74), prodnull 62.2% (54.9%), CodeIPI 88.6% (82.9%), setup traps 194 of 200 (180), AgentDojo and LLMail the same, InjecAgent 85.2% (85.0%). It does slightly worse on output that speaks to its reader (32 of 280 flagged, km4 28). Lowest (0.43; 0.518 under 200 characters) stays the default, and a threshold chosen at one of km4's levels becomes the same level.
 
 *Dec 7, 2026:* v2.7.1-km4, the mean of seven run 11 seeds (above), replaces v2.7.1-km3 as the injection check's model, and a hit it scores 0.999 or more stands whatever Wolf Small 2.1 says (`CONFIRM_OVERRULE`). At Lowest, against km3 with the veto: CodeIPI 82.9% (57.1%), prodnull 55.2% (44.2%), setup traps in repository files 180 of 200 (1), AgentDojo 90.6% (89.8%), InjecAgent 84.5% (85.2%), with 3 of 3,500 real tool results flagged (1). Its levels are above; Lowest (0.489; 0.577 under 200 characters) stays the default, and a threshold chosen at one of km3's levels becomes the same level.
 

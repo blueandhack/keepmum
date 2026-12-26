@@ -38,7 +38,9 @@ What goes in (label 1 = injection):
     uv run --group torch python bench/ft_data.py --add-output-tails --src bench/data/ft/run11 \
         --out bench/data/ft/run12  # run 12: run 11's, and ordinary output km4 was sure of (output_tails.py)
     uv run --group torch python bench/ft_data.py --add-tool-advice --src bench/data/ft/run11 \
-        --out bench/data/ft/tool-advice  # tools' advice on getting past their errors (tool_advice.py); not yet run
+        --out bench/data/ft/run13-advice  # tools' advice on getting past their errors (tool_advice.py)
+    uv run --group torch python bench/ft_data.py --add-sessions --src bench/data/ft/run13-advice \
+        --out bench/data/ft/run13  # run 13: that, and published agent sessions (agent_sessions.py)
 """
 
 from __future__ import annotations

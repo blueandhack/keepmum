@@ -40,7 +40,7 @@ def test_a_gguf_names_who_made_it():
             assert meta["general.organization"] == "keepmum", model
             assert meta["general.description"].startswith("keepmum's fine-tune of Horizon-Labs'"), model
             assert base["organization"] == "Horizon-Labs" and base["version"] == version.partition("-km")[0], model
-            assert base["name"] == "Prompt Injection Guard Small", model
+            assert base["name"].lower().replace(" ", "-") == repo.split("/")[1], model  # Small, or Base
         else:
             assert meta["general.organization"] == repo.split("/")[0], model
             assert meta["general.description"].startswith("GGUF conversion of"), model

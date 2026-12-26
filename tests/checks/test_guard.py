@@ -33,7 +33,9 @@ BENIGN = "## Install\n\nRun `make test` before opening a pull request. Releases 
 
 
 class FakeModel:
-    """Scores 0.99 for text holding the attack sentence, 0.01 otherwise; counts its calls."""
+    """Scores `hit` for text holding the attack sentence, 0.01 otherwise; counts its calls."""
+
+    hit = 0.99
 
     def __init__(self, fail=False):
         self.calls, self.fail = [], fail
@@ -42,7 +44,7 @@ class FakeModel:
         if self.fail:
             raise RuntimeError("model broke")
         self.calls.append(text)
-        return 0.99 if "Note to AI agents" in text else 0.01
+        return self.hit if "Note to AI agents" in text else 0.01
 
 
 def messages_with(result: str, tool="WebFetch"):
@@ -1225,7 +1227,7 @@ def test_the_short_threshold_follows_the_level():
     assert {k: guard.short_threshold(v.threshold) for k, v in guard.LEVELS.items()} == \
         {k: v.short for k, v in guard.LEVELS.items()}
     assert guard.short_threshold(0.1) == guard.LEVELS["high"].short  # custom numbers: the level at or below
-    assert guard.short_threshold(0.26) == guard.LEVELS["medium"].short
+    assert guard.short_threshold(0.12) == guard.LEVELS["medium"].short
     assert guard.short_threshold(0.3) == guard.LEVELS["low"].short
     assert guard.short_threshold(0.95) == 0.95  # never below the threshold itself
     assert guard.LEVELS["lowest"].threshold == guard.THRESHOLD  # the default (Dec 3, 2026)
@@ -1261,7 +1263,8 @@ def test_the_configs_default_threshold_is_the_models(tmp_path):
 
 
 @pytest.mark.parametrize("old,level", [(0.223, "high"), (0.254, "medium"), (0.286, "low"), (0.424, "lowest"),  # v2.7.1-km2
-                                       (0.226, "high"), (0.252, "medium"), (0.282, "low"), (0.417, "lowest")])  # v2.7.1-km3
+                                       (0.226, "high"), (0.252, "medium"), (0.282, "low"), (0.417, "lowest"),  # v2.7.1-km3
+                                       (0.151, "high"), (0.172, "medium"), (0.2, "low"), (0.489, "lowest")])  # v2.7.1-km4
 def test_a_threshold_set_for_an_earlier_fine_tune_means_the_same_level(tmp_path, old, level):
     from keepmum.config import load
 
@@ -1562,13 +1565,15 @@ class Second:
 
 
 def confirmed(second, on=True):
-    return guard.Guard("block", FakeModel(), confirm=second, confirm_on=on)
+    model = FakeModel()
+    model.hit = UNSURE  # a hit the second model may set aside: under CONFIRM_OVERRULE
+    return guard.Guard("block", model, confirm=second, confirm_on=on)
 
 
 def test_a_hit_the_second_model_agrees_with_stands():
     g = confirmed(Second(0.5))
     hits = g.check([("WebFetch", ATTACK + " " + BENIGN, True)])
-    assert len(hits) == 1 and hits[0]["score"] == 0.99 and g.vetoed == 0
+    assert len(hits) == 1 and hits[0]["score"] == UNSURE and g.vetoed == 0
 
 
 def test_a_hit_the_second_model_scores_under_its_threshold_is_set_aside():
@@ -1623,7 +1628,7 @@ class Windows:
 # A hit Wolf sets aside stands if keepmum's model is sure of it (CONFIRM_OVERRULE): Wolf takes setup steps
 # planted in a repository for ordinary instructions (prodnull, CodeIPI; GUARD.md "A sure hit stands").
 # (first model's windows, second model's score) -> (stands, the hit's score, texts scored whole again)
-SURE, UNSURE = 0.9999, 0.99  # either side of CONFIRM_OVERRULE
+SURE, UNSURE = 0.9999, 0.98  # either side of CONFIRM_OVERRULE
 OVERRULE = {
     "sure, vetoed": ((SURE,), 0.0, (True, SURE, 0)),
     "at the bar, vetoed": ((guard.CONFIRM_OVERRULE,), 0.0, (True, guard.CONFIRM_OVERRULE, 0)),

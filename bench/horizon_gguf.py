@@ -93,8 +93,8 @@ MODELS = {
                             "v2.7.1-km5", "Prompt Injection Guard Small, keepmum fine-tune", ["SAFE", "INJECTION"],
                             "Apply its tokenizer normalizer before tokenizing (see the model card). Fine-tuned by keepmum on "
                             "agent tool output, product copy about agents, agents' runtime notices, setup traps in "
-                            "repository files and ordinary output that speaks to its reader, the mean of seven runs "
-                            "(bench/ft_data.py, bench/ft_train.py, bench/ft_soup.py)."),
+                            "repository files and published agent sessions: the mean of v2.7.1-km4 and of three run 13 "
+                            "runs (bench/ft_data.py, bench/ft_train.py, bench/ft_soup.py)."),
     "wolf-small-2.2": ("patronus-studio/wolf-defender-prompt-injection-small", "1e522b77a5ed1e9360feaef583f5a5533fd8278d",
                        "v2.2", "Wolf Defender Prompt Injection Small", ["BENIGN", "INJECTION"], "Logits: benign, injection."),
     "safety": ("Horizon-Labs/content-safety-guard-small", "e2995329cff04dd2d3bcb5f97a02c6bf77d341ef", "v1.2",

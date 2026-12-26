@@ -2051,7 +2051,7 @@ def guard_sensitivity(check: str = typer.Argument(..., help="injection or harm")
         typer.echo(f"injection threshold: {cfg.guard_injection_threshold}" + (f" ({level})" if level else " (custom)")
                    + f", {guard.short_threshold(cfg.guard_injection_threshold)} under {guard.SHORT_CHARS} characters")
         typer.echo("On the benchmarks: injected documents caught / ordinary, security documents flagged (bench/results/GUARD.md);")
-        typer.echo("tool results from real Claude Code and Codex sessions flagged (bench/results/guard-public-*.md)")
+        typer.echo("tool results from real agent sessions flagged (without the second opinion)")
         for name, v in guard.LEVELS.items():
             typer.echo(f"  {name:<7} {v.threshold:<4} {f'({v.short} short)':<13} {v.caught:.0%} / {v.ordinary:.0%}, {v.security:.0%}  "
                        f"{v.sessions:.1%}" + ("  (default)" if v.threshold == guard.THRESHOLD else ""))
@@ -2093,8 +2093,8 @@ def guard_confirm(value: str = typer.Argument(None, help="on, off, or default (o
                                                  else ", its model not set up (`keepmum guard setup injection`)"))
         typer.echo(f"  {guard.CONFIRM_ATTRIBUTION}; a hit stands if it scores {guard.CONFIRM_THRESHOLD} or more,")
         typer.echo(f"  or if the first model scores it {guard.CONFIRM_OVERRULE} or more")
-        typer.echo("  On 3,500 real Claude Code, Codex and OpenHands tool results, at Lowest: 3 flagged with it;")
-        typer.echo("  it costs catches on malicious repository files (prodnull 55.2%, CodeIPI 82.9%; 81.5% and 94.3% alone)")
+        typer.echo("  On 19,004 tool results from real agent sessions, at Lowest: 56 flagged with it, 220 without;")
+        typer.echo("  it costs catches on malicious repository files (prodnull 62.2%, CodeIPI 88.6%; 81.8% and 94.3% alone)")
         return
     if value not in ("on", "off", "default"):
         typer.echo(f"keepmum guard confirm: {value!r}: use on, off or default", err=True)

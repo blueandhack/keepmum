@@ -136,7 +136,7 @@ struct ChecksSection: View {
         }
     }
 
-    private static let secondOpinionHelp = "A tool result the model flags is reported only if Wolf Defender Small (Patronus Protect, Apache-2.0) also scores it 0.001 or more. The two models flag different things: on 3,500 tool results from real Claude Code, Codex and OpenHands sessions, 53 flagged at Medium became 1. Catches stayed within about two points, except malicious repository files, 46% to 37%. It runs only on hits, so it adds nothing to other tool results. If it fails, the hit is reported. Turning it on is recorded in the audit log as weakening protection."
+    private static let secondOpinionHelp = "A tool result the model flags is reported only if Wolf Defender Small (Patronus Protect, Apache-2.0) also scores it 0.001 or more, or keepmum\u{2019}s model is sure of it. The two models flag different things: on 19,004 tool results from real agent sessions, 220 flagged at Lowest become 56. Most catches stay within about three points, except malicious repository files, 82% to 62%. It runs only on hits, so it adds nothing to other tool results. If it fails, the hit is reported. Turning it on is recorded in the audit log as weakening protection."
 
     private func injectionSetup(_ c: Engine.Checks.Injection, stalled: Bool) -> String {
         if c.outdated == true {
@@ -199,7 +199,7 @@ struct ChecksSection: View {
         }
         let which = current.capitalized + (isDefault ? " (the default)" : "")
         let catches = "On keepmum's test set: catches \(Self.pct(l.caught)) of injections, and flags \(Self.pct(l.ordinary)) of ordinary pages and \(Self.pct(l.security)) of security code and writing."
-        let sessions = l.sessions.map { " On real Claude Code, Codex and Gemini CLI sessions: flags \(Self.pct($0)) of tool results." } ?? ""
+        let sessions = l.sessions.map { " On real agent sessions: flags \(Self.pct($0)) of tool results, before the second opinion." } ?? ""
         let advice = current == "high" ? " More false alarms than Medium, for a few more catches of subtle injections." :
                      current == "lowest" ? " The fewest false alarms; may miss a few subtle injections." : ""
         return "\(which): flags a tool result scoring \(Self.score(threshold)) or more\(short). \(catches)\(sessions)\(advice)"
