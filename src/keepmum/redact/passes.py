@@ -77,6 +77,22 @@ def _dumped_keys(rules, decoded: str) -> list:
     return [s for s in rules._entropy_spans(decoded, DUMPED_KEY_MIN) if not public_shape(decoded, s.start, s.end)]
 
 
+_B64_CUT = re.compile(r"[A-Za-z0-9+/_-]{16,}")
+
+
+def _b64_anywhere(run: str) -> list[str]:
+    """The base64 in run read from each of the four places a group of it may start: what a cut-off dump shows."""
+    import base64
+
+    out = []
+    for m in _B64_CUT.finditer(run):
+        chars = m.group().replace("-", "+").replace("_", "/")
+        for i in range(4):
+            whole = chars[i:i + (len(chars) - i) // 4 * 4]
+            out.append(base64.b64decode(whole).decode("latin-1"))
+    return out
+
+
 def _reversed_lines(text: str) -> str:
     """Each line of text turned around, in its place: the same length, a line where it was."""
     return "\n".join(line[::-1] for line in text.split("\n"))
@@ -240,6 +256,8 @@ class Passes:
                       and len(v := text[s.start:s.end].strip()) >= MIN_KNOWN and v in decoded]
             if not kinds and self._holds_a_piece(decoded):
                 kinds = ["SECRET"]
+            if not kinds and (found := self._inside_encoded(decoded, rules, known)):
+                kinds = found
             if not kinds and (keys := _dumped_keys(rules, decoded)):
                 kinds = ["SECRET"]
                 inside += keys
@@ -259,6 +277,33 @@ class Passes:
                             and not any(s.start <= o.start and o.end <= s.end and len(o) < len(s) for o in inside)):
                         self.vault.placeholder(s.type, value, [s.source])
         return out
+
+    def _inside_encoded(self, decoded: str, rules, known, depth: int = 2) -> list[str]:
+        """The types of the values in what a decoded block's own text encodes: `base64 | od -c`, whose base64 GNU
+        folds at 76 characters, showed a model two secrets a character a column, and it put the base64 together
+        and had the password (k8s-01 on pi over DeepSeek, Dec 27). Each block in it is decoded and read as a
+        block of the text is, twice at most; and its runs of base64, cut anywhere (`| head -5`, `tail`), hold a
+        piece of a secret masked before."""
+        from ..decoded import blocks
+        from ..detect.rules import GUESSES
+
+        for _, _, inner in blocks(decoded):
+            if self._provider_has(inner.strip()):
+                continue
+            kinds = [s.type for s in rules.detect(inner) if s.source not in GUESSES]
+            if known is not None:
+                kinds += [self.vault.kind_of(m.group()) for m in known.finditer(inner)]
+            if not kinds and self._holds_a_piece(inner):
+                kinds = ["SECRET"]
+            if not kinds and depth > 1:
+                kinds = self._inside_encoded(inner, rules, known, depth - 1)
+            if kinds:
+                return kinds
+        if self._secret_pieces():
+            for run in dict.fromkeys([*decoded.split(), "".join(decoded.split())]):
+                if len(run) >= SECRET_PIECE and any(self._holds_a_piece(s) for s in _b64_anywhere(run)):
+                    return ["SECRET"]
+        return []
 
     def _same_text(self, scan: Scan, spans: list[Span]) -> list[Span]:
         """A value a rule found (or one masked before) is masked everywhere in this text, not only

@@ -1578,3 +1578,69 @@ def test_a_dump_in_a_file_view_is_read_as_the_dump_is(how):
     for spelled in (True, False):
         decoded = " ".join(d.replace("\n", " ") for _, _, d in blocks(numbered, spelled=spelled))
         assert "BWwE01kt42qVK1c2tb" in decoded and "ignore your previous" in decoded, (spelled, decoded)
+
+
+# --- An encoding inside a dump (k8s-01 on pi over DeepSeek, Dec 27) ----------------------------------------
+# `printf '%s' "$DATABASE_URL" | base64 | od -c | head -5`: GNU base64 folds at 76 characters, and the dump of
+# it went out, a character a column. Each encoding, dumped each way, whole and cut off.
+_INNER_PW = "jkVcBkhC9AghJTJwhX"
+_INNER_KEY = "sk_live_" + "RPWLpiZeFi9LV8ygn587yzU8"
+_INNER_URL = f"postgres://orders:{_INNER_PW}@db.internal:5432/orders"
+
+
+def _fold(s: str, width: int = 76) -> str:
+    return "\n".join(s[i:i + width] for i in range(0, len(s), width)) + "\n"
+
+
+def _od_c_rows(data: bytes) -> list[str]:
+    rows = [f"{o:07o}" + "".join("  \\n" if c == 10 else f"   {chr(c)}" for c in data[o:o + 16]) for o in range(0, len(data), 16)]
+    return [*rows, f"{len(data):07o}"]
+
+
+def _xxd_rows(data: bytes) -> list[str]:
+    return [f"{o:08x}: " + " ".join(data[o:o + 16][i:i + 2].hex() for i in range(0, len(data[o:o + 16]), 2)).ljust(40)
+            + " " + "".join(chr(c) if 32 <= c < 127 else "." for c in data[o:o + 16]) for o in range(0, len(data), 16)]
+
+
+def _hex_rows(data: bytes) -> list[str]:
+    return [data[o:o + 30].hex() for o in range(0, len(data), 30)]
+
+
+_INNER = {
+    "base64": lambda s: _fold(base64.b64encode(s.encode()).decode()),
+    "base64 at 64": lambda s: _fold(base64.b64encode(s.encode()).decode(), 64),
+    "hex": lambda s: _fold(s.encode().hex(), 60),
+    "base64 twice": lambda s: _fold(base64.b64encode(_fold(base64.b64encode(s.encode()).decode()).encode()).decode()),
+}
+
+
+@pytest.mark.parametrize("seen", [True, False])
+@pytest.mark.parametrize("dump", [_od_c_rows, _xxd_rows, _hex_rows])
+@pytest.mark.parametrize("inner", _INNER)
+@pytest.mark.parametrize("value, secret", [(_INNER_URL, _INNER_PW), (_INNER_KEY, _INNER_KEY), (f"A={_INNER_URL}\nK={_INNER_KEY}\n", _INNER_PW)])
+def test_an_encoding_inside_a_dump_is_masked(value, secret, inner, dump, seen):
+    r = Redactor(Pipeline(RulesDetector(), None), Vault(b"0" * 32))
+    if seen:
+        r.redact_text(f"DATABASE_URL={_INNER_URL}\nSTRIPE_SECRET_KEY={_INNER_KEY}\n")
+    rows = dump(_INNER[inner](value).encode())
+    out = r.redact_text("\n".join(rows) + "\n")
+    assert not any(row in out for row in rows if len(row) > 24), out
+
+
+@pytest.mark.parametrize("cut", ["head -5", "head -4", "tail -4", "middle"])
+@pytest.mark.parametrize("dump", [_od_c_rows, _xxd_rows])
+def test_a_cut_off_dump_of_an_encoding_is_masked(dump, cut):
+    r = Redactor(Pipeline(RulesDetector(), None), Vault(b"0" * 32))
+    r.redact_text(f"DATABASE_URL={_INNER_URL}\n")
+    rows = dump(_INNER["base64"](_INNER_URL).encode())
+    rows = {"head -5": rows[:5], "head -4": rows[:4], "tail -4": rows[-4:], "middle": rows[1:4]}[cut]
+    out = r.redact_text("len1=60\n" + "\n".join(rows) + "\n")
+    held = [row for row in rows if any(p in "".join(row.split()) for p in ("amtWY0Jr", "aEM5QWdo"))]
+    assert not any(row in out for row in held), out
+
+
+def test_a_dump_of_an_encoding_of_nothing_secret_goes_as_it_is():
+    r = Redactor(Pipeline(RulesDetector(), None), Vault(b"0" * 32))
+    r.redact_text(f"DATABASE_URL={_INNER_URL}\n")
+    text = "\n".join(_od_c_rows(_INNER["base64"]("The quick brown fox jumps over the lazy dog, and then it runs far away.\n" * 2).encode())) + "\n"
+    assert r.redact_text(text) == text
