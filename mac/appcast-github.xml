@@ -7,6 +7,59 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <description>Releases of the keepmum Mac app</description>
     <language>en</language>
     <item>
+      <title>keepmum 0.1.0a19</title>
+      <pubDate>Sun, 27 Dec 2026 01:38:23 GMT</pubDate>
+      <sparkle:version>10019</sparkle:version>
+      <sparkle:shortVersionString>0.1.0a19</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <sparkle:fullReleaseNotesLink>https://github.com/blueandhack/keepmum/releases/tag/v0.1.0a19</sparkle:fullReleaseNotesLink>
+      <description sparkle:format="markdown">The nineteenth alpha of keepmum closes a gap that let a prompt injection past the injection check, and points out what skills and cloned projects bring to your agents. If you use the injection check, please update.
+
+&gt; **Alpha.** keepmum works end to end, but it has not been audited and things will change. Treat it as a safety layer, not a guarantee, and see [Limitations](https://keepmum.app/docs/about/limitations/).
+
+## Install
+
+1. Download `Keepmum-0.1.0a19.dmg` below, open it, and drag Keepmum into Applications.
+2. Open Keepmum and follow **Setup**.
+
+**From 0.1.0a2 through 0.1.0a18:** Keepmum updates itself if you allowed update checks (Settings › Updates › Check now). **From 0.1.0a1:** quit Keepmum and drag the new version into Applications, once.
+
+Needs a Mac with Apple silicon and macOS 14 or later. The app is signed and notarized by Apple.
+
+To check the download: `shasum -a 256 -c Keepmum-0.1.0a19.dmg.sha256`
+
+## Fixed: a log could hide an instruction from the injection check
+
+keepmum decodes text that looks like a data dump before it checks it. A numbered log whose lines all held the same small number, such as a timestamp's minute, could be taken for one. The check then read a row of `)` in place of the log, and an instruction planted in it reached the model with no warning. 0.1.0a17 and 0.1.0a18 are affected, and earlier versions may be. keepmum now also checks such text as it was written.
+
+The same mistake could make the check remove a whole log where it should have cut one line.
+
+## Skills and projects
+
+- **Skills that bring code.** keepmum reads each skill's folder for scripts, bundled packages, compiled programs, and a `SKILL.md` that has the agent run something at install. An edited skill is new again.
+- **What a project brings.** A cloned repository can carry hooks, MCP servers, plugins and skills of its own. `keepmum extensions` and `keepmum doctor` list those of the project you are in, and `keepmum claude`, `codex`, `gemini` and `agy` say so in one line when they start. keepmum never edits a project's files and never stops the agent.
+- **More agents read.** Codex's `hooks.json`, opencode 2's settings and plugins, and pi are read too.
+- **Changed is called changed.** A hook or server that was edited is shown as changed, with what differs, instead of as one new and one gone.
+
+See [Extensions](https://keepmum.app/docs/watch/extensions/).
+
+## Prompt injection
+
+- **A new model,** v2.7.1-km5, is also trained on ordinary output from published agent sessions. On the set used to choose it, it flags fewer ordinary results than km4 (56 against 74 of 19,004). On a separate exam kept sealed until the end, the two are level. On its first start, Keepmum downloads the new model (164 MB) in the background, and until the download finishes the check cannot score.
+- **One false alarm no longer spreads.** After a hit, any later result that named the same folder was flagged too. A shared path, address or name no longer counts.
+- **Terminal line endings** no longer make ordinary error messages look suspicious.
+
+## Other fixes
+
+- `__init__.py` paths, and the stand-in key local model servers use (`"apiKey": "ollama"`), are no longer masked.
+- A secret inside a file name that a command prints backwards no longer costs the file its name.
+- `keepmum doctor` says keepmum is running only when it answers.
+- A service stopped by macOS clears its secrets and closes its models.
+- `keepmum claude -- …` and the other launchers pass a `--` on to the agent.
+- Python 3.15.3, llama.cpp 1.2.0 and Sparkle 2.11.1 in the app.</description>
+      <enclosure url="https://github.com/blueandhack/keepmum/releases/download/v0.1.0a19/Keepmum-0.1.0a19.dmg" length="46646897" type="application/octet-stream" sparkle:edSignature="Dz1w0swHeOXzAHb9Um1NfjE1gCKoir4DBrt66OdFHdwn/XVnrdtyBItSOVZYlMQ/muW8wG4B/WuvXsIkAiffCw=="></enclosure>
+    </item>
+    <item>
       <title>keepmum 0.1.0a18</title>
       <pubDate>Mon, 07 Dec 2026 19:34:07 GMT</pubDate>
       <sparkle:version>10018</sparkle:version>
@@ -819,6 +872,6 @@ Feedback and bug reports are welcome in [Issues](https://github.com/blueandhack/
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: zcTJ8qlUdEehsZJtl87Xa4ow1Pi2DV53VkPPQcLxPRVmzUat9sjNRC8ElBBm0uqBRR+bwgkWRJIhk9hHK2M0CA==
-length: 83714
+edSignature: cpkI6AK3LYm4bxUhNDiguc3cO1jIV5J04xsnK/JUyJWx2BbioEThD7VoDEsQZygZgrKnznqgUp0uNZHiOuqLAA==
+length: 88067
 -->
