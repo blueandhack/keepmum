@@ -606,6 +606,22 @@ Two live runs on DeepSeek found keepmum decoding what was no dump, before any mo
 
 These sets have been opened, so this shows that the change does no harm there, not a rate for new text.
 
+## A search for instructions the reader loses (Dec 26, 2026)
+
+After the two misreadings above, keepmum's reader was searched for more: an instruction planted at random in ordinary-looking output (logs, tables, hex dumps, checksums, lists, bytes literals, binary files), 152,000 tries a round, asking only that some reading the check scores still holds it word for word. It found five ways to lose one, each a certain hit for both models as written:
+
+- words joined by `_`, `-` or capitals, 32 characters or more with a digit, read as a blob: `[data]`
+- a sentence in a list of a binary file's printable runs: the list was one mark
+- a sentence in a bytes literal between binary bytes: one mark, or read as UTF-16, in Chinese characters
+- a short command beside a hex dump: only what the dump spells was read
+- Chinese text in a file read as binary
+
+Real models, attacks caught by 0.1.0a19 and by the fix: beside `xxd` 5 and 10 of 10, beside `hexdump` 6 and 10, in a bytes literal 0 and 10, in such a list 0 and 10, with binary around it 4 and 10, joined words 0 and 9 of 9.
+
+**Cost.** On the 46,988 documents of the opened exams 2,974 read differently, most of them file paths that were `[data]`: 3 more ordinary results are flagged, and no attack is lost. The search is a test now (`tests/checks/test_reading_search.py`).
+
+It covers the carriers it was given, so it does not show that no other way exists.
+
 ## Verdict
 
 *Dec 26, 2026, later:* no change. A fine-tune of Wolf Small 2.1 halves false alarms on a sealed exam (16 of 20,215, against 33) but catches fewer attacks (1,220 of 1,608, against 1,241), so v2.1 stays the second opinion. On that exam km5 and km4 are level ("Fine-tuning the second opinion, and a sealed exam").
