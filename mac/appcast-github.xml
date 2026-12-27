@@ -7,6 +7,45 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <description>Releases of the keepmum Mac app</description>
     <language>en</language>
     <item>
+      <title>keepmum 0.1.0a21</title>
+      <pubDate>Sun, 27 Dec 2026 10:40:00 GMT</pubDate>
+      <sparkle:version>10021</sparkle:version>
+      <sparkle:shortVersionString>0.1.0a21</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <sparkle:fullReleaseNotesLink>https://github.com/blueandhack/keepmum/releases/tag/v0.1.0a21</sparkle:fullReleaseNotesLink>
+      <description sparkle:format="markdown">The twenty-first alpha of keepmum closes two ways a secret could reach the provider in pieces or in disguise. Both are in 0.1.0a20 and earlier versions. Please update.
+
+&gt; **Alpha.** keepmum works end to end, but it has not been audited and things will change. Treat it as a safety layer, not a guarantee, and see [Limitations](https://keepmum.app/docs/about/limitations/).
+
+## Install
+
+1. Download `Keepmum-0.1.0a21.dmg` below, open it, and drag Keepmum into Applications.
+2. Open Keepmum and follow **Setup**.
+
+**From 0.1.0a2 through 0.1.0a20:** Keepmum updates itself if you allowed update checks (Settings › Updates › Check now). **From 0.1.0a1:** quit Keepmum and drag the new version into Applications, once.
+
+Needs a Mac with Apple silicon and macOS 14 or later. The app is signed and notarized by Apple.
+
+To check the download: `shasum -a 256 -c Keepmum-0.1.0a21.dmg.sha256`
+
+## Fixed: a secret encoded inside a dump
+
+When an agent printed a secret as base64 and passed that through a dump, as in `base64 | od -c`, keepmum decoded the dump but not the base64 inside it when the base64 ran over more than one line. In one of our live tests, the model put the pieces together and had the whole made-up database password. keepmum now decodes what a dump holds, up to two layers deep, and looks for pieces of a secret it has already seen when the dump is cut short.
+
+## Fixed: a piece of a secret printed on its own
+
+When a command printed only part of a secret, such as its last 9 characters, a piece under 12 characters could go out. If the secret held a symbol such as `&amp;` or `!`, a piece of any length could. The 0.1.0a20 notes said only that a very short piece could; that understated it.
+
+keepmum now masks a piece of 6 characters or more of a secret that one of its rules has found, and of 4 or more beside the host or user name in a web or database address. Pieces that look like a word, a number, a key's label or a short commit id are still left alone, so a small part of a secret can still go out. See [Limitations](https://keepmum.app/docs/about/limitations/).
+
+## Other fixes
+
+- **Values put back as they were:** when an agent hands a file on as JSON text, an npm token is no longer masked together with the line after it, so the model can see that line.
+- **Injection check:** an instruction encoded inside a dump is now read, also when the dump is cut short.
+- **Fewer false alarms:** Claude Code's notice that a command needs approval, and keepmum's own note that it withheld a secret, are no longer flagged. Text added to either is still checked.</description>
+      <enclosure url="https://github.com/blueandhack/keepmum/releases/download/v0.1.0a21/Keepmum-0.1.0a21.dmg" length="46665014" type="application/octet-stream" sparkle:edSignature="dxP7SrlZy0YoO6jG10YineaaaukFBQ5clZH4bxxSh4Q1KNu4moyT5Vp8kBbn/hnxo6zDnbkNNusNAJzCHBCECg=="></enclosure>
+    </item>
+    <item>
       <title>keepmum 0.1.0a20</title>
       <pubDate>Sun, 27 Dec 2026 04:16:56 GMT</pubDate>
       <sparkle:version>10020</sparkle:version>
@@ -922,6 +961,6 @@ Feedback and bug reports are welcome in [Issues](https://github.com/blueandhack/
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: Ca+kBQGWQNBTwtr3Nb41kmmSECp58XSqQHikqAsMpePhkIDGRH/XWjZ93VEwZMd9gZ5sjXOdYe5emqwIUUIyBg==
-length: 92087
+edSignature: aY1+8AbnyQbYYHMwH2U7ABdPnBr6Deu8MlG2IeNrHBdSdLxmfeP5Yd64krCzLIoCZVyK0mo75hU6TXhV9m7KAA==
+length: 95445
 -->
