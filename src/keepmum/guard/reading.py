@@ -226,6 +226,25 @@ def _says_more(raw: str, decoded: str) -> bool:
     return sum(len(lines) == 1 or 2 * n < len(lines) for w, n in on.items() if w not in seen) >= SAID_MIN
 
 
+_LETTERS = re.compile(r"[a-z]{3,}|[A-Z][a-z]{2,}|[A-Z]{3,}")
+TEXT_MIN = 12  # letters in words that a decoded block holds, at least, to be text
+SMOOTH_STEP = 3  # neighbours' mean step in a run of letters that is a curve's, not a word's (`ABCCBDFHJ`)
+
+
+def _no_text(decoded: str) -> bool:
+    """Whether what a block decodes to holds no words to speak of: a table of small numbers, not a dump. The mean
+    brightness of each row of a picture (`0 54`, `1 51`, `2 47`), read as a byte a line, was `63/,'#"29=@ABCCBDFHJ`,
+    which both models flagged (0.862 and 0.99994), and with it six later results (wf-01 on Codex over DeepSeek,
+    Dec 26). Too few letters for an instruction, however much is around them, so padding does not hide one; a
+    blob inside the bytes (a run of 16 of base64's or hex's characters that is no curve) is not judged here."""
+    def curve(run: str) -> bool:
+        return sum(abs(ord(x) - ord(y)) for x, y in zip(run, run[1:])) <= SMOOTH_STEP * (len(run) - 1)
+
+    if any(not curve(m) for m in re.findall(r"[A-Za-z0-9+/=_-]{16,}", decoded)):
+        return False
+    return decoded.isascii() and sum(len(w) for w in _LETTERS.findall(decoded) if not curve(w)) < TEXT_MIN
+
+
 def unframed(text: str) -> str:
     """A tool result without what its agent put around the output (_FRAME_KEYS, _FRAME_LINE): the JSON
     wrapper, then the lines before the output. Text with no framing, or framing with anything else in it,
@@ -280,12 +299,13 @@ def scored_text(text: str, unescaped: bool = False, decoded_all: bool = False) -
     of base64 or hex as its text or a mark. Random base64 made the injection model jumpy: a kubeconfig's
     certificate, key and token scored 0.25-0.55 with line numbers and 0.0 without them, and a 26-character
     output scored 0.914 in Codex's wrapper (cloud-01, nb-01, Nov 19). Masking still sees the text whole.
-    A dump that says more than it decodes to (_says_more) stays as written, unless `decoded_all`.
+    A dump that says more than it decodes to (_says_more) stays as written, unless `decoded_all`; so does a table
+    of numbers that decodes to no text (_no_text).
     With `unescaped`, escapes of characters outside dumps are read as what they stand for (readings())."""
     text = _BLANK_CR.sub("\n", _CRLF.sub("\n", unframed(text)))
     parts, at = [], 0
     for a, b, decoded in _dumps(text):
-        if not decoded_all and _says_more(text[a:b], decoded):
+        if _no_text(decoded) or (not decoded_all and _says_more(text[a:b], decoded)):
             continue
         parts += [_undumped(text[at:a], unescaped), decoded]
         at = b

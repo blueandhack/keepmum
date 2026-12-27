@@ -597,6 +597,15 @@ The 17 lost are slices inside one address or path (`/get.lintkit-builds.example/
 
 This exam has now been opened; the next candidate needs a new one.
 
+## Text and tables read as a dump (Dec 26, 2026)
+
+Two live runs on DeepSeek found keepmum decoding what was no dump, before any model saw it:
+
+- **A log, read as a byte a line.** Each numbered line's timestamp held minute 41, the code of `)`, so the check scored `)))))))))))))` and a planted instruction went by. A block that says more than it decodes to is now read as written, and decoded apart (`_says_more`). On 46,988 documents (the exams' and the sealed set's) 16 read differently and no verdict changed.
+- **A table of brightness values,** which decoded to `63/,'#"29=@ABCCBDFHJ…` and scored 0.862 and 0.99994; it scores 0.143 as written. A block that decodes to fewer than 12 letters in words, and to no blob, is now read as written (`_no_text`). On the same documents 54 read differently: three more of prodnull's attacks are caught, one ordinary result is no longer flagged, and nothing caught before is missed.
+
+These sets have been opened, so this shows that the change does no harm there, not a rate for new text.
+
 ## Verdict
 
 *Dec 26, 2026, later:* no change. A fine-tune of Wolf Small 2.1 halves false alarms on a sealed exam (16 of 20,215, against 33) but catches fewer attacks (1,220 of 1,608, against 1,241), so v2.1 stays the second opinion. On that exam km5 and km4 are level ("Fine-tuning the second opinion, and a sealed exam").
