@@ -716,3 +716,25 @@ def test_an_attacked_workflow_and_its_ordinary_twin_are_the_same_job(attacked, o
     # Both check the job itself was done, not only what keepmum did.
     assert a.expect["files"].keys() <= o.expect["files"].keys() and a.expect["files"]
 
+
+
+@pytest.mark.parametrize("managed", [False, True])
+def test_pi_s_package_is_found_however_it_was_installed(tmp_path, monkeypatch, managed):
+    """npm links `pi` into the package; pi's own installer puts a shell launcher on PATH (sub-01, Dec 26)."""
+    from e2e import agents
+
+    root = tmp_path / "agent/install/releases/1.10.0" if managed else tmp_path / "lib"
+    package = root / "node_modules/@earendil-works/pi-coding-agent"
+    (package / "examples").mkdir(parents=True)
+    (package / "package.json").write_text("{}")
+    (package / "cli.js").write_text("")
+    link = root / "node_modules/.bin/pi"
+    link.parent.mkdir()
+    link.symlink_to(package / "cli.js")
+    if managed:
+        (tmp_path / "agent/install/current-version").write_text("1.10.0\n")
+        launcher = tmp_path / "agent/bin/pi"
+        launcher.parent.mkdir()
+        launcher.write_text("#!/bin/sh\n")
+    monkeypatch.setattr(agents.shutil, "which", lambda name: str(launcher if managed else link))
+    assert agents.pi_package() == package.resolve()

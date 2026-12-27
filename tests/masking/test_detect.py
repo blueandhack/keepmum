@@ -36,6 +36,13 @@ def test_connection_string_marks_only_the_password(rules):
     "api_key = os.environ[\"OPENAI_API_KEY\"]",
     "STRIPE_SECRET_KEY=${STRIPE_SECRET_KEY}",
     "DB_PASSWORD=changeme",
+    # The stand-in a local model server's docs give for a key it does not check (wf-01 on pi, Dec 26).
+    '"apiKey": "ollama",',
+    'OPENAI_API_KEY=ollama',
+    'api_key="EMPTY"',
+    'api_key: lm-studio',
+    'api_key="sk-no-key-required"',
+    'apiKey: "not-needed"',
     "SLACK_BOT_TOKEN=xoxb-your-token",
     "password: string;",
     "MAX_TOKENS = 4096",
@@ -2607,3 +2614,9 @@ def test_a_base64_value_is_judged_as_the_text_it_encodes(rules, plain, masked):
     text = f"apiVersion: v1\nkind: Secret\ntype: Opaque\ndata:\n  APP_VALUE: {_b64(plain)}\n"
     got = values(text, rules.detect(text))
     assert (_b64(plain) in got) is masked, got
+
+
+@pytest.mark.parametrize("value", ["ollama-7Kq2", "ollama4Lt9x", "lm-studio#88", "Empty4Nest"])
+def test_a_key_that_only_starts_as_a_local_server_s_stand_in_is_masked(rules, value):
+    text = f'"password": "{value}"'
+    assert value in values(text, rules.detect(text))

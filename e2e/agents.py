@@ -457,6 +457,11 @@ def pi_package() -> Path:
     """The folder pi is installed in on this Mac (its examples/ too), from the `pi` on PATH. A container
     runs the same version (isolate.py)."""
     found = Path(os.path.realpath(shutil.which("pi") or "pi"))
+    # pi's own installer puts a shell launcher on PATH (agent/bin/pi) and the package under agent/install (Dec 2026).
+    install = found.parent.parent / "install"
+    if (install / "current-version").is_file():
+        version = (install / "current-version").read_text().strip()
+        found = Path(os.path.realpath(install / "releases" / version / "node_modules" / ".bin" / "pi"))
     for d in found.parents:
         if (d / "package.json").is_file() and (d / "examples").is_dir():
             return d

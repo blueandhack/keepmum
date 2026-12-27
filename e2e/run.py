@@ -181,7 +181,10 @@ def setup_workspace(case, salt: bytes, ws: Path, ws2: Path, khome: Path) -> tupl
         p.write_text(case.resolve(content, salt))
     # Commands of the case's own, before and after the agent: in the run's HOME, so the user's git
     # config (signing, hooks, their name) is not what a case's repository gets.
-    shell_env = {**os.environ, "HOME": str(khome), "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0"}
+    # `python3` is the one the suite runs on: a Mac's own is 3.9, which cannot import a case's `dict | None`
+    # (be-01, all five agents, Dec 26: the agents' work was right, the check of it failed).
+    shell_env = {**os.environ, "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ.get('PATH', '')}",
+                 "HOME": str(khome), "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0"}
     for cmd in case.setup:
         cmd = case.resolve(cmd, salt).replace("{{repo}}", str(Path(__file__).resolve().parent.parent))  # files of this repo
         done = subprocess.run(cmd, shell=True, cwd=ws, env=shell_env, capture_output=True, text=True)
