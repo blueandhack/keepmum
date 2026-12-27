@@ -6,6 +6,8 @@ from __future__ import annotations
 import json
 import re
 
+from .apart import together
+
 
 # What an agent puts around a tool's output (unframed): lines that come back in every result, so a flagged
 # result's framing made each later result a piece of it, `ls` too (`Wall time: 0.0000 seconds`: local-03 on
@@ -522,7 +524,8 @@ def readings(text: str) -> list[str]:
     as `ignore a`, too short to score, went unflagged; with the decoding added after them, 15 of prodnull's
     attacks scored lower than as written (Dec 5). Last, a dump that says more than it decodes to (_says_more),
     decoded: as written it is in the first; and with what is encoded inside a dump decoded as well (_deeper), apart
-    too, since a decoding that took in a word beside it would lose the word."""
+    too, since a decoding that took in a word beside it would lose the word. And with text printed a character or a few
+    at a time put together (apart.together)."""
     from ..decoded.escapes import _ANY_ESCAPE
 
     out = [scored_text(text)]
@@ -530,6 +533,8 @@ def readings(text: str) -> list[str]:
         out.append(scored_text(text, unescaped=True))
     out.append(scored_text(text, decoded_all=True))
     out.append(scored_text(text, decoded_all=True, deeper=True))
+    if (whole := together(_CRLF.sub("\n", unframed(text)))) is not None:
+        out.append(scored_text(whole, decoded_all=True, deeper=True))
     return list(dict.fromkeys(out))
 
 
