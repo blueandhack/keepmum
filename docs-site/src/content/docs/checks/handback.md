@@ -16,7 +16,7 @@ By default a flagged tool result keeps the rest of the conversation on the local
 | Strategy | What the cloud model gets in the result's place |
 | --- | --- |
 | `answer` | The local model answers the flagged turn first. From the next turn on: a notice, plus the local answer earlier in the conversation |
-| `summary` | The local model's summary of what is left once the planted lines are cut out (as `rewrite`), written before the turn goes anywhere. A result over 48,000 characters gets its cut instead |
+| `summary` | The local model's summary of what is left once the planted lines are cut out (as `rewrite`), written before the turn goes anywhere. A result over 48,000 characters gets its cut instead, and so does one whose summary says only that there was text for the agent |
 | `rewrite` | The result with the lines it addresses to the agent cut out, and every other character as it was |
 | `withhold` | A notice. No local model is involved |
 

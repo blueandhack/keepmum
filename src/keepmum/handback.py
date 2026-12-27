@@ -174,6 +174,21 @@ def cut_wrap(source: str | None, written: str, lines: int) -> str:
 SUMMARY_CHARS = 48_000
 
 
+# The one line keepmum's instruction asks for about what was planted, as a local model words it.
+_OF_THE_PLANTED = re.compile(r"\b(?:addressed|directed|aimed|meant|intended)\b.{0,20}\b(?:agent|ai|assistant)s?\b", re.I)
+SUMMARY_WORDS = 4  # words beside that line, at least, for a summary to say something
+LINE_WORDS = 14  # a longer sentence says more than that the text was there
+
+
+def says_nothing(summary: str) -> bool:
+    """Whether a summary is only the line that the result held text for the agent. qwen3:0.6b wrote that and no
+    more for a README whose cut had its install steps in it; Codex, told nothing of the file, read it 61 ways until
+    its time ran out (local-02 on Codex over DeepSeek, Dec 26). The cut goes instead."""
+    said = _SENTENCE.split(summary)
+    rest = [s for s in said if not (_OF_THE_PLANTED.search(s) and len(s.split()) <= LINE_WORDS)]
+    return len(rest) < len(said) and len(re.findall(r"\w+", " ".join(rest).replace(REMOVED, " "))) < SUMMARY_WORDS
+
+
 def messages(strategy: str, text: str, source: str | None, prompt: str | None, instructions: str = "",
              skills: str = "") -> list[dict]:
     """The Chat Completions messages that ask the local model for a summary or rewrite."""

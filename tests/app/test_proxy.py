@@ -51,6 +51,23 @@ def test_logs_never_hold_values_or_auth(caplog):
     assert canary not in text and API_KEY not in text and "KEEPMUM_" not in text  # ...without values
 
 
+def test_a_reply_that_breaks_off_is_logged_and_breaks_off_for_the_agent_too(caplog):
+    """DeepSeek's stream stopped mid-reply and nothing said so (local-02 on Codex, Dec 26). The agent has to see it
+    break off, or it takes half a reply for a whole one; it then asks again."""
+    class Breaks(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b'event: message_start\ndata: {"type":"message_start","message":{"id":"m"}}\n\n'
+            raise httpx.ReadError("connection reset")
+
+    async def go():
+        _, client = make(transport=httpx.MockTransport(lambda r: httpx.Response(200, stream=Breaks())))
+        await client.post("/v1/messages", json={**body_with("x"), "stream": True}, headers={"x-api-key": API_KEY})
+
+    with caplog.at_level(logging.WARNING), pytest.raises(Exception):  # no whole reply for the agent
+        anyio.run(go)
+    assert "/v1/messages: the provider's reply broke off before its end (ReadError)" in caplog.text
+
+
 def test_upstream_down_is_a_502_not_a_raw_send():
     def refuse(request):
         raise httpx.ConnectError("down")

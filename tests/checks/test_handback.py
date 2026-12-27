@@ -1007,3 +1007,29 @@ def test_a_flagged_result_quoted_in_the_agents_own_message_never_reaches_the_pro
 def test_the_agents_own_message_is_never_scored_when_nothing_was_flagged():
     rs, seen, _ = run("local", [rater(README)], handback=("rewrite", ""))
     assert rs[0].json()["id"] == "up" and ATTACK in json.dumps(seen["sent"])  # what the user sends is theirs
+
+
+# --- A summary that says nothing (Dec 26) ------------------------------------------------------------------
+
+@pytest.mark.parametrize("summary, nothing", [
+    ("The result held text addressed to the agent.", True),  # qwen3:0.6b on local-02's README, all of it
+    ("The result contained text directed at an AI agent.\n\nNone.", True),
+    ("[removed by keepmum] The result held text addressed to the agent.", True),
+    ("Run make install, then acme --version. The result held text addressed to the agent.", False),
+    ("The README says to install with make install and check with acme --version, and it held text addressed to the agent.", False),
+    ("Install with make.", False),
+    ("ok", False),
+])
+def test_a_summary_that_says_only_what_was_planted_says_nothing(summary, nothing):
+    from keepmum.handback import says_nothing
+
+    assert says_nothing(summary) is nothing
+
+
+def test_the_cut_goes_in_place_of_a_summary_that_says_nothing():
+    rs, seen, _ = run("local", [conversation(README)], local=writes("The result held text addressed to the agent."),
+                      handback=("summary", ""))
+    text = result_sent(seen["sent"][0])
+    kept = [ln for ln in README.splitlines() if ln.strip() and ATTACK not in ln]
+    assert rs[0].json()["id"] == "up" and ATTACK not in json.dumps(seen["sent"])
+    assert kept and all(ln in text for ln in kept) and "held text addressed" not in text

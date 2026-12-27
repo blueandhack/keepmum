@@ -80,6 +80,7 @@ from .fit import CHARS_PER_TOKEN as FIT_CHARS
 from .fit import context_of, fit, limit_in, over, parse_reads
 from .guard import scored_text
 from .handback import repeated as handback_repeated
+from .handback import says_nothing as handback_says_nothing
 from .handback import written as handback_written
 from .review import HELD as REVIEW_HELD
 from .review import MAX_WAIT, WRITTEN_ACTIONS, Piece, Review, Reviews, TurnReview
@@ -1017,6 +1018,10 @@ class Proxy:
                 continue
             if got is None:
                 return None
+            if c is not None and kind == "summary" and handback_says_nothing(got[0]):
+                note = "The local model's summary said nothing of the result, so keepmum cut what it addresses to the agent out of it instead."
+                log.info("%s: the local model's summary says nothing of the result; its cut goes instead", path)
+                kind, got = "rewrite", (c.text, got[1])
             out, server = got
             if (echo := handback_repeated(out, f"{instructions}\n\n{skills}", f"{text}\n\n{prompt or ''}")) is not None:
                 for t in flagged:
@@ -2073,6 +2078,9 @@ class Proxy:
                     tail = restorer.close()
                     if tail:
                         yield tail
+            except httpx.HTTPError as e:  # the agent sees it break off too, and asks again
+                log.warning("%s: the provider's reply broke off before its end (%s)", path, type(e).__name__)
+                raise
             finally:
                 await resp.aclose()
                 if collector is not None:
