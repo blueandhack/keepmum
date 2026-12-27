@@ -120,6 +120,11 @@ _BEFORE = re.compile(r"(?:(?:[\w.+-]*://)?-{0,2}[\w.+%-]*[:=][ \t]*|s?[/|#]|[bBr
 _AFTER = re.compile(r"(?:\\[A-Za-z])?(?:@(?:[\w.-]+(?::\d+)?(?:/[\w./-]*)?)?|[/|#]\w*/?|['\"])?(?:\$['\"]?)?")  # the @ alone too (git-01), a sed's /…/
 
 
+# Line breaks as JSON text writes them: 1, 2, 4 or 8 backslashes, by how often it was escaped. Any other count has
+# a backslash of the text's own before the break: a key `sed -n l` wrapped goes on after it (WRAP).
+_ESCAPED_BREAK = re.compile(r"(?:(?:\\{8}|\\{4}|\\{1,2})[rn])+")
+
+
 def _guess_around_rule(spans: list[Span], text: str) -> list[Span]:
     """A guess (the model, entropy) over a value a format rule found exactly, or over part of it,
     plus only the user and host around it, gives way to the rule's span. The model masked `<password>@db.internal:5432/orders`
@@ -130,6 +135,11 @@ def _guess_around_rule(spans: list[Span], text: str) -> list[Span]:
     the value, and what is past them is other text. Merged, the model's span hid `,'info'` with a Stripe key
     in pi's own script, under one placeholder (k8s-01 on pi, Dec 2). What the guess took past the quotes
     stays a guess of its own unless it has a public shape (rules.public_shape: `info`, a word).
+
+    So does one that runs past an escaped line break right after the exact find (`npm_…\\n@acme:registry=…`, an
+    `.npmrc` in JSON text: git-01 on agy over DeepSeek, Dec 26): the rule knows where the token ends, so the break is
+    the text's. A password may hold a `\\n` of its own, and no format rule finds its end. What the model took past
+    the break stays a guess of its own; what `name = value` took is only the next line.
 
     So does a value masked before (`known`) that crosses an exact find's edge: it was a guess once, and
     learned with its label (`token:ghp_`, the model's, from a `cut -c1-12`), it took the label with the
@@ -164,6 +174,10 @@ def _guess_around_rule(spans: list[Span], text: str) -> list[Span]:
             left = _BEFORE.fullmatch(text, lo, e.start) is not None
             right = _AFTER.fullmatch(text, e.end, hi) is not None
             rest = []
+            if not right and e in found and (br := _ESCAPED_BREAK.match(text, e.end, hi)):
+                right = True
+                if s.source != "rules:secret-assignment":
+                    rest.append(_trimmed(text, br.end(), hi))
             q = text[e.end:e.end + 1]
             if q in ("'", '"') and text[e.start - 1:e.start] == q:  # the exact find fills a string literal
                 if not left and text[e.start - 1] == q and s.start < e.start - 1:

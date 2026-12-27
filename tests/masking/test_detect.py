@@ -2620,3 +2620,53 @@ def test_a_base64_value_is_judged_as_the_text_it_encodes(rules, plain, masked):
 def test_a_key_that_only_starts_as_a_local_server_s_stand_in_is_masked(rules, value):
     text = f'"password": "{value}"'
     assert value in values(text, rules.detect(text))
+
+
+# --- A value and the next line, in JSON text (git-01 on agy over DeepSeek, Dec 26) -----------------------
+
+_NPM = "npm_" + "aB3dE5fG7hJ9kL1mN2pQ4rS6tU8vW0xY2zA4"
+_NEXT_LINES = ["@acme:registry=https://npm.pkg.github.com", "export REGION=eu", "always-auth=true", "[section]", "# note",
+               "//npm.pkg.github.com/:always-auth=true"]
+
+
+def _json_text(text: str, depth: int) -> str:
+    import json
+
+    for _ in range(depth):
+        text = json.dumps({"output": text})
+    return text
+
+
+@pytest.mark.parametrize("depth", [0, 1, 2])
+@pytest.mark.parametrize("br", ["\n", "\r\n", "\n\n"])
+@pytest.mark.parametrize("next_line", [*_NEXT_LINES, "Then run the build", "fi", "é la fin"])
+def test_a_token_of_a_known_format_never_takes_the_next_line(next_line, br, depth):
+    text = _json_text(f"//registry.npmjs.org/:_authToken={_NPM}{br}{next_line}", depth)
+    found = values(text, Pipeline(RulesDetector(), None).detect(text))
+    assert found == [_NPM]
+
+
+@pytest.mark.parametrize("depth", [0, 1, 2])
+@pytest.mark.parametrize("next_line", _NEXT_LINES)
+def test_a_password_ends_before_a_setting_on_the_next_line(next_line, depth):
+    text = _json_text(f"DB_PASSWORD=Tr0ub4dor&3xq!Lp\n{next_line}", depth)
+    assert values(text, Pipeline(RulesDetector(), None).detect(text)) == ["Tr0ub4dor&3xq!Lp"]
+
+
+def test_a_password_keeps_a_backslash_n_of_its_own():
+    text = "DB_PASSWORD=c0rrect\\n0rse9Zq@x"
+    assert values(text, Pipeline(RulesDetector(), None).detect(text)) == ["c0rrect\\n0rse9Zq@x"]
+
+
+def test_what_the_model_found_past_the_break_is_still_masked():
+    text = f"TOKEN={_NPM}\\nZq8vLm2pXw4kR7t"
+    found = values(text, Pipeline(RulesDetector(), _FakePF(_guess(text, f"{_NPM}\\nZq8vLm2pXw4kR7t")), pii=False).detect(text))
+    assert _NPM in found and "Zq8vLm2pXw4kR7t" in " ".join(found)
+
+
+@pytest.mark.parametrize("depth", [1, 2])
+def test_a_token_wrapped_by_sed_does_not_end_at_the_wrap(depth):
+    key = "sk-proj-" + "Zq8vLm2pXw4kR7tB" * 5
+    text = _json_text(f"OPENAI_API_KEY={key[:60]}\\\n{key[60:]}$\nLOG_LEVEL=info$\n", depth)
+    found = "".join(values(text, Pipeline(RulesDetector(), None).detect(text)))
+    assert key[:60] in found and key[60:] in found

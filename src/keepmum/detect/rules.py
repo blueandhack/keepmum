@@ -67,9 +67,11 @@ class Rule:
 # the next KEY= (in text that is itself a JSON or JavaScript string, after an escaped new line).
 # What may follow an escaped line break for the value to end there: the end, punctuation, the next name, or
 # a heredoc's last line (`DB_PASSWORD=…\nEOF`: val-02 on agy, Nov 19), or where a tool shows the next line
-# came from: grep's file and line (`app/billing/worker.py:11:`, rotate-01 on Codex, Dec 1), a line number.
+# came from: grep's file and line (`app/billing/worker.py:11:`, rotate-01 on Codex, Dec 1), a line number. Or a
+# setting whose name is not alone: npm's `@acme:registry=` (git-01 on agy, Dec 26), a shell's `export NAME=`.
 _AFTER_VALUE = re.compile(r"""$|[\s,;)\]}>"'`\\+#*\[{<-]|[A-Za-z_][\w.-]*[ \t]*[=:]|[A-Z][A-Z0-9_]+(?:$|[\s\\"'`])"""
-                          r"""|[\w.~-]*/[\w./~-]*:|\d+[:-]""")
+                          r"""|[\w.~-]*/[\w./~-]*:|\d+[:-]|@[\w.-]+:[\w.-]+[ \t]*="""
+                          r"""|(?:export|set|setenv|declare|local|readonly|ENV|ARG)[ \t]+[A-Za-z_]\w*[ \t]*=""")
 _AFTER_QUOTE = re.compile(r"""$|[\s,;)\]}>"'`\\+]""")
 _UPPER_KEY = re.compile(r"[A-Z0-9_.-]*[A-Z][A-Z0-9_.-]*")
 
