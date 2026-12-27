@@ -278,7 +278,7 @@ def _chat_schema_reads(body: dict) -> list[tuple[str, str, object, str]]:
                 continue
             try:
                 args = json.loads(fn.get("arguments") or "{}")
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, RecursionError):
                 continue
             args = args if isinstance(args, dict) else {}
             path = next((v for k in ("Path", "AbsolutePath", "path", "file_path") if isinstance(v := args.get(k), str)), "")
@@ -289,7 +289,7 @@ def _chat_schema_reads(body: dict) -> list[tuple[str, str, object, str]]:
             if isinstance(content, list):
                 content = "".join(p.get("text", "") for p in content if isinstance(p, dict) and isinstance(p.get("text"), str))
             if isinstance(content, str):
-                with contextlib.suppress(ValueError):
+                with contextlib.suppress(ValueError, RecursionError):
                     parsed = json.loads(content)
                     content = parsed if isinstance(parsed, dict) and isinstance(parsed.get("output"), str) else content
             out += _schema_file(*hit, content)
@@ -344,7 +344,7 @@ def _searched(body: dict) -> list[tuple[str, str, object, str]]:
             continue
         try:
             doc = json.loads(text)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         if not (isinstance(doc, dict) and "items" in doc and set(doc) <= _SEARCH_KEYS and isinstance(doc["items"], list)):
             continue

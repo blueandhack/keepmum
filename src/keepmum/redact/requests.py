@@ -75,7 +75,7 @@ def _caller(item: dict) -> str:
     if value is None and isinstance(item.get("arguments"), str):
         try:
             value = json.loads(item["arguments"])
-        except ValueError:
+        except (ValueError, RecursionError):
             value = None
     return script_caller(item_name(item), value)
 
@@ -141,7 +141,7 @@ def _chat_calls(messages: list) -> dict[str, str]:
                 continue
             try:
                 args = json.loads(fn["arguments"]) if isinstance(fn.get("arguments"), str) else fn.get("arguments")
-            except ValueError:
+            except (ValueError, RecursionError):
                 args = None
             out[c["id"]] = script_caller(fn["name"], args)
     return out
@@ -577,7 +577,7 @@ class Requests:
         """Tool-call arguments are a JSON document in a string: mask its values, keep its keys."""
         try:
             parsed = json.loads(raw)
-        except ValueError:
+        except (ValueError, RecursionError):
             return self.redact_text(raw)
         masked = self._values(parsed)
         return raw if masked == parsed else json.dumps(masked, ensure_ascii=False)

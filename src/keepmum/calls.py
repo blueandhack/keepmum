@@ -30,7 +30,7 @@ def _args(args) -> dict:
     if isinstance(args, str):
         try:
             args = json.loads(args)
-        except ValueError:
+        except (ValueError, RecursionError):
             return {}
     return args if isinstance(args, dict) else {}
 

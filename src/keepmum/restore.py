@@ -365,7 +365,7 @@ def _restore_tool(name: str, value, vault: Vault, policy: dict, counts: Counter 
     if parse and isinstance(value, str):
         try:
             tree = json.loads(value)
-        except ValueError:
+        except (ValueError, RecursionError):
             parse = False
     tree = _canonical_tree(tree, vault)
     if not parse:
@@ -886,7 +886,7 @@ class StreamRestorer:
     def _restore_json(self, partial: str, name: str) -> str:
         try:
             tree = json.loads(partial)
-        except ValueError:
+        except (ValueError, RecursionError):
             # Not parseable as a whole: restore in place, JSON-escaping each value.
             only, decisions = tool_values(name, partial, self.vault, self.policy)
             for action, reason, kind, n in decisions:

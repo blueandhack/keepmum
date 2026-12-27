@@ -289,7 +289,7 @@ def encoded(text: str, depth: int = 2) -> list[tuple[int, int, str]]:
 
         try:
             json.loads(text)
-        except ValueError:
+        except (ValueError, RecursionError):
             return blocks(text)
         for s, places in json_strings(text):
             for a, b, d in encoded(s, depth - 1):

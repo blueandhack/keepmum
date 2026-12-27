@@ -41,7 +41,7 @@ _OD_ESCAPES = {"\\n": "\n", "\\t": "\t", "\\r": "\r", "\\0": "\0", "\\v": "\v", 
 
 _BARE_HEX = re.compile(r"[ \t]*(?:(?:[0-9a-fA-F]{2}){1,2}[ \t]+){3,}(?:[0-9a-fA-F]{2}){1,2}[ \t]*")
 # GNU od's text column (`-t x1z`): the line's characters between > and <, after its hex fields.
-_OD_Z_TEXT = re.compile(r"[ \t]{2,}>[^\n]{1,16}<[ \t]*$")
+_OD_Z_TEXT = re.compile(r"(?<![ \t])[ \t]{2,}>[^\n]{1,16}<[ \t]*$")
 
 
 def _dump_bytes(line: str) -> bytes | None:
@@ -151,7 +151,7 @@ def _byte_row(line: str) -> tuple[list[str], str | None] | None:
     """(the byte fields, the text column or None) of a dump line in any layout (_ROW_FIELDS), or None."""
     m = _ROW_FIELDS.match(line)
     if not m:
-        if (d := _DELIMITED_ROW.fullmatch(line.rstrip("\r"))) is not None:
+        if (d := _DELIMITED_ROW.fullmatch(line.strip(" \t\r"))) is not None:  # 20,000 spaces took 2 s
             return [f.strip() for f in d.group(1).split(d.group("mark"))], None
         return None
     rest = line[m.end():].strip()

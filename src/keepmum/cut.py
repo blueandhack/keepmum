@@ -324,7 +324,7 @@ def _json(text: str):
         return None
     try:
         doc = json.loads(stripped)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     return doc if isinstance(doc, (dict, list)) else None
 

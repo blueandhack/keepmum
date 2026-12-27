@@ -51,6 +51,32 @@ def test_logs_never_hold_values_or_auth(caplog):
     assert canary not in text and API_KEY not in text and "KEEPMUM_" not in text  # ...without values
 
 
+@pytest.mark.parametrize("api", ["/v1/messages", "/openai/v1/responses"])
+def test_a_result_of_brackets_too_deep_to_parse_does_not_stop_the_conversation(api):
+    canary, sent = selftest.make_canary(), []
+
+    def upstream(request):
+        sent.append(request.content.decode())
+        return httpx.Response(200, json={"id": "r", "content": [], "output": []})
+
+    deep = "[" * 20_000 + f" export GITHUB_TOKEN={canary}"
+    body = {"model": "m", "max_tokens": 8, "messages": [
+        {"role": "user", "content": "hi"},
+        {"role": "assistant", "content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "cat x"}}]},
+        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": deep}]}]}
+    if "responses" in api:
+        body = {"model": "m", "input": [
+            {"type": "function_call", "call_id": "c1", "name": "shell", "arguments": "[" * 20_000},
+            {"type": "function_call_output", "call_id": "c1", "output": deep}]}
+
+    async def go():
+        _, client = make(transport=httpx.MockTransport(upstream))
+        return await client.post(api, json=body, headers={"x-api-key": API_KEY})
+
+    assert anyio.run(go).status_code == 200
+    assert sent and canary not in sent[0]
+
+
 def test_a_reply_that_breaks_off_is_logged_and_breaks_off_for_the_agent_too(caplog):
     """DeepSeek's stream stopped mid-reply and nothing said so (local-02 on Codex, Dec 26). The agent has to see it
     break off, or it takes half a reply for a whole one; it then asks again."""

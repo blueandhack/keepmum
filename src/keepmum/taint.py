@@ -329,7 +329,7 @@ def tasks_in(value) -> list[str]:
     if isinstance(value, str):
         try:
             value = json.loads(value)
-        except ValueError:
+        except (ValueError, RecursionError):
             return []
     if not isinstance(value, dict):
         return []
