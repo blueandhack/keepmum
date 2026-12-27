@@ -32,6 +32,7 @@ PASSES = (
     "_known",         # a value masked before, as written (or escaped: `cat -A`, json.dumps)
     "_same_text",     # a value found in this text, everywhere in it
     "_encoded",       # an encoded block (a dump, base64) whose decoded text holds a value: masked whole
+    "_apart",         # a secret printed a character or a few at a time (`g|h|p`, `['gh', 'p_', …]`): masked whole
     "_turned",        # a secret printed turned around (`rev`, rot13), found the first time it is seen
     "_known_encoded", # a value masked before, encoded (base64, base32, hex, decimal; reversed; twice)
     "_known_pieces",  # a piece of a secret masked before, cut off or joined to other characters
@@ -233,7 +234,24 @@ class Passes:
         """Blocks a command printed encoded (a hex dump, `od -c`, plain hex, base64) whose decoded
         text holds a secret, a value masked before or one masked elsewhere in this text: each is
         masked whole (decoded/)."""
-        text, known, blocks = scan.text, scan.known, scan.blocks
+        return self._holding(scan, spans, scan.blocks)
+
+    def _apart(self, scan: Scan, spans: list[Span]) -> list[Span]:
+        """Text printed a character or a few at a time (decoded.apart) that spells a secret or a value masked before,
+        masked whole. What it spells is read by the format rules only: a random run in it is no key's (_dumped_keys),
+        as a list of short ids of one length joins to one."""
+        from ..decoded import apart
+
+        own = scan.derived[4]
+        if own.get("apart") is False:  # none in it: the history comes back every turn
+            return []
+        runs = apart(scan.text)
+        own["apart"] = bool(runs)
+        return self._holding(scan, spans, runs, random=False)
+
+    def _holding(self, scan: Scan, spans: list[Span], blocks: list, random: bool = True) -> list[Span]:
+        """The blocks, (start, end, decoded text), whose text holds a secret (_encoded, _apart)."""
+        text, known = scan.text, scan.known
         from ..decoded import view_lines
         from ..detect import PRIORITY
         from ..detect.rules import GUESSES
@@ -254,16 +272,16 @@ class Passes:
             # A value masked in this text itself, shown again encoded: `xxd` of a file, then the file.
             kinds += [s.type for s in spans if s.source != "decoded" and not (s.start < end and start < s.end)
                       and len(v := text[s.start:s.end].strip()) >= MIN_KNOWN and v in decoded]
-            if not kinds and self._holds_a_piece(decoded):
+            if not kinds and self._holds_a_piece(decoded, fakes=random):
                 kinds = ["SECRET"]
             if not kinds and (found := self._inside_encoded(decoded, rules, known)):
                 kinds = found
-            if not kinds and (keys := _dumped_keys(rules, decoded)):
+            if random and not kinds and (keys := _dumped_keys(rules, decoded)):
                 kinds = ["SECRET"]
                 inside += keys
             if kinds:
                 kind = min(kinds, key=PRIORITY.__getitem__)
-                out += [Span(a, b, kind, 0.9, "decoded") for a, b in view_lines(text, start, end)]
+                out += [Span(a, b, kind, 0.9, "decoded") for a, b in (view_lines(text, start, end) if random else [(start, end)])]
                 # Each value found inside, learned as itself: a later dump the decoder cannot read (a
                 # model's own script, its own offsets) still holds it, whole or in pieces, and is
                 # masked as known (enc-01 on Claude Code, Nov 30: `od -c .env` masked whole, then a
@@ -506,15 +524,17 @@ class Passes:
                 self._core_ids.setdefault(c, len(self._core_ids))
         return self._cores
 
-    def _holds_a_piece(self, decoded: str) -> bool:
+    def _holds_a_piece(self, decoded: str, fakes: bool = True) -> bool:
         """decoded holds SECRET_PIECE characters in a row of a secret keepmum masked before: a dump of
         a file cut short (`tail -c 200 .env | od -c | tail -3` printed a key's last 23 characters,
-        crypto-01 on Claude Code, Nov 18). Indexed once per change of the vault."""
+        crypto-01 on Claude Code, Nov 18). Indexed once per change of the vault. fakes=False: not a pattern
+        that a fake key shares (_a_fake)."""
         pieces = self._secret_pieces()
         if not pieces:
             return False
         flat = "".join(decoded.split())
-        return any(flat[i:i + SECRET_PIECE] in pieces for i in range(len(flat) - SECRET_PIECE + 1))
+        return any((piece := flat[i:i + SECRET_PIECE]) in pieces and (fakes or not self._a_fake(piece))
+                   for i in range(len(flat) - SECRET_PIECE + 1))
 
     def _secret_pieces(self) -> dict[str, str]:
         """Every SECRET_PIECE characters in a row of each secret the vault holds: piece -> the secret.

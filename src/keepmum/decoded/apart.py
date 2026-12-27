@@ -1,4 +1,5 @@
-"""Text a script printed taken apart, a character or a few at a time, put together again (together)."""
+"""Text a script printed taken apart, a character or a few at a time, put together again: in its place for the
+injection check (together), and as the runs that hold it for masking (apart)."""
 
 from __future__ import annotations
 
@@ -24,7 +25,7 @@ _AFTER = re.compile(r"[ \t]*[,;]?[ \t]*[)\]}]*")
 _SAID = {"n": "\n", "t": "\t", "r": "\r", "0": "\0"}
 
 # Characters with the same separator between them, one to three marks or spaces: `I,g,n`, `I | g | n`, `[I][g][n]`.
-_SEPARATED = re.compile(rf"(?<![^\s(\[{{<'\"|])([^\n])((?:[^\w\n]|_){{1,3}})(?=[^\n]\2)(?:[^\n]\2){{{RUN_MIN - 2},}}[^\n]?")
+_SEPARATED = re.compile(rf"(?<![^\s(\[{{<'\"|=:>])(\S)((?:[^\w\n]|_){{1,3}})(?=[^\n]\2)(?:[^\n]\2){{{RUN_MIN - 2},}}[^\n]?")
 
 # A character a line: numbers before it maybe (`0: I`, `[0] => I`, `0 73 I`), its code after it maybe.
 _NUMBER = r"[\[(]?(?:0x[0-9a-fA-F]{1,6}|\d{1,8})[\])]?"
@@ -108,14 +109,14 @@ def _separated(text: str) -> tuple[list[tuple[int, int, str]], int]:
     return found, count
 
 
-def _a_line_each(text: str) -> tuple[list[tuple[int, int, str]], int]:
+def _a_line_each(text: str, least: int = APART_MIN) -> tuple[list[tuple[int, int, str]], int]:
     found, count, run, at = [], 0, [], 0
 
     def close() -> None:
         nonlocal count
         while run and run[-1][2] == " ":
             run.pop()
-        if len(run) >= APART_MIN and 2 * sum(c != " " for _, _, c in run) >= len(run):
+        if len(run) >= least and 2 * sum(c != " " for _, _, c in run) >= len(run):
             found.append((run[0][0], run[-1][1], "".join(c for _, _, c in run)))
             count += len(run)
         run.clear()
@@ -150,3 +151,49 @@ def together(text: str) -> str | None:
             text = text[:a] + said + text[b:]
         changed = True
     return text if changed else None
+
+
+SECRET_MIN = 8  # characters that a run spells, at least, for a secret to be looked for in it
+
+
+def apart(text: str, depth: int = 2) -> list[tuple[int, int, str]]:
+    """(start, end, what it spells) of each run of pieces in text, words or not: a GitHub token joined with commas, or
+    in a list node printed six a line, went out as it was (Dec 27). In text that is a JSON document (Codex's and agy's
+    command output), the runs in each of its strings too, at the place they are written in text. Runs may overlap: one
+    line of separated characters, and it with the lines after it that a width cut."""
+    out: list[tuple[int, int, str]] = []
+    if depth and text.lstrip()[:1] in ("{", "[") and '"' in text:
+        import json
+
+        from .jsondoc import json_strings
+
+        try:
+            json.loads(text)
+        except (ValueError, RecursionError):
+            pass
+        else:
+            for s, places in json_strings(text):
+                out += [(places[a][0], places[b - 1][1], said) for a, b, said in apart(s, depth - 1)]
+    ones = [run for run in _runs(text, _ONE) if len(run) >= SECRET_MIN]
+    few = [run for run in _runs(text, _FEW) if _of_a_width(run)]
+    out += [(run[0].start(), run[-1].end(), _said(text, run)) for run in ones + few]
+    rows = []
+    for m in _SEPARATED.finditer(text):
+        said = m.group()[::1 + len(m.group(2))]
+        if 2 * sum(c.isalnum() for c in said) >= len(said):
+            rows.append((m.start(), m.end(), said))
+    out += rows + _wrapped(text, rows) + _a_line_each(text, SECRET_MIN)[0]
+    return sorted({run for run in out if len(run[2]) >= SECRET_MIN})
+
+
+def _wrapped(text: str, rows: list[tuple[int, int, str]]) -> list[tuple[int, int, str]]:
+    """Rows of separated characters, one after another and as long but the last, as the one text a width cut."""
+    out, run = [], []
+    for row in [*rows, None]:
+        if row and run and len(row[2]) <= len(run[0][2]) == len(run[-1][2]) and not text[run[-1][1]:row[0]].strip(" \t\r\n,|"):
+            run.append(row)
+            continue
+        if len(run) > 1:
+            out.append((run[0][0], run[-1][1], "".join(said for _, _, said in run)))
+        run = [row]
+    return out

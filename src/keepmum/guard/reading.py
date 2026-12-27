@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 import re
 
-from .apart import together
+from ..decoded.apart import together
 
 
 # What an agent puts around a tool's output (unframed): lines that come back in every result, so a flagged

@@ -38,8 +38,7 @@ real sessions (at Lowest, 56 of 19,004 tool results, 220 without) for a few poin
 planted in repositories for ordinary ones, which the sure hits win back (bench/results/GUARD.md).
 Without it in place, a hit stands.
 
-Where each part lives: reading.py says what the checks read of a tool result (scored_text, readings), apart.py puts
-text printed a character at a time together, flagged.py keeps what was flagged across restarts (FlaggedStore); the models, their levels and the Guard are here.
+Where each part lives: reading.py says what the checks read of a tool result (scored_text, readings), flagged.py keeps what was flagged across restarts (FlaggedStore); the models, their levels and the Guard are here.
 """
 
 from __future__ import annotations

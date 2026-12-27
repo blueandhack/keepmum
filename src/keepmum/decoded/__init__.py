@@ -41,12 +41,14 @@ guesses (entropy, the model): decoded noise must not mask a hash.
 
 Where each part lives: find.py finds the blocks (blocks, encoded) with the readers of dumps.py (lines of
 bytes), listings.py (what a tool puts before a line or an element) and wraps.py (text cut into lines);
-text.py reads bytes as text; escapes.py reads escapes in place (view); jsondoc.py a JSON document's strings.
+text.py reads bytes as text; escapes.py reads escapes in place (view); apart.py puts text
+printed a character or a few at a time together; jsondoc.py a JSON document's strings.
 """
 
+from .apart import apart, together
 from .escapes import View, view
 from .find import blocks, encoded
 from .jsondoc import json_strings
 from .wraps import lines_apart, view_lines
 
-__all__ = ["View", "blocks", "encoded", "json_strings", "lines_apart", "view", "view_lines"]
+__all__ = ["View", "apart", "blocks", "encoded", "json_strings", "lines_apart", "together", "view", "view_lines"]
