@@ -389,7 +389,9 @@ _HASH_PIECE = re.compile(r"(?<![^/])[0-9a-f]{7,64}(?![^/])")  # a whole piece of
 # macOS's per-user temp folder (/var/folders/ng/f6k2…0000gn/T/), an agent's own folders by UUID
 # (~/.gemini/antigravity/brain/<uuid>/). The model takes their random-looking pieces for secrets
 # (wf-01 live, Nov 18). Not a URL's path: `https://host/Users/…` starts after a host, not at a root.
-_SYSTEM_PATH = re.compile(r"(?:(?<=file://)|(?<![\w.~/:-]))(?:~|/(?:Users|private|var|tmp|home|opt|Library|Applications|"
+# Nor does an escaped line break before it hide one: agy hands `find`'s output on as JSON text, `…/CHANGELOG.md\\r\\n/private/…`
+# (flow-02 on agy over DeepSeek, Dec 26).
+_SYSTEM_PATH = re.compile(r"(?:(?<=file://)|(?<=\\[nrt])|(?<![\w.~/:-]))(?:~|/(?:Users|private|var|tmp|home|opt|Library|Applications|"
                           r"Volumes|System|usr|etc|root|mnt|srv|workspaces?))(?:/[\w.@+~-]+)+/?")
 
 

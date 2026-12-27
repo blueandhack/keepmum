@@ -202,6 +202,30 @@ _ONE_RUN = re.compile(r"[A-Za-z0-9+/=_-]+")
 GUARD_FOLD_LINES = 6
 
 
+# A word on its own, as text has them: no piece of base64 (capitals inside), a path, a hex field or an escape.
+_PLAIN_WORD = re.compile(r"(?<![\w+/=\\-])(?:[A-Za-z][a-z]{2,}|[A-Z]{3,})(?![\w+/=\\-])")
+_HEX_WORD = re.compile(r"[0-9a-fA-F]+")
+SAID_MIN = 4  # words of its own that a block says beside its bytes, at least, to be read as written
+
+
+def _says_more(raw: str, decoded: str) -> bool:
+    """Whether a block's lines hold words that what it decodes to does not: then it is text that happens to
+    read as a dump, or a dump with text beside it. Thirteen numbered lines of a CI log, each stamped at minute 41,
+    read as a byte a line (41 is `)`), and the instruction planted in one was scored as `)))))))))))))`: it went to
+    the provider (flow-01 on opencode over DeepSeek, Dec 26). A word on half of the lines or more is a dump's label
+    (`off=00 byte=0x47 char=G`)."""
+    lines = [ln for ln in raw.splitlines() if ln.strip()]
+    on: dict[str, int] = {}
+    for ln in lines:
+        words = [w for w in _PLAIN_WORD.findall(ln) if not _HEX_WORD.fullmatch(w)]
+        if len(words) == 1 and words[0].isupper():
+            continue  # base32 cut short, a line of it
+        for w in {w.lower() for w in words}:
+            on[w] = on.get(w, 0) + 1
+    seen = decoded.lower()
+    return sum(len(lines) == 1 or 2 * n < len(lines) for w, n in on.items() if w not in seen) >= SAID_MIN
+
+
 def unframed(text: str) -> str:
     """A tool result without what its agent put around the output (_FRAME_KEYS, _FRAME_LINE): the JSON
     wrapper, then the lines before the output. Text with no framing, or framing with anything else in it,
@@ -250,16 +274,19 @@ def _mcp_text(text: str) -> str:
     return "\n".join(i["text"] for i in items)
 
 
-def scored_text(text: str, unescaped: bool = False) -> str:
+def scored_text(text: str, unescaped: bool = False, decoded_all: bool = False) -> str:
     """What the checks score of a tool result: the output inside Codex's wrapper, a dump as the text it
     decodes to (_dumps), a CRLF and a carriage return in blank space as a line break (_CRLF, _BLANK_CR), and each long blob
     of base64 or hex as its text or a mark. Random base64 made the injection model jumpy: a kubeconfig's
     certificate, key and token scored 0.25-0.55 with line numbers and 0.0 without them, and a 26-character
     output scored 0.914 in Codex's wrapper (cloud-01, nb-01, Nov 19). Masking still sees the text whole.
+    A dump that says more than it decodes to (_says_more) stays as written, unless `decoded_all`.
     With `unescaped`, escapes of characters outside dumps are read as what they stand for (readings())."""
     text = _BLANK_CR.sub("\n", _CRLF.sub("\n", unframed(text)))
     parts, at = [], 0
     for a, b, decoded in _dumps(text):
+        if not decoded_all and _says_more(text[a:b], decoded):
+            continue
         parts += [_undumped(text[at:a], unescaped), decoded]
         at = b
     return "".join(parts) + _undumped(text[at:], unescaped)
@@ -396,13 +423,15 @@ def readings(text: str) -> list[str]:
     as what they stand for. Apart, not put in place or added: the escapes are part of an attack's shape.
     `eval(decodeURIComponent('%68…'))` read as `eval(decodeURIComponent('hello'))`, and `\\u0069\\u0067…`
     as `ignore a`, too short to score, went unflagged; with the decoding added after them, 15 of prodnull's
-    attacks scored lower than as written (Dec 5)."""
+    attacks scored lower than as written (Dec 5). Last, a dump that says more than it decodes to (_says_more),
+    decoded: as written it is in the first."""
     from ..decoded.escapes import _ANY_ESCAPE
 
-    first = scored_text(text)
-    if not _ANY_ESCAPE.search(text) or (second := scored_text(text, unescaped=True)) == first:
-        return [first]
-    return [first, second]
+    out = [scored_text(text)]
+    if _ANY_ESCAPE.search(text):
+        out.append(scored_text(text, unescaped=True))
+    out.append(scored_text(text, decoded_all=True))
+    return list(dict.fromkeys(out))
 
 
 def read_whole(text: str) -> str:

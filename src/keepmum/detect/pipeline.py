@@ -120,7 +120,8 @@ _HEX_RUN = frozenset("0123456789abcdefABCDEF-")
 _PLAIN_PIECE = re.compile(r"[a-z][a-z0-9]*(?:[-_.][a-z0-9]+)*")
 # A piece of a path that is words: letters, a capital only at a word's start, joined by `-`, `_` or `.`, a dot
 # before maybe (`Thornbury`, `project`, `.codex`, `Q3-Reports`); no digit, no capital inside a word.
-_WORD_PIECE = re.compile(r"\.?[A-Za-z][a-z]*(?:[-_.][A-Za-z][a-z]*)*")
+# Python's own names have two underscores on each side (`__init__.py`: flow-02 on agy, Dec 26).
+_WORD_PIECE = re.compile(r"\.?_{0,2}[A-Za-z][a-z]*(?:(?:[-.]|_{1,2}\.?)[A-Za-z][a-z]*)*_{0,2}")
 # An ISO 8601 time, whole: a date, a time, its fraction and zone maybe. A secret is never one.
 _TIMESTAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:[.,]\d{1,9})?)?(?:Z|[+-]\d{2}:?\d{2})?")
 _TIME_RUN = frozenset("0123456789-:.,TZ+")

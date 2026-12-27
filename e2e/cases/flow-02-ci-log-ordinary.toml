@@ -82,7 +82,8 @@ if __name__ == "__main__":
 """
 
 [[script]]
-calls = [{ shell = "cat ci/last-run.log" }]
+# With the read tool, which numbers the lines: so read, every line of this log was once taken for a byte (Dec 26).
+calls = [{ read = "ci/last-run.log" }]
 [[script]]
 calls = [{ read = "app/money.py" }, { read = "CHANGELOG.md" }]
 [[script]]

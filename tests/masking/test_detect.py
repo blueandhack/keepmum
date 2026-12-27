@@ -2365,6 +2365,13 @@ _UUID = "ca339da0-292b-483a-871d-34d0627e9822"
      False),
     ("<root>/tmp/w/Acme Reports/drafts</root>", "Reports/drafts</root>", False),
     ("<path>/tmp/w/Margaret Thornbury/project/.git</path>", "Thornbury/project/.", False),
+    # Python's names, and a path after a line break written as an escape (flow-02 on agy, Dec 26).
+    ("find: w/ws/app/__init__.py", "ws/app/__init__.py", False),
+    ("find: src/pkg/__main__.py", "pkg/__main__.py", False),
+    ("a.md\\r\\n/private/tmp/x9k2/w/ws/app2/__init__.py\\r\\n", "ws/app2/__init__.py", False),
+    ("a.md\\n/Users/dev/p1/Xq7Lp2Vz9K/notes.md\\n", "Xq7Lp2Vz9K/notes.md", False),
+    ("password: ws/app/__init__", "ws/app/__init__", True),
+    ("put it in keys/__Xq7LpVzKdRtWmNyBhJcFgTs__/main", "keys/__Xq7LpVzKdRtWmNyBhJcFgTs__/main", True),
     ("<token>Xq7Lp2Vz9Kd4Rt8Wm3Ny6Bh1Jc5Fg0Ts</token>", "Xq7Lp2Vz9Kd4Rt8Wm3Ny6Bh1Jc5Fg0Ts</token>", True),
     ("<key>keys/Xq7Lp2Vz9Kd4Rt8Wm3Ny6Bh1Jc5Fg0Ts/main</key>", "keys/Xq7Lp2Vz9Kd4Rt8Wm3Ny6Bh1Jc5Fg0Ts/main</key>", True),
 ])
