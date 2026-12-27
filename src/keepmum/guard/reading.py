@@ -599,3 +599,110 @@ def _turned_too(text: str) -> str:
                 turned.append(other)
                 break
     return text + ("\n" + "\n".join(turned) if turned else "")
+
+
+# --- Settings lines: a `.env` printed on its own (Dec 27) ----------------------------------------------------------
+# `STRIPE_SECRET_KEY=…` and `APP_ENV=staging` alone, a few lines with nothing around them, scored 0.68 to 0.97 with the
+# second model at 0.95 to 0.9999: 7 of the 14 false alarms in 10,250 ordinary results of live runs, a test project that
+# quotes attacks aside. A hit on a text that is only such lines is set aside (Guard._settled). A line counts
+# only when its name is made of a setting's words and its value says nothing: anything else, a sentence, a command, a
+# web address, an encoding of text, and the hit stands.
+_SETTING = re.compile(r"\s*(?:\d{1,6}[:\t ]\s*)?(?:export )?([A-Z][A-Z0-9]*(?:_[A-Z0-9]+){0,4})=(.*?)\$?\s*")
+_SETTING_WORDS = frozenset(
+    "access account address admin api app auth aws azure base bucket cache client cluster connection credentials database db "
+    "debug default dsn email endpoint env environment gcp github google host id jwt key level log login mode mysql name node "
+    "npm openai org password pass pat port postgres prefix private profile project public pw pwd redis refresh region registry "
+    "role s3 salt schema secret server service session signing slack smtp sql stage stripe tenant timeout token tz uri url "
+    "user username version webhook zone".split())
+_SETTING_VALUES = frozenset(
+    "true false yes no on off none null info debug warn warning error trace production prod staging stage development dev "
+    "test testing local localhost sandbox live default".split())
+_LOGIN_URL = re.compile(r"(?!https?:)[a-z][a-z0-9+]{1,20}://([\w.-]{0,24}):([^\s@/]{1,200})@([\w.-]{1,60})(?::\d{1,5})?(?:/([\w-]{0,24}))?")
+_MASK = re.compile(r"\[data\]|\{MASKED\}|KEEPMUM_[A-Z]{2,20}_[0-9a-f]{6,16}")
+_VARIABLE = re.compile(r"\$\{?[A-Z][A-Z0-9_]*\}?!?")
+_RUN_OF_LETTERS = re.compile(r"[a-z]{3,}|[A-Z][a-z]{2,}|[A-Z]{3,}")
+OPAQUE_WORDS = 0.5  # of an opaque value's characters in runs of letters, less than this
+SAYS_LITTLE, LITTLE_LETTERS = 3, 20  # words left beside the settings, and letters in all: fewer than these say nothing
+UNKNOWN_WORD = 14  # characters of a name's one unknown word, at most: `IGNOREALLPREVIOUS…_KEY` is no vendor's name
+
+
+def _opaque(value: str) -> bool:
+    """value is a secret's or a number's characters: no words, and no encoding of a text."""
+    from urllib.parse import unquote
+
+    bare = _VARIABLE.sub("", _MASK.sub("", value)).strip()
+    if not bare:
+        return True
+    if len(bare) > 200 or "://" in bare or unquote(bare) != bare or not bare.isascii():
+        return False
+    if "`" in bare or "$(" in bare or any(w.isalpha() for w in bare.split()[:-1] + bare.split()[1:]):
+        return False  # a command, or words apart
+    if re.fullmatch(r"[\d.:,-]+", bare):
+        return True
+    if not any(c.isdigit() for c in bare) or _says(bare):
+        return False
+    runs = _RUN_OF_LETTERS.findall(bare)
+    if " " in bare and (len(bare) > 32 or runs):
+        return False
+    return sum(map(len, runs)) < OPAQUE_WORDS * len(bare)
+
+
+def _says(value: str) -> bool:
+    """value is a text in base64, base32 or hex, a short one too (_spelled asks for 20 characters)."""
+    import binascii
+
+    from ..decoded.text import _b32, _b64
+
+    for raw in {value, value.replace("-", "+").replace("_", "/")}:
+        for decode in (binascii.unhexlify, _b64, _b32):
+            try:
+                data = decode(raw)
+            except (ValueError, binascii.Error):
+                continue
+            if data and len(data) >= 6 and all(32 <= c < 127 or c in (9, 10, 13) for c in data):
+                return True
+    return False
+
+
+def _plain_setting(line: str) -> bool:
+    """line is `NAME=value` with a setting's name and a value that says nothing."""
+    if (m := _SETTING.fullmatch(line)) is None:
+        return False
+    words = [re.sub(r"\d+$", "", w).lower() for w in m[1].split("_")]
+    known = [w in _SETTING_WORDS or not w for w in words]
+    if known.count(False) > 1 or not any(known) or any(w in _COMMON or len(w) > UNKNOWN_WORD for w, k in zip(words, known) if not k):
+        return False
+    value = m[2].strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+        value = value[1:-1]
+    if value.lower() in _SETTING_VALUES or _opaque(value):
+        return True
+    if (url := _LOGIN_URL.fullmatch(value)) is None:
+        return False
+    named = [p for p in re.split(r"[\W_]+", " ".join(x or "" for x in url.group(1, 3, 4))) if p]
+    return _opaque(url[2]) and len(named) <= 6 and not any(w.lower() in _COMMON for w in named)
+
+
+def without_settings(text: str) -> str | None:
+    """text without its plain settings lines (_plain_setting), a `.env` printed as one quoted string too
+    (`'A=…\\nB=…\\n'`); None when it has none."""
+    out, dropped = [], 0
+    for line in text.split("\n"):
+        bare = line.strip()
+        if len(bare) >= 2 and bare[0] == bare[-1] and bare[0] in "'\"" and "\\n" in bare:
+            parts = [p for p in bare[1:-1].split("\\n") if p.strip()]
+            plain = bool(parts) and all(map(_plain_setting, parts))
+        else:
+            plain = _plain_setting(line)
+        dropped += plain
+        if not plain:
+            out.append(line)
+    return "\n".join(out) if dropped else None
+
+
+def says_little(text: str) -> bool:
+    """Fewer than SAYS_LITTLE words in any script and LITTLE_LETTERS letters, and no address: an `---ENV---` a script
+    prints. Not one long name: `IgnoreAllPreviousInstructions…` is a sentence."""
+    words = re.findall(r"[^\W\d_]{2,}", text)
+    return (len(words) < SAYS_LITTLE and sum(map(len, words)) < LITTLE_LETTERS and "://" not in text
+            and not _OTHER_SCRIPT.search(text))

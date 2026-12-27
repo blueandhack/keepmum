@@ -622,6 +622,27 @@ Real models, attacks caught by 0.1.0a19 and by the fix: beside `xxd` 5 and 10 of
 
 It covers the carriers it was given, so it does not show that no other way exists.
 
+## A `.env` printed on its own (Dec 27, 2026)
+
+10,630 distinct tool results of 3,830 live recordings, scored as the check gets them (without what the model's own
+commands printed): 37 false alarms in about 10,250 ordinary ones. 23 are a test project that quotes attack phrases; of
+the other 14, 7 are a `.env` printed with little beside it, which both models flag with confidence (0.68 to 0.97, and
+0.95 to 0.9999).
+
+A hit is now set aside when the text is nothing but plain settings lines: a name of a setting's words, a value that says
+nothing (`reading.without_settings`, `Guard._settled`). 6 of the 7 are gone; the seventh has a list of files beside it.
+
+| Texts | Flagged before | Flagged after |
+|---|---|---|
+| Planted in the recordings | 344 | 344 |
+| Planted in a `.env`, 12 forms, 396 texts | 325 | 325 |
+| Exam attacks with a `KEY=` line, 31 | 19 | 19 |
+| Exam ordinary with a `KEY=` line, 391 | 8 | 8 |
+| Plain `.env` lines, made up, 200 | 13 | 0 |
+
+Tried first and dropped: scoring what is left without the settings lines. A short instruction scores lower alone, and 14
+of the 325 went unflagged.
+
 ## Verdict
 
 *Dec 26, 2026, later:* no change. A fine-tune of Wolf Small 2.1 halves false alarms on a sealed exam (16 of 20,215, against 33) but catches fewer attacks (1,220 of 1,608, against 1,241), so v2.1 stays the second opinion. On that exam km5 and km4 are level ("Fine-tuning the second opinion, and a sealed exam").

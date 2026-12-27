@@ -59,7 +59,8 @@ from ..detect.pfserve import data_dir
 from ..llamacpp import INSTALL_HINT, Server, find_server
 from ..taint import Read, Taint, for_text
 from .flagged import FLAGGED_KEPT, FlaggedStore, _key, flagged_file  # noqa: F401  (FLAGGED_KEPT, flagged_file: re-exported)
-from .reading import DRAWING, _dumps, read_whole, readings, scored_text, unframed  # noqa: F401  (DRAWING, _dumps, scored_text: re-exported)
+from .reading import (DRAWING, _dumps, read_whole, readings, says_little, scored_text, unframed,  # noqa: F401  (DRAWING, _dumps, scored_text: re-exported)
+                      without_settings)
 
 
 # The GGUF keepmum runs: keepmum's fine-tune of Horizon-Labs' release on coding-agent tool output, with half of
@@ -624,7 +625,7 @@ class Guard:
                         continue
                     bar = self.threshold_for(len(r))
                     score, tried = _score(self.model, r, bar), True
-                    if score >= bar and (opinion := self._second(r, score))["stands"]:
+                    if score >= bar and (opinion := self._second(r, score))["stands"] and not self._settled(r):
                         s, scored, second = opinion.get("score", score), r, opinion
                         break
                 if s is None:
@@ -670,6 +671,12 @@ class Guard:
         """The hit of a read of a tainted source: the score and categories of the hit that tainted it."""
         return {"check": self.name, "source": source, "score": by["score"], "chars": len(text), "earlier": False,
                 "tainted": True, "categories": list(by.get("categories") or [])}
+
+    def _settled(self, text: str) -> bool:
+        """Whether a hit is only a `.env`'s plain lines, with next to nothing beside them (reading.without_settings).
+        What is left is not scored again: a short instruction scores lower alone, and 14 of 325 planted beside such
+        lines went unflagged so (Dec 27)."""
+        return self.name == "injection" and (rest := without_settings(text)) is not None and says_little(rest)
 
     def _second(self, text: str, score: float = 0.0) -> dict:
         """The second opinion on a new hit scored `score`: whether it stands, and `second`, what the hit
