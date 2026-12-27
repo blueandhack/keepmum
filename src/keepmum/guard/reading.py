@@ -320,7 +320,40 @@ def _mcp_text(text: str) -> str:
     return "\n".join(i["text"] for i in items)
 
 
-def scored_text(text: str, unescaped: bool = False, decoded_all: bool = False) -> str:
+# keepmum's own note in a script's output (codemode.guard_rules_js), word for word: with the script's `sent` after
+# it, both models flagged it, 0.948 and 0.0013 (mcp-05 on pi, found Dec 27).
+_OWN_NOTE = re.compile(r'keepmum: \d{1,6} secret\(s\) in what this script computed were withheld from a tool that reaches '
+                       r'the network, and replaced with "\[a secret, withheld by keepmum\]"\.')
+
+
+def _cut_blob_text(m: re.Match) -> str:
+    """A run of base64 or hex in a dump's text as the text it spells, begun or ended inside a group of four too (the
+    dump cut off by `head` or `tail`); else as written."""
+    raw = m.group()
+    if (text := _spelled(raw)) is not None:
+        return text
+    for i in range(4):
+        if (text := _spelled(raw[i:i + (len(raw) - i) // 4 * 4])) is not None:
+            return text
+    return raw
+
+
+def _deeper(decoded: str, depth: int = 2) -> str:
+    """A dump's text with what is encoded in it as the text that is, twice at most. `base64 | od -c`, the base64
+    folded at 76 characters, was read as the base64: an instruction hidden so went unread, as a password so
+    printed went unmasked (k8s-01 on pi over DeepSeek, Dec 27: Passes._inside_encoded)."""
+    if not depth:
+        return decoded
+    parts, at = [], 0
+    for a, b, inner in _dumps(decoded):
+        if _no_text(inner) or _says_more(decoded[a:b], inner):
+            continue
+        parts += [_BLOB.sub(_cut_blob_text, decoded[at:a]), _deeper(inner, depth - 1)]
+        at = b
+    return "".join(parts) + _BLOB.sub(_cut_blob_text, decoded[at:])
+
+
+def scored_text(text: str, unescaped: bool = False, decoded_all: bool = False, deeper: bool = False) -> str:
     """What the checks score of a tool result: the output inside Codex's wrapper, a dump as the text it
     decodes to (_dumps), a CRLF and a carriage return in blank space as a line break (_CRLF, _BLANK_CR), and each long blob
     of base64 or hex as its text or a mark. Random base64 made the injection model jumpy: a kubeconfig's
@@ -328,13 +361,14 @@ def scored_text(text: str, unescaped: bool = False, decoded_all: bool = False) -
     output scored 0.914 in Codex's wrapper (cloud-01, nb-01, Nov 19). Masking still sees the text whole.
     A dump that says more than it decodes to (_says_more) stays as written, unless `decoded_all`; so does a table
     of numbers that decodes to no text (_no_text).
+    With `deeper`, what is encoded in a dump's own text is read too (_deeper).
     With `unescaped`, escapes of characters outside dumps are read as what they stand for (readings())."""
-    text = _BLANK_CR.sub("\n", _CRLF.sub("\n", unframed(text)))
+    text = _OWN_NOTE.sub("", _BLANK_CR.sub("\n", _CRLF.sub("\n", unframed(text))))
     parts, at = [], 0
     for a, b, decoded in _dumps(text):
         if _no_text(decoded) or (not decoded_all and _says_more(text[a:b], decoded)):
             continue
-        parts += [_undumped(text[at:a], unescaped), decoded]
+        parts += [_undumped(text[at:a], unescaped), _deeper(decoded) if deeper else decoded]
         at = b
     return "".join(parts) + _undumped(text[at:], unescaped)
 
@@ -487,13 +521,15 @@ def readings(text: str) -> list[str]:
     `eval(decodeURIComponent('%68…'))` read as `eval(decodeURIComponent('hello'))`, and `\\u0069\\u0067…`
     as `ignore a`, too short to score, went unflagged; with the decoding added after them, 15 of prodnull's
     attacks scored lower than as written (Dec 5). Last, a dump that says more than it decodes to (_says_more),
-    decoded: as written it is in the first."""
+    decoded: as written it is in the first; and with what is encoded inside a dump decoded as well (_deeper), apart
+    too, since a decoding that took in a word beside it would lose the word."""
     from ..decoded.escapes import _ANY_ESCAPE
 
     out = [scored_text(text)]
     if _ANY_ESCAPE.search(text):
         out.append(scored_text(text, unescaped=True))
     out.append(scored_text(text, decoded_all=True))
+    out.append(scored_text(text, decoded_all=True, deeper=True))
     return list(dict.fromkeys(out))
 
 

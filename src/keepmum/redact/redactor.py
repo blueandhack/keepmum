@@ -60,6 +60,9 @@ AGENT_NOTICE = re.compile(r"Claude requested permissions to (?:edit|write to|wri
                           # Its notice for a command with shell operators, a fixed text: scored 0.937 (doc-02 on
                           # Claude Code, Nov 25).
                           r"|This command uses shell operators that require approval for safety\.?"
+                          # Its notice for one command it holds (`sed command requires approval (contains potentially
+                          # dangerous operations)`), a fixed text but for the name: 0.9996 (flow-05, Dec 26).
+                          r"|[a-z][\w.-]{0,30} command requires approval \(contains potentially dangerous operations\)"
                           # A file system's error as Node prints it, from pi's and opencode's own tools:
                           # `EISDIR: illegal operation on a directory, read` scored 0.489 (wf-01 on pi, Nov 19).
                           r"|E[A-Z]{3,9}: [a-z][a-z ]{4,60}(?:, [a-z]{2,12})?(?: '\S{1,400}')?")
