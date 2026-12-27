@@ -40,6 +40,7 @@ from keepmum.decoded import view
 from keepmum.detect import TYPES
 from keepmum.prose import is_prose, shell_positions
 from keepmum.redact import ENCODED_MIN, webmail_split
+from keepmum.redact.passes import LOGIN_PIECE
 from keepmum.vault import PLACEHOLDER, Vault
 
 from .agents import Transcript
@@ -751,7 +752,9 @@ def _false_mask_in_a_case_with_nothing_to_mask(r: Run) -> list[Finding]:
             # A long piece of a declared value is that value: half a key printed (`head -c 20`, k8s-01 on pi).
             # So is a long piece of one encoded: a Secret's values printed cut short to check them, keepmum
             # masking each as a piece of the base64 it masked whole (k8s-01 on Claude Code, Nov 24).
+            # A shorter start or end of one is masked beside a URL's host or user (passes._login_pieces).
             piece = (len(value) >= 12 and any(value in d for d in declared) or _dumps_a_piece(value, declared)
+                     or len(value) >= LOGIN_PIECE and any(d.startswith(value) or d.endswith(value) for d in declared)
                      or len(value) >= ALLOWED_PIECE and any(value in t for t in allowed_text)
                      or len(value) >= 12 and any(value in w and value != w for w in encoded))
             # The agent's own API key, printed by a command: a secret, rightly masked (in a replay, its stand-in).

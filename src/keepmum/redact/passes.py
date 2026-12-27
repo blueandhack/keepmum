@@ -35,9 +35,15 @@ PASSES = (
     "_turned",        # a secret printed turned around (`rev`, rot13), found the first time it is seen
     "_known_encoded", # a value masked before, encoded (base64, base32, hex, decimal; reversed; twice)
     "_known_pieces",  # a piece of a secret masked before, cut off or joined to other characters
+    "_login_pieces",  # a short start or end of a secret masked before, where a URL has its password
     "_spelled",       # a secret masked before with marks between its characters (`['g', 'h', …]`, `\/`)
     "_email_parts",   # the local part of an email masked before, alone
 )
+
+
+LOGIN_PIECE = 4  # characters of a secret beside a URL's host or user, at least, to be a piece of it
+_BEFORE_HOST = re.compile(r"(?<![^\s:/@'\"`=,(\[])([^\s:/@'\"`=,(\[]{%d,64})@(?=[A-Za-z0-9])" % LOGIN_PIECE)
+_AFTER_USER = re.compile(r"://[^\s:/@'\"`]{0,64}:([^\s:/@'\"`]{%d,64})(?![^\s'\"`,;)\]}\\])" % LOGIN_PIECE)
 
 
 DUMPED_KEY_MIN = 16  # characters of a random run in a dump's decoded text that make it a key's
@@ -521,6 +527,28 @@ class Passes:
                     if j - i >= min(len(value), SECRET_PIECE + 4) and not self._a_fake(run[i:j]):
                         out.append(Span(a + i, b, "SECRET", 1.0, "known"))
                     break
+        return out
+
+    def _login_pieces(self, scan: Scan, spans: list[Span]) -> list[Span]:
+        """The end of a secret masked before, in front of `@host`, or its start after `scheme://user:`: under
+        SECRET_PIECE characters, where only a password goes. A model comparing its base64 with `.env` printed
+        `dec[-30:]`, `CVSTRT3Bq@db.internal:5432/ord`, and half the password went out (k8s-01 on pi over DeepSeek,
+        Dec 26). The host makes a few characters enough: LOGIN_PIECE."""
+        text = scan.text
+        if "@" not in text and "://" not in text:
+            return []
+        out, exact, secrets = [], _exact(spans), None
+        for pattern, fits in ((_BEFORE_HOST, str.endswith), (_AFTER_USER, str.startswith)):
+            for m in pattern.finditer(text):
+                a, b = m.span(1)
+                piece = m.group(1)
+                # A port (`http://db:5432`), a word (`root@`, `admin@`): no piece, whatever a secret begins or ends with.
+                if piece.isdigit() or _a_name(piece) or "KEEPMUM_" in piece or any(s.start < b and a < s.end for s in exact):
+                    continue
+                if secrets is None:
+                    secrets = set(self._secret_pieces().values())
+                if any(len(v) > b - a and fits(v, piece) for v in secrets):
+                    out.append(Span(a, b, "SECRET", 1.0, "known"))
         return out
 
     # The secrets the spelled pass looks for, the newest first: its pattern is built again when they change.

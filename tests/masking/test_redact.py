@@ -1361,3 +1361,60 @@ def test_a_flagged_row_with_anything_else_in_it_stays_masked(row):
     assert not encodes_nothing(text)
     r = Redactor(Pipeline(RulesDetector(), _Flags(text), pii=False), Vault(bytes(32)))
     assert "KEEPMUM_" in r.redact_text(f"{text}\n")
+
+
+# --- What a model's own debugging prints of a secret (k8s-01 and git-01 over DeepSeek, Dec 26) -------------
+
+_PW = "UirBEK4GLCVSTRT3Bq"
+_LIVE = "sk_live_" + "BdImssgn4p5kxG3Q8KqED1xY"
+_DB = f"postgres://orders:{_PW}@db.internal:5432/orders"
+
+
+def _after_env():
+    r = Redactor(Pipeline(RulesDetector(), None), Vault(b"0" * 32))
+    assert _PW not in r.redact_text(f"DATABASE_URL={_DB}\nSTRIPE_SECRET_KEY={_LIVE}\n")
+    return r
+
+
+@pytest.mark.parametrize("n", [4, 6, 9, 11, 12, 15])
+@pytest.mark.parametrize("line", ["suffix: {end}@db.internal:5432/ord", "'{end}@db.internal'", "tail={end}@10.0.0.4/x",
+                                  "prefix: postgres://orders:{start}", "'postgres://orders:{start}'", "redis://:{start}\nnext"])
+def test_a_password_cut_short_beside_its_host_or_user_is_masked(line, n):
+    r = _after_env()
+    text = line.format(end=_PW[-n:], start=_PW[:n])
+    out = round_trip(r, text)
+    assert _PW[-n:] not in out and _PW[:n] not in out
+
+
+@pytest.mark.parametrize("text", ["mail ops@db.internal", "git@github.com:acme/orders.git", "http://localhost:5432/orders",
+                                  "npm i left-pad@1.3.0 @acme/T3Bq", "postgres://orders:password@localhost/x", "see 3Bq@x.io"])
+def test_what_stands_beside_a_host_and_is_no_piece_goes_as_it_is(text):
+    assert _after_env().redact_text(text) == text
+
+
+@pytest.mark.parametrize("br", ["\\r\\n", "\\n", "\\\\n", "\\t"])
+def test_an_encoded_secret_after_an_escaped_line_break_is_masked_without_it(br):
+    import base64
+
+    coded = base64.b64encode(_LIVE.encode()).decode()
+    out = _after_env().redact_text(f"Command output:{br}{coded}{br}aW5mbw=={br}")
+    assert coded not in out and out.startswith(f"Command output:{br}KEEPMUM_SECRET_")
+
+
+@pytest.mark.parametrize("after", ["--- .gitignore ---", "---", "------\nnext"])
+def test_a_script_s_rule_right_after_a_value_is_no_part_of_it(after):
+    r = Redactor(Pipeline(RulesDetector(), None), Vault(b"0" * 32))
+    out = r.redact_text(f"STRIPE_KEY={_LIVE}{after}")
+    assert _LIVE not in out and out.endswith(after)
+    assert r.redact_text(_LIVE) in out  # the same placeholder as the value alone
+
+
+@pytest.mark.parametrize("secret, text", [("5432" + _PW, "http://db:5432"), ("5432" + _PW, "http://db:5432/x"),
+                                          (_PW + "root", "ssh root@10.0.0.4"), ("prod" + _PW, "https://ci:prod@host.example")])
+def test_a_port_or_a_word_beside_a_host_is_no_piece_of_a_secret(secret, text):
+    r = Redactor(Pipeline(RulesDetector(), None), Vault(b"0" * 32))
+    assert secret not in r.redact_text(f"DATABASE_URL=postgres://orders:{secret}@db.internal:5432/orders")
+    if "ci:" not in text:
+        assert r.redact_text(text) == text
+    else:  # the password of a URL is masked by its rule, whatever the word
+        assert "ci:" in r.redact_text(text)

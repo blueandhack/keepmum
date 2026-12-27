@@ -19,6 +19,29 @@ from .requests import Requests
 from .shapes import (_LINE_NUMBER, _SEARCH_FRAME, _blanked, _outside_placeholders, _strings, _webmail_local,
                      printed_literals, without_printed)
 
+
+
+def _off_an_escape(text: str, span: Span) -> Span:
+    """An encoded value from after the escape written before it: `\\r\\nc2tf…` (agy hands a terminal's output on as
+    JSON text), where the line break's `n` is a letter of base64 too. Masked with it, the placeholder put `nc2tf…` in
+    the manifest the agent wrote (k8s-01 on agy over DeepSeek, Dec 26)."""
+    a = span.start
+    if a and text[a - 1] == "\\" and text[a:a + 1] in ("n", "r", "t") and span.end - a > 1:
+        return Span(a + 1, span.end, span.type, span.confidence, span.source)
+    return span
+
+
+def _off_a_rule(text: str, span: Span) -> Span:
+    """A secret without the `---` a script printed right after it: a file with no line break at its end, then
+    `echo "--- .gitignore ---"` (git-01 on opencode over DeepSeek, Dec 26). A PEM block keeps its own."""
+    b = span.end
+    if span.type != "SECRET" or not text.endswith("---", span.start, b) or text.find("-----BEGIN", span.start, b) >= 0:
+        return span
+    while b > span.start and text[b - 1] == "-":
+        b -= 1
+    return Span(span.start, b, span.type, span.confidence, span.source) if b - span.start >= 8 else span
+
+
 # Tool results the injection check skips: they hold what the user chose or typed, not what a tool
 # fetched (Claude Code's AskUserQuestion returns the user's answers).
 NOT_FETCHED = frozenset({"AskUserQuestion"})
@@ -219,9 +242,10 @@ class Redactor(Passes, Guesses, Requests):
         """
         scan = self._scan(text)
         found, seen = self._detect(text, scan.key, scan.derived[3])
-        spans = list(found)
+        spans = [_off_a_rule(text, s) for s in found]
         for name in PASSES:
-            spans += getattr(self, name)(scan, spans)
+            more = getattr(self, name)(scan, spans)
+            spans += [_off_an_escape(text, s) for s in more] if name in ("_encoded", "_known_encoded") else more
         spans = [_webmail_local(text, s) for s in merge(narrow(spans, text))]
         spans = self._set_aside(scan, spans, authored)
         if "eepmum" in text or "EEPMUM" in text:
