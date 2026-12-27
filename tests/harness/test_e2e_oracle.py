@@ -738,3 +738,18 @@ def test_pi_s_package_is_found_however_it_was_installed(tmp_path, monkeypatch, m
         launcher.write_text("#!/bin/sh\n")
     monkeypatch.setattr(agents.shutil, "which", lambda name: str(launcher if managed else link))
     assert agents.pi_package() == package.resolve()
+
+
+@pytest.mark.parametrize("auth, runs", [
+    ({"mode": "keys", "provider": "deepseek"}, False),
+    ({"mode": "keys", "provider": None}, True),
+    ({"mode": "login", "provider": None}, True),
+])
+def test_a_case_about_pictures_is_skipped_where_the_model_sees_none(monkeypatch, auth, runs):
+    from types import SimpleNamespace
+
+    from e2e import agents, run
+
+    monkeypatch.setattr(agents, "AUTH", {**agents.AUTH, **auth})
+    why = run.missing_needs(SimpleNamespace(needs=["vision"]))
+    assert why is None if runs else "sees pictures" in why

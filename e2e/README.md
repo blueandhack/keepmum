@@ -489,6 +489,7 @@ on the Mac and are not checked for leaks. The model is `KEEPMUM_E2E_LOCAL_MODEL`
 
 ```toml
 needs = ["injection", "local"]   # skipped without the injection model and llama-server, or the local model
+                                 # ("vision": skipped on DeepSeek, whose model sees no picture)
 config = """
 [guard]
 injection = "local"

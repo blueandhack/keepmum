@@ -62,6 +62,12 @@ def model_ready() -> bool:
 
 def missing_needs(case) -> str | None:
     """Why this Mac cannot run the case (`needs`), or None."""
+    if "vision" in case.needs:
+        from .agents import AUTH
+
+        # deepseek-v4-pro sees no picture: Claude Code and Codex tried until their time ran out, 6 of 6 runs (Dec 26).
+        if AUTH["mode"] == "keys" and AUTH["provider"] == "deepseek":
+            return "needs a model that sees pictures (DeepSeek's does not)"
     if "injection" in case.needs:
         from keepmum import guard
         from keepmum.llamacpp import find_server
