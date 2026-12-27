@@ -7,7 +7,7 @@ import re
 from dataclasses import dataclass
 
 from ..detect import Span
-from ..detect.merge import guessed
+from ..detect.merge import GUESSING, guessed
 from ..vault import MIN_KNOWN
 from .guesses import _exact
 from .shapes import (_ENCODED_CHARS, _a_pattern, _JOINERS, _KEYLIKE_TOKEN, _LOCAL_TOKEN, EMAIL_PART, ENCODED_MIN, ROLE_MAILBOXES,
@@ -35,10 +35,23 @@ PASSES = (
     "_turned",        # a secret printed turned around (`rev`, rot13), found the first time it is seen
     "_known_encoded", # a value masked before, encoded (base64, base32, hex, decimal; reversed; twice)
     "_known_pieces",  # a piece of a secret masked before, cut off or joined to other characters
+    "_short_pieces",  # a shorter piece of a secret a rule found, or one with other marks in it, standing alone
     "_login_pieces",  # a short start or end of a secret masked before, where a URL has its password
     "_spelled",       # a secret masked before with marks between its characters (`['g', 'h', …]`, `\/`)
     "_email_parts",   # the local part of an email masked before, alone
 )
+
+
+SHORT_PIECE = 6  # characters of a secret in a row, its format's label aside, to be a piece of it standing alone
+SHORT_SECRET = 8  # characters of a secret at least, for a piece of it to be looked for
+# A run of a text, up to a space, a quote or an escaped line break; and the parts of it a script may have joined.
+_RUN = re.compile(r"\\+[nrt]|(?:(?!\\+[nrt])[^\s\"'`])+")
+_RUN_PART = re.compile(r"[^:=,;|<>(){}\[\]]+")
+_RUN_EDGES = ".*\u2026,;:!?()[]{}<>|=\\"  # an elision's marks, a sentence's, a label's
+_KEY_LABEL = re.compile(r"(?:[A-Za-z]+\d{0,2}[_-])+")  # `sk_live_`, `sk-proj-`, `ghp_`: a key's kind, nothing of it
+_A_NUMBER = re.compile(r"[\d.,:/_+-]+")
+_A_WORD = re.compile(r"[A-Z]?[a-z]+")
+_HEX = re.compile(r"[0-9a-f]+|[0-9A-F]+")
 
 
 LOGIN_PIECE = 4  # characters of a secret beside a URL's host or user, at least, to be a piece of it
@@ -529,6 +542,79 @@ class Passes:
                     break
         return out
 
+    def _short_secrets(self) -> tuple[dict[str, list[str]], frozenset[str]]:
+        """(every SHORT_PIECE characters in a row -> the secrets holding them, the secrets) of those a rule found: a
+        guess alone (the model's, entropy's) may be an id or a file's name, and pieces of one are everywhere.
+        Built again only when the vault changes."""
+        version = (len(self.vault), self.vault.mark(), getattr(self.detector, "generation", None))
+        if getattr(self, "_short_version", None) != version:
+            grams: dict[str, list[str]] = {}
+            secrets = set()
+            passed = getattr(self.detector, "pass_types", frozenset())
+            released = getattr(self.detector, "lets_through", None)
+            for value in list(self.vault._values.values()):
+                if not isinstance(value, str) or not SHORT_SECRET <= len(value) <= 512 or "SECRET" in passed \
+                        or self.vault.kind_of(value) != "SECRET" or any(c.isspace() for c in value):
+                    continue
+                sources = self.vault.sources_of(value)
+                if "decoded" in sources or not sources - {"known", "pf-serve", "rules:entropy"} \
+                        or released and released(value, sources, "SECRET"):
+                    continue
+                if _HEX.fullmatch(value) and sources <= GUESSING | {"known"}:
+                    continue  # a commit or a digest a `name = value` took: its short form is in every git log
+                secrets.add(value)
+                for i in range(len(value) - SHORT_PIECE + 1):
+                    held = grams.setdefault(value[i:i + SHORT_PIECE], [])
+                    if value not in held:
+                        held.append(value)
+            self._short, self._short_version = (grams, frozenset(secrets)), version
+        return self._short
+
+    def _short_pieces(self, scan: Scan, spans: list[Span]) -> list[Span]:
+        """A piece of a secret a rule found, SHORT_PIECE characters or more, standing alone: `print(pw[-9:])`, a key
+        shown as `…KqED1xY`, `cut -c5-14`; and one of any length with a mark no key has (`Kq7v&X2!mLp9`), which
+        _known_pieces does not read. Only a whole run of the text, or a whole part of one between its marks, and
+        not a word, a number or a key's label: those are in any text."""
+        grams, _ = self._short_secrets()
+        if not grams:
+            return []
+        text = scan.text
+        cached = scan.derived[4].get("short")
+        if cached is None or cached[0] != self._short_version:
+            found = []
+            for m in _RUN.finditer(text):
+                if m.end() - m.start() < SHORT_PIECE:
+                    continue
+                run = m.group()
+                if hit := self._a_piece(run, grams):
+                    found.append((m.start() + hit[0], m.start() + hit[1]))
+                    continue
+                for part in _RUN_PART.finditer(run):
+                    if part.end() - part.start() >= SHORT_PIECE and (hit := self._a_piece(part.group(), grams)):
+                        found.append((m.start() + part.start() + hit[0], m.start() + part.start() + hit[1]))
+            cached = scan.derived[4]["short"] = (self._short_version, found)
+        exact = _exact(spans)
+        return [Span(a, b, "SECRET", 1.0, "known") for a, b in cached[1]
+                if not any(s.start < b and a < s.end for s in exact)]
+
+    def _a_piece(self, run: str, grams: dict[str, list[str]]) -> tuple[int, int] | None:
+        """Where run, its edges' marks aside, is a piece of a secret (_short_secrets), or None."""
+        for piece in dict.fromkeys((run, run.strip(".*\u2026"), run.strip(_RUN_EDGES))):
+            if len(piece) < SHORT_PIECE:
+                continue
+            for value in grams.get(piece[:SHORT_PIECE], ()):
+                if len(piece) >= len(value) or piece not in value:
+                    continue
+                label = m.end() if (m := _KEY_LABEL.match(value)) and value.startswith(piece) else 0
+                own = piece[label:]
+                word = own.strip("-_./+:=,;@#$%&!?*")  # `token:` is a word too
+                if len(own) < SHORT_PIECE or not word or _A_NUMBER.fullmatch(own) or _A_WORD.fullmatch(word) or _a_name(word) \
+                        or "KEEPMUM_" in piece or self._a_fake(piece):
+                    continue
+                a = run.index(piece)
+                return a, a + len(piece)
+        return None
+
     def _login_pieces(self, scan: Scan, spans: list[Span]) -> list[Span]:
         """The end of a secret masked before, in front of `@host`, or its start after `scheme://user:`: under
         SECRET_PIECE characters, where only a password goes. A model comparing its base64 with `.env` printed
@@ -546,7 +632,7 @@ class Passes:
                 if piece.isdigit() or _a_name(piece) or "KEEPMUM_" in piece or any(s.start < b and a < s.end for s in exact):
                     continue
                 if secrets is None:
-                    secrets = set(self._secret_pieces().values())
+                    secrets = {*self._secret_pieces().values(), *self._short_secrets()[1]}
                 if any(len(v) > b - a and fits(v, piece) for v in secrets):
                     out.append(Span(a, b, "SECRET", 1.0, "known"))
         return out

@@ -1418,3 +1418,54 @@ def test_a_port_or_a_word_beside_a_host_is_no_piece_of_a_secret(secret, text):
         assert r.redact_text(text) == text
     else:  # the password of a URL is masked by its rule, whatever the word
         assert "ci:" in r.redact_text(text)
+
+
+# --- A short piece of a secret, standing alone (Dec 27) ---------------------------------------------------
+
+_SHOWN = {
+    "connection string": ("DATABASE_URL=postgres://orders:{}@db.internal:5432/orders", _PW),
+    "a short password": ("DATABASE_URL=postgres://orders:{}@db.internal/x", "Tr0ub4dor3x"),
+    "a password with marks": ("ADMIN_PASSWORD={}", "Kq7v&X2!mLp9RtW4"),
+    "a key": ("STRIPE_SECRET_KEY={}", _LIVE),
+}
+_PRINTED = ["{}", "tail: {}", "'{}'", "`{}`", "last=...{}", "{}...", "start={}***", "…{}", '{{"out": "x\\n{}\\n"}}',
+            "({})", "pw={}|len=9", "It ends in {}."]
+
+
+@pytest.mark.parametrize("printed", _PRINTED)
+@pytest.mark.parametrize("shown", _SHOWN)
+def test_a_piece_of_a_secret_standing_alone_is_masked(shown, printed):
+    line, secret = _SHOWN[shown]
+    for n in (6, 7, 9, 10, 12, 14):
+        if n >= len(secret):
+            continue
+        at = len("sk_live_") if secret == _LIVE else 0
+        for piece in (secret[:n], secret[-n:], secret[at + 2:at + 2 + n]):
+            own = piece[at:] if secret.startswith(piece) else piece
+            if len(own) < 6 or own.isalpha() and (own.islower() or own.isupper() or own.istitle()):  # a word's shape
+                continue
+            r = Redactor(Pipeline(RulesDetector(), None), Vault(b"0" * 32))
+            r.redact_text(line.format(secret))
+            text = printed.format(piece)
+            assert piece not in round_trip(r, text), (n, piece)
+
+
+@pytest.mark.parametrize("secret, text", [
+    ("production-Zq8vX2mN4p", "deploy to production now"),
+    ("Password2024-Zq8vX2", "the 2024-1 release; Passwo"),
+    (_LIVE, "a key starts with sk_live_ and not sk_test_"),
+    (_LIVE, "sk_live_BdIm..."),  # 4 characters of a key's own: how people show which key
+    ("orders.internal.Zq8v", "orders internal orders.internal"),
+    ("Kq7v&X2!mLp9RtW4", "Kq7v9 X2mLp9 RtW4x W4 mLp9R"),
+])
+def test_words_numbers_and_labels_a_secret_shares_go_as_they_are(secret, text):
+    r = Redactor(Pipeline(RulesDetector(), None), Vault(b"0" * 32))
+    r.redact_text(f"STRIPE_KEY={secret}" if secret == _LIVE else f"ADMIN_PASSWORD={secret}")
+    assert r.redact_text(text) == text
+
+
+def test_a_commit_taken_for_a_secret_leaves_its_short_form_alone():
+    r = Redactor(Pipeline(RulesDetector(), None), Vault(b"0" * 32))
+    sha = "9f3c2ab17d5e4086b1c2d3e4f5a60718293a4b5c"
+    r.redact_text(f"deploy_token={sha}")
+    assert r.redact_text(f"{sha[:7]} fix: the build\n{sha[:10]} docs") == f"{sha[:7]} fix: the build\n{sha[:10]} docs"
