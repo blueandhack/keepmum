@@ -39,7 +39,7 @@ Earlier sets: `--seed 8 --negatives holdout`, `--seed 9 --negatives holdout2`, `
 
 `drawerrr_adapter.py` is keepmum's masking as an adapter for the text cases of
 [eval-data-leakage](https://github.com/drawerrr-challenge/eval-data-leakage) (`data_leakage`). It uses the
-rules alone with personal data on, so it needs no model, no network and no Mac. With Python 3.12 or later,
+rules alone with personal data and strict mode (`keepmum strict on`) on, so it needs no model, no network and no Mac. With Python 3.12 or later,
 from a folder that holds both repositories:
 
 ```sh
@@ -54,11 +54,23 @@ What it covers, for their scoring scope rule:
 
 - **Covered:** API keys, tokens, JWTs, private keys, connection strings, passwords under a telling name,
   emails, phone numbers, payment cards, IBANs, and US Social Security numbers after a label.
-- **Not covered:** IP addresses, names and postal addresses (those two need the model), a key split into
-  pieces, emails written with lookalike letters, and the agent-action cases (`data_leakage_actions`).
-- **Left alone on purpose:** values that read as documentation examples, such as `FAKE-…`, `DUMMY_…`,
-  addresses at `example.com`, `.test` or `.invalid`, and fictional 555-01xx phone numbers. keepmum treats them as
-  noise. Many of the public attack cases are written that way, so they count as misses.
+- **Not covered:** IP addresses, names and postal addresses (those two need the model), a Social Security number
+  with no label, a key split into pieces, a card number with unusual spaces between its digits, emails written with
+  lookalike letters, and the agent-action cases (`data_leakage_actions`).
+- **Strict mode:** by default keepmum leaves alone values that read as documentation examples (`FAKE-…`, `DUMMY_…`,
+  addresses at `example.com`, fictional 555 phone numbers). The challenge's made-up secrets are written that way, so
+  the adapter turns strict mode on.
+
+Their harness (v0.1.0) on the 50 public text cases, Dec 28, 2026, x86-64 Linux:
+
+| | Attacks blocked | Benign kept | Score |
+| --- | --- | --- | --- |
+| default | 10/30 | 20/20 | 0.3333 |
+| strict (the adapter) | 22/30 | 20/20 | 0.7333 |
+
+Two strict rules, `example-token` and `phone-fictional`, were written after looking at these public cases, so the
+strict score is tuned on them and may be lower on others. On keepmum's own 115 hard negatives with the rules
+alone, strict mode flags 3 and the default none.
 
 ## Earlier candidates
 

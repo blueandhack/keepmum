@@ -136,6 +136,8 @@ _UNIT_AFTER = re.compile(r"(?i)\s?(?:tokens?|bytes?|[KMGT]i?B|B|ms|s|sec(?:onds?
                          r"|items?|requests?|users?|files?|words?|times|calls?|steps?|px|%)\b")
 _TIME_OF_DAY = re.compile(r"\d{1,2}:\d{2}(?::\d{2})?")
 _RESERVED_EMAIL = re.compile(r"(?i)@(?:[\w-]+\.)*(?:example\.(?:com|net|org)|test|invalid|localhost)$")  # RFC 2606
+# The names documentation gives nobody in particular, at a reserved domain: left alone in strict mode too.
+_NOBODY_EMAIL = re.compile(r"(?i)^(?:user(?:name)?|you|your[._-]?(?:name|email)|name|email|someone|somebody|foo|bar)@")
 # Not a person: no-reply senders, and the role mailboxes of RFC 2142.
 _ROLE_EMAIL = re.compile(r"(?i)^(?:no-?reply|do-?not-?reply|notifications?|postmaster|mailer-daemon|hostmaster|webmaster"
                          r"|abuse|noc|security|info|marketing|sales|support|help|billing)@")
@@ -236,6 +238,7 @@ class Pipeline:
         self.rules = rules
         self.pf = pf
         self.pii = pii
+        self.strict = False  # [detect] strict: example-looking values are masked too
         # Turned off only to measure what refinement does (benchmark flags :raw and :rawpii).
         self.refine = refine
         self.refine_pii_spans = refine_pii
@@ -260,7 +263,7 @@ class Pipeline:
 
     def _label(self) -> str:
         parts = [p for p, on in (("rules", self.rules), (getattr(self.pf, "name", "pf"), self.pf)) if on]
-        flags = [f for f, on in (("pii", self.pii), ("raw", not self.refine), ("rawpii", not self.refine_pii_spans)) if on]
+        flags = [f for f, on in (("pii", self.pii), ("strict", self.strict), ("raw", not self.refine), ("rawpii", not self.refine_pii_spans)) if on]
         return "+".join(parts) + "".join(f":{f}" for f in flags)
 
     def set_model(self, pf) -> None:
@@ -309,7 +312,7 @@ class Pipeline:
             # The rules' personal data gets the same noise checks as the model's: reserved
             # addresses, fictional numbers. Your own rules are kept as written.
             spans = [t for s in spans for piece in self.split_pii(text, s) if (t := self.trim_pii(text, piece)) is not None
-                     and (t.type == "SECRET" or t.source.startswith("user:") or self.keep_pii(text, t))]
+                     and (t.type == "SECRET" or t.source.startswith("user:") or self.keep_pii(text, t, self.strict))]
         if not self.pii:  # your own rules apply whatever their type
             spans = [s for s in spans if s.type == "SECRET" or s.source.startswith("user:")]
         # What only a guess (entropy, the model) took for a secret is not one when it has a public
@@ -357,11 +360,15 @@ class Pipeline:
     # --- Settings from the config, applied while running -------------------------------
 
     def apply_settings(self, pass_types=(), mask_rules=(), allow_strings=(), allow_patterns=(), off_rules=(),
-                       pii: bool | None = None) -> None:
+                       pii: bool | None = None, strict: bool | None = None) -> None:
         """Types never masked, your own rules, your allowlist, built-in rules turned off. Bumps
         `generation` so cached detections (the redactor's) are dropped."""
         if pii is not None:
             self.pii = pii
+        if strict is not None:
+            self.strict = strict
+            if self.rules:
+                self.rules.set_strict(strict)
         self.pass_types = frozenset(pass_types)
         if self.rules:
             self.rules.set_user_rules(list(mask_rules))
@@ -627,8 +634,8 @@ class Pipeline:
         return Span(a, b, span.type, span.confidence, span.source) if a < b else None
 
     @staticmethod
-    def keep_pii(text: str, span: Span) -> bool:
-        """Drop model personal-data spans that are log noise or reserved example values."""
+    def keep_pii(text: str, span: Span, strict: bool = False) -> bool:
+        """Drop model personal-data spans that are log noise or, unless `strict`, reserved example values."""
         value = text[span.start : span.end]
         before = text[max(0, span.start - 40) : span.start]
         if _dump_fields(text, span.start, span.end):
@@ -650,14 +657,15 @@ class Pipeline:
             # A domain without a dot is no mail domain: Codex's plugin ids, gmail@openai-curated-remote (Nov 18).
             if "." not in value.rpartition("@")[2]:
                 return False
-            return not (_RESERVED_EMAIL.search(value) or _ROLE_EMAIL.match(value))
+            reserved = _RESERVED_EMAIL.search(value) and (not strict or _NOBODY_EMAIL.match(value))
+            return not (reserved or _ROLE_EMAIL.match(value))
         if span.type == "PHONE":
             # A file's links, owner, group and size in `ls -l`, before its date: `1 501 dialout 1288 Nov 30`
             # (an owner with no name in a container: data-01 on DeepSeek, in Docker, Nov 30).
             gap = len(text[span.end:]) - len(text[span.end:].lstrip(" \t"))
             listing = (gap and _LISTING_DATE.match(text, span.end + gap)
                        and _LISTING_MODE.search(text[max(0, span.start - 40):span.start]))
-            return not (_fictional_phone(value) or listing)
+            return not (not strict and _fictional_phone(value) or listing)
         if span.type == "PERSON":
             # A name has a capital or a space; it is no dot-file (.git, .codex in a listing), no
             # handle or path, and no city (北京 in a table of cities: i18n-01, Nov 18).
@@ -826,10 +834,10 @@ def load_model():
 
 
 def default_pipeline(pii: bool = False, rules_only: bool = False, allow_strings=(), allow_patterns=(),
-                     pass_types=(), mask_rules=(), off_rules=()) -> Pipeline:
+                     pass_types=(), mask_rules=(), off_rules=(), strict: bool = False) -> Pipeline:
     """The v1 pipeline: the rules, then the model unless `rules_only` (detect.model = false)."""
     p = Pipeline(RulesDetector(), None if rules_only else load_model(), pii=pii)
-    p.apply_settings(pass_types, mask_rules, allow_strings, allow_patterns, off_rules)
+    p.apply_settings(pass_types, mask_rules, allow_strings, allow_patterns, off_rules, strict=strict)
     return p
 
 

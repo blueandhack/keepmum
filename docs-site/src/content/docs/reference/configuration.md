@@ -9,6 +9,7 @@ Optional, in `~/.config/keepmum/config.toml`. Unknown keys and bad values are er
 [detect]
 pii = false            # also mask names, emails, phones, addresses, account numbers (`keepmum pii on|off`)
 model = true           # the local model after the rules; false: the rules alone (`keepmum model on|off`)
+strict = false         # also mask values that look like examples: FAKE-…, user addresses at example.com (`keepmum strict on|off`)
 observe = false        # count what would be masked, but send requests UNMASKED (`keepmum observe on|off`)
 pass = []              # types never masked, e.g. ["PERSON", "DATE"] (`keepmum types pass person`)
 

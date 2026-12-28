@@ -23,6 +23,7 @@ def redact(tmp_path, monkeypatch):
     ("Contact maria.keller@brightforge.io for reset", "maria.keller@brightforge.io"),
     ("callback 415-732-0999 ext 42", "415-732-0999"),
     ("SSN: 412-55-8192", "412-55-8192"),
+    ("token FAKE-Zq8vX2mN4pL7 in use", "FAKE-Zq8vX2mN4pL7"),  # strict mode is on
     ("card=5105105105105100", "5105105105105100"),
 ])
 def test_values_are_masked_without_the_model(redact, text, value):

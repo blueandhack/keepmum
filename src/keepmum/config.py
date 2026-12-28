@@ -100,7 +100,7 @@ from .restore import DEFAULT_POLICY
 
 _SCHEMA = {
     "server": {"port": int, "upstream": str},
-    "detect": {"pii": bool, "model": bool, "observe": bool, "pass": list},
+    "detect": {"pii": bool, "model": bool, "strict": bool, "observe": bool, "pass": list},
     "allowlist": {"strings": list, "patterns": list},
     "rules": {"mask": list, "off": list},
     "log": {"level": str, "previews": bool, "context": bool, "values": bool, "keep_days": int},
@@ -149,6 +149,7 @@ class Config:
     upstream: str = "https://api.anthropic.com"
     pii: bool = False
     model: bool = True
+    strict: bool = False
     observe: bool = False
     pass_types: list[str] = field(default_factory=list)
     mask_rules: list[dict] = field(default_factory=list)
@@ -240,6 +241,7 @@ def load(path: Path | None = None) -> Config:
         raise ConfigError(f"{path}: server.upstream must be an http(s) URL")
     cfg.pii = detect.get("pii", cfg.pii)
     cfg.model = detect.get("model", cfg.model)
+    cfg.strict = detect.get("strict", cfg.strict)
     cfg.observe = detect.get("observe", cfg.observe)
     from .detect import TYPES
 

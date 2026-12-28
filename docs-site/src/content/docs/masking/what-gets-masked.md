@@ -18,6 +18,8 @@ Personal data is off by default: only secrets and your own rules are masked unti
 
 An email address at a public mail service (Gmail, Outlook, Yahoo, iCloud, Proton and the like) keeps its domain: only the part before the @, the person, is masked (`KEEPMUM_EMAIL_3f2a91c0@gmail.com`), so a model can still count or group addresses by provider. Any other address is masked whole, domain included, since a company's domain can name an employer. Your own rules are kept as written.
 
+Values that look like examples are left alone, since code and documentation are full of them: `FAKE-…`, `DUMMY_…`, addresses at `example.com` or `.test`, 555-01xx phone numbers. `keepmum strict on` masks these too. Templates (`<your-key>`, `your_token`), the best-known example keys and test cards, and an address such as `user@example.com` still pass. A value masked while strict was on stays masked until keepmum restarts.
+
 A rule turned off stops masking only what it alone finds: other rules and the local model still apply, so for one value an exception is narrower. Values masked earlier in a session follow your changes: once every detector that found a value is off, or the value has an exception, it goes as is. Your own mask rules apply even with personal data off.
 
 Running proxies pick up every change on their next request; the Mac app's Detection page edits the same settings and shows, per type, how many values were found, allowed by an exception, passed through by your settings, and masked. The same settings live in the [config file](/docs/reference/configuration/) under `[detect]`, `[rules]` and `[allowlist]`.
