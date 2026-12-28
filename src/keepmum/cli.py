@@ -83,7 +83,7 @@ def _pipeline_or_exit(pii: bool, rules_only: bool, who: str):
     try:
         return default_pipeline(pii=pii or cfg.pii, rules_only=rules_only or not cfg.model, allow_strings=cfg.allow_strings,
                                 allow_patterns=cfg.allow_patterns, pass_types=cfg.pass_types, mask_rules=cfg.mask_rules,
-                                off_rules=cfg.off_rules)
+                                off_rules=cfg.off_rules, strict=cfg.strict)
     except ModelUnavailable as e:
         typer.echo(f"keepmum {who}: {e}", err=True)
         raise typer.Exit(2)
@@ -551,6 +551,31 @@ def pii(action: str = typer.Argument("status", help="on, off, or status")) -> No
         raise typer.Exit(2)
     typer.echo("personal data: masked, along with secrets" if on
                else "personal data: not masked; names, emails, phones and addresses go out as they are", err=True)
+    if action != "status":
+        typer.echo("Running proxies switch on their next request.", err=True)
+
+
+@app.command()
+def strict(action: str = typer.Argument("status", help="on, off, or status")) -> None:
+    """Strict (on): also mask values that look like examples (FAKE-…, DUMMY_…, addresses at example.com, 555-01xx
+    phone numbers). Off, the default: they are left alone, as documentation is full of them."""
+    from .config import ConfigError
+
+    cfg = _config()
+    if action in ("on", "off"):
+        try:
+            _update_config(cfg.path, "detect", "strict", action == "on", f"keepmum strict {action}")
+        except (ConfigError, OSError) as e:
+            typer.echo(f"keepmum strict: {e}", err=True)
+            raise typer.Exit(1)
+        on = action == "on"
+    elif action == "status":
+        on = cfg.strict
+    else:
+        typer.echo("keepmum strict: use on, off or status", err=True)
+        raise typer.Exit(2)
+    typer.echo("strict: values that look like examples are masked too" if on
+               else "not strict: values that look like examples (FAKE-…, user@example.com) go out as they are", err=True)
     if action != "status":
         typer.echo("Running proxies switch on their next request.", err=True)
 

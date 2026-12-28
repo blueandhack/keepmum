@@ -61,6 +61,7 @@ class Rule:
     # "assignment": the regex ends where the value starts (its groups: "key", the name, and "open",
     # an opening quote if any), and assignment_value finds where the value ends.
     scan: str | None = None
+    strict: bool = False  # only in strict mode ([detect] strict)
 
 
 # What may follow the end of an unquoted value: the end, a space, punctuation, another escape, or
@@ -1497,18 +1498,15 @@ class RulesDetector:
                 prose_guard=r.get("prose_guard", False),
                 min_classes=r.get("min_classes", 0),
                 scan=r.get("scan"),
+                strict=r.get("strict", False),
             )
             for r in cfg.get("rule", [])
         ]
         allow = cfg.get("allowlist", {})
         self.allowlist = Allowlist(allow.get("strings", ()), allow.get("patterns", ()))
         f = cfg.get("filters", {})
-        self._placeholder_filters = [re.compile(f[k]) for k in ("stopwords", "placeholder", "public") if k in f]
-        if "repeated" in f:  # not a plain search: how much of the value its runs are (_Repeated)
-            self._placeholder_filters.append(_Repeated(re.compile(f["repeated"])))
-        self._placeholder_filters.append(_Sequential())
-        self._all_filters = self._placeholder_filters + [re.compile(f[k]) for k in ("reference", "numeric") if k in f] + [_PathReference()]
-        self._prose_filters = self._all_filters + [re.compile(f[k]) for k in ("identifier",) if k in f]
+        self._filters = f
+        self.set_strict(False)
         self.entropy = cfg.get("entropy", {"enabled": False})
         if self.entropy.get("enabled"):
             self._skip_before = re.compile(self.entropy["skip_before"])
@@ -1516,6 +1514,18 @@ class RulesDetector:
         self.iban = cfg.get("iban", {"enabled": False})
         self.user_rules: list[Rule] = []
         self.off: frozenset[str] = frozenset()  # built-in rules and checks turned off ([rules] off)
+
+    def set_strict(self, on: bool) -> None:
+        """Strict ([detect] strict): a value that calls itself an example (`FAKE-…`, `…EXAMPLE`) is judged as any other."""
+        self.strict = on
+        f = self._filters
+        words = "placeholder_strict" if on else "placeholder"
+        self._placeholder_filters = [re.compile(f[k]) for k in ("stopwords", words, "public") if k in f]
+        if "repeated" in f:  # not a plain search: how much of the value its runs are (_Repeated)
+            self._placeholder_filters.append(_Repeated(re.compile(f["repeated"])))
+        self._placeholder_filters.append(_Sequential())
+        self._all_filters = self._placeholder_filters + [re.compile(f[k]) for k in ("reference", "numeric") if k in f] + [_PathReference()]
+        self._prose_filters = self._all_filters + [re.compile(f[k]) for k in ("identifier",) if k in f]
 
     def set_user_rules(self, rules: list[dict]) -> None:
         """Your own patterns ([rules] mask): always masked, never filtered as placeholders.
@@ -1551,7 +1561,7 @@ class RulesDetector:
         joined, unjoined = _blank(text, blanks), []
         blank_ends = {b: a for a, b in blanks}
         for rule in self.rules + self.user_rules:
-            if not rule.user and (rule.id in self.off or not personal and rule.type != "SECRET"):
+            if not rule.user and (rule.id in self.off or not personal and rule.type != "SECRET" or rule.strict and not self.strict):
                 continue
             if rule.keywords and not any(k in lowered for k in rule.keywords):
                 continue
@@ -1617,7 +1627,7 @@ class RulesDetector:
                             start, end, value = a, b, src[a:b]
                 if not rule.user and is_pattern(src[max(0, start - 8):end]):
                     continue  # a regex, not a value: the model's own pattern for one
-                if not rule.user and rule.scan != "assignment" and _FRAME_ONLY.fullmatch(value):
+                if not (rule.user or rule.strict) and rule.scan != "assignment" and _FRAME_ONLY.fullmatch(value):
                     continue  # `xoxb-12345678901-12345678901-`: ids before a key's random part, not one
                 if rule.scan == "assignment" and _PREFIX_ONLY.fullmatch(value):
                     continue  # `STRIPE_SECRET_KEY=sk_live_`: what kind of key, not one (an example, a key's start)

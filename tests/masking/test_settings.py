@@ -257,6 +257,54 @@ def test_pii_command_switches_personal_data_and_is_audited(tmp_path, monkeypatch
 
 
 
+# --- Strict mode ([detect] strict) --------------------------------------------------------
+
+EXAMPLES = [  # what strict mode masks and the default leaves alone: (text, the value)
+    ("DB_PASSWORD=dummy-Zq8vX2mN4pL7", "dummy-Zq8vX2mN4pL7"),
+    ("deploy with FAKE-Zq8vX2mN4pL7 today", "FAKE-Zq8vX2mN4pL7"),
+    ("write to maria.keller@example.com", "maria.keller@example.com"),
+    ("call 415-555-0123 now", "415-555-0123"),
+    ("call (555) 012-3456 now", "(555) 012-3456"),
+]
+STILL_NONE = ["API_KEY=<your-key-here>", "API_KEY=your_api_key_1", "API_KEY=${API_KEY}", "write to user@example.com",
+              "#define DUMMY_VALUE_SIZE 3", "call 000-000-0000 now", "AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE"]
+
+
+@pytest.mark.parametrize("text, value", EXAMPLES)
+def test_strict_masks_example_values_and_can_be_switched_while_running(text, value):
+    p = Pipeline(RulesDetector(), None, pii=True)
+    assert p.detect(text) == []
+    p.apply_settings(strict=True)
+    assert values(text, p.detect(text)) == [value] and "strict" in p.name
+    p.apply_settings()  # another setting changed: strict stays
+    assert values(text, p.detect(text)) == [value]
+    p.apply_settings(strict=False)
+    assert p.detect(text) == []
+
+
+@pytest.mark.parametrize("text", STILL_NONE)
+def test_strict_still_leaves_templates_and_nobodys_values(text):
+    p = Pipeline(RulesDetector(), None, pii=True)
+    p.apply_settings(strict=True)
+    assert p.detect(text) == []
+
+
+def test_strict_command_is_saved_and_audited(tmp_path, monkeypatch):
+    from typer.testing import CliRunner
+
+    from keepmum.audit import read
+    from keepmum.cli import app
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    path = tmp_path / ".config" / "keepmum" / "config.toml"
+    run = lambda *a: CliRunner().invoke(app, list(a))
+    assert run("strict", "on").exit_code == 0 and config_mod.load(path).strict is True
+    assert "masked too" in run("strict").output
+    assert run("strict", "off").exit_code == 0 and config_mod.load(path).strict is False
+    entries = [e for e in read(path.parent / "audit.jsonl") if e["event"] == "config"]
+    assert entries[-1]["weakens"] and entries[-1]["by"] == "keepmum strict off"
+
+
 # --- Built-in rules turned off ([rules] off) ----------------------------------------------
 
 

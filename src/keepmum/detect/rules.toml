@@ -40,6 +40,9 @@ patterns = [
 # Terraform's `(sensitive value)`, `(encrypted)`, `[FILTERED]`.
 stopwords = '''(?i)^(?:true|false|null|none|nil|undefined|required|optional|string|str|bool|boolean|int|integer|number|object|any|bearer|basic|password|passwd|pass|pwd|secret|secrets|token|changeme|example|sample|dummy|test|testing|placeholder|redacted|hidden|masked|protected|sensitive|sensitive[ _-]value|encrypted|filtered|omitted|elided|withheld|censored|obfuscated|scrubbed|sanitized|concealed|todo|tbd|fixme|ollama|lm-?studio|empty|(?:sk-)?no-key(?:-required|-needed)?|not-(?:needed|required|used)|n/?a|\*+|x{3,}|\.{3,})$'''
 placeholder = '''(?i)^(?:my[_-]|(?:my|your)(?:pass(?:word)?|secret|token|api_?key)\d*$|insert[_-]|replace[_-]|enter[_-]|sample|dummy|fake|<|\{\{|\[\[|keepmum_|\[[a-z ]{3,24}\]?$)|(?:^|[_-])your[_-]|example|placeholder|redacted|(?:\.{3}|…)$'''
+# The same in strict mode ([detect] strict), where a value that only calls itself an example (`FAKE-…`,
+# `DUMMY_…`, `…EXAMPLE`) is masked: templates and stand-ins for a value still are none.
+placeholder_strict = '''(?i)^(?:(?:my|your)(?:pass(?:word)?|secret|token|api_?key)\d*$|insert[_-]|replace[_-]|enter[_-]|<|\{\{|\[\[|keepmum_|\[[a-z ]{3,24}\]?$)|(?:^|[_-])your[_-]|placeholder|redacted|(?:\.{3}|…)$'''
 # References to a value held elsewhere: env vars, template variables (f"token = {GITHUB}", self-01),
 # attribute access, calls, a list built from them (`[m.group() for …]`, rotate-01) or of strings
 # (`['apiVersion: v1', …]`), a label and a number (`chars=32`: k8s-01 on Codex, Nov 19), a regex's
@@ -692,6 +695,16 @@ group = 1
 keywords = ["cookie"]
 filters = "all"
 
+# Only in strict mode: a token that calls itself a stand-in (`FAKE-AKIA…0001`, `DUMMY_sk_live_…9c2b`), with a
+# digit in it, as a key has. A constant's name in capitals with no digit (DUMMY_VALUE) is none.
+[[rule]]
+id = "example-token"
+strict = true
+regex = '''(?<![\w-])((?:FAKE|DUMMY)[_-](?=[\w-]*\d)[\w-]{7,})(?![\w-])'''
+group = 1
+keywords = ["fake", "dummy"]
+confidence = 0.8
+
 # --- Personal data (pii = true) -----------------------------------------------------
 # Found without the model. The model finds names, addresses and personal URLs too.
 
@@ -729,6 +742,17 @@ group = 1
 keywords = ["phone", "tel", "mobile", "cell", "whatsapp", "sms", "fax"]
 type = "PHONE"
 confidence = 0.9
+
+# Only in strict mode: a number in 555, which nobody has, however its next digits are written
+# ((555) 010-0200): the rule above takes only numbers that could be someone's.
+[[rule]]
+id = "phone-fictional"
+strict = true
+regex = '''(?<![\w.+/-])((?:\+?1[ .-]?)?(?:\(555\)[ ]?|555[ .-])\d{3}[ .-]\d{4})(?![\w.-]|:\d)'''
+group = 1
+keywords = ["555"]
+type = "PHONE"
+confidence = 0.8
 
 [[rule]]
 id = "us-ssn"

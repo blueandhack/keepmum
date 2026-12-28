@@ -296,7 +296,7 @@ def _defaults():
 def config_state(cfg) -> dict:
     """The settings that decide what is masked and where it goes, with nothing that is a value."""
     return {
-        "observe": cfg.observe, "model": cfg.model, "pii": cfg.pii,
+        "observe": cfg.observe, "model": cfg.model, "pii": cfg.pii, "strict": cfg.strict,
         "pass": sorted(cfg.pass_types), "rules_off": sorted(cfg.off_rules),
         "mask_rules": sorted(f"{r['name']} ({r['type']}) #{_fingerprint('pattern', r['pattern'])}" for r in cfg.mask_rules),
         "allow_strings": sorted(_fingerprint("string", s) for s in cfg.allow_strings),
@@ -336,6 +336,7 @@ def config_state(cfg) -> dict:
 # removed from it do (your own mask rules).
 _SETTINGS = {
     "observe": ("detect.observe", True), "model": ("detect.model", False), "pii": ("detect.pii", False),
+    "strict": ("detect.strict", False),
     "pass": ("detect.pass", "added"), "rules_off": ("rules.off", "added"), "mask_rules": ("rules.mask", "removed"),
     "allow_strings": ("allowlist.strings", "added"), "allow_patterns": ("allowlist.patterns", "added"),
     "upstream": ("server.upstream", "any"), "gateways": ("gateways", "added"), "destinations": ("destinations", "added"), "previews": ("log.previews", None), "context": ("log.context", None),
@@ -346,7 +347,7 @@ _SETTINGS = {
     "injection_confirm": ("guard.injection_confirm", True),
 }
 # Settings newer than some logs: missing from a recorded state is not a change.
-_ADDED_LATER = {"context", "values", "log_keep_days", "gateways", "destinations", "guard", "harm", "harm_model", "commands", "local_servers", "local_skills",
+_ADDED_LATER = {"strict", "context", "values", "log_keep_days", "gateways", "destinations", "guard", "harm", "harm_model", "commands", "local_servers", "local_skills",
                 "injection_threshold", "injection_confirm", "harm_sensitivity", "local_handback", "local_handback_instructions",
                 "local_handback_review", "local_handback_harm", "local_handback_harm_instructions"}
 # Local is below block: a flagged request is answered (on this Mac) rather than refused.

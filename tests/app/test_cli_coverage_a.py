@@ -175,7 +175,7 @@ def test_a_settings_write_is_not_audited_when_the_file_then_fails_to_load(home, 
     assert "detect.observe" not in json.dumps(audit.read())
 
 
-@pytest.mark.parametrize("command", ["observe", "model", "pii"])
+@pytest.mark.parametrize("command", ["observe", "model", "pii", "strict"])
 def test_on_off_status_commands_check_their_word_and_report_a_failed_write(home, monkeypatch, command):
     from keepmum import config
     from keepmum.detect import pfserve

@@ -89,7 +89,7 @@ def build_proxy(cfg: Config, pii: bool | None = None, rules_only: bool = False, 
     # `rules_only` (--rules-only) holds for this run; otherwise detect.model decides, and can change.
     pipeline = default_pipeline(pii=pii, rules_only=rules_only or not cfg.model, allow_strings=cfg.allow_strings,
                                 allow_patterns=cfg.allow_patterns, pass_types=cfg.pass_types, mask_rules=cfg.mask_rules,
-                                off_rules=cfg.off_rules)
+                                off_rules=cfg.off_rules, strict=cfg.strict)
     from .detect.spancache import SpanStore
     from .vault import install_salt
 
@@ -119,7 +119,7 @@ def build_proxy(cfg: Config, pii: bool | None = None, rules_only: bool = False, 
             flagged.set_keep(new.log_keep_days)
         audit.note_config(new, "config file")
         pipeline.apply_settings(new.pass_types, new.mask_rules, new.allow_strings, new.allow_patterns, new.off_rules,
-                                pii=None if fixed_pii else new.pii)
+                                pii=None if fixed_pii else new.pii, strict=new.strict)
         if not fixed_pii:
             info["pii"] = new.pii
         info["detector"] = pipeline.name
