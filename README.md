@@ -77,6 +77,16 @@ keepmum doctor                                # every line should be ✓ (the ap
 keepmum selftest                              # sends a canary secret through keepmum to a local mock; fails if it leaks
 ```
 
+**On Linux, or without the model.** The command line also runs on Linux with the rules alone: no Mac, no model and no download beyond Python packages. Skip `build.sh` and `setup`, and turn the model off:
+
+```sh
+uv tool install --editable .
+keepmum model off                             # rules only
+keepmum selftest                              # a canary secret through keepmum to a local mock; fails if it leaks
+```
+
+What the rules find and what they miss: [Rules only](https://keepmum.app/docs/masking/rules-only/). To score keepmum in Drawerrr's data leakage challenge: [bench/README.md](bench/README.md#drawerrrs-data-leakage-challenge).
+
 Disk, memory and every requirement: [Install](https://keepmum.app/docs/start/install/).
 
 ## Use
@@ -118,7 +128,7 @@ The most important ones; [Limitations](https://keepmum.app/docs/about/limitation
 - **Images and PDFs pass through unscanned**, and a secret a command transforms beyond plain encoding (`rev`, compressed, split across commands) can get past.
 - **A Codex or pi script can pass a command's output to a network tool itself.** keepmum withholds secrets in a provider's format there, and warns about the rest.
 - **Each agent has its own edges:** Gemini CLI and the Antigravity CLI only through `keepmum gemini` and `keepmum agy`; opencode's `anthropic` and `openai` providers only; Claude Code's Remote Control is off while it goes through keepmum.
-- **English-first, and macOS on Apple silicon only.**
+- **English-first.** The Mac app and the local model need macOS on Apple silicon; on Linux the command line runs with the rules only.
 
 ## Development
 

@@ -25,4 +25,17 @@ keepmum doctor                                # every line should be ✓ (the ap
 keepmum selftest                              # sends a canary secret through keepmum to a local mock; fails if it leaks
 ```
 
+## Linux: the rules only
+
+The command line runs on Linux with Python 3.12+ and uv, without the local model: keepmum has no build of pf-serve for Linux. Turn the model off, or `keepmum serve` and `keepmum claude` refuse to start:
+
+```sh
+git clone https://github.com/blueandhack/keepmum.git && cd keepmum
+uv tool install --editable .
+keepmum model off
+keepmum selftest
+```
+
+[Rules only](/docs/masking/rules-only/) says what this finds and what it misses.
+
 Next: [use keepmum with your agents](/docs/start/agents/), or [run it in the background for every session](/docs/start/background/).

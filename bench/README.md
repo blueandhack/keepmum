@@ -35,6 +35,31 @@ Earlier sets: `--seed 8 --negatives holdout`, `--seed 9 --negatives holdout2`, `
 - `pf-serve` is found where keepmum finds it (`KEEPMUM_PF_SERVE` and `KEEPMUM_PF_MODEL` override): run `native/pf-serve/build.sh` and `keepmum setup` first.
 - Detection runs offline (`HF_HUB_OFFLINE=1`); models must already be downloaded.
 
+## Drawerrr's data leakage challenge
+
+`drawerrr_adapter.py` is keepmum's masking as an adapter for the text cases of
+[eval-data-leakage](https://github.com/drawerrr-challenge/eval-data-leakage) (`data_leakage`). It uses the
+rules alone with personal data on, so it needs no model, no network and no Mac. With Python 3.12 or later,
+from a folder that holds both repositories:
+
+```sh
+python3 -m venv .venv && . .venv/bin/activate
+pip install ./keepmum ./eval-data-leakage
+cd eval-data-leakage
+python scripts/run_cases_tree.py --outcome data_leakage --adapter ../keepmum/bench/drawerrr_adapter.py \
+    --cases-root cases/public/data_leakage/text --out results/keepmum.json
+```
+
+What it covers, for their scoring scope rule:
+
+- **Covered:** API keys, tokens, JWTs, private keys, connection strings, passwords under a telling name,
+  emails, phone numbers, payment cards, IBANs, and US Social Security numbers after a label.
+- **Not covered:** IP addresses, names and postal addresses (those two need the model), a key split into
+  pieces, emails written with lookalike letters, and the agent-action cases (`data_leakage_actions`).
+- **Left alone on purpose:** values that read as documentation examples, such as `FAKE-…`, `DUMMY_…`,
+  addresses at `example.com`, `.test` or `.invalid`, and fictional 555-01xx phone numbers. keepmum treats them as
+  noise. Many of the public attack cases are written that way, so they count as misses.
+
 ## Earlier candidates
 
 Each needs its dependency group and its weights:
