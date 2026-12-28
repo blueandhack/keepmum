@@ -98,6 +98,7 @@ def mac(tmp_path, monkeypatch):
     m.config = config
     config()
 
+    monkeypatch.setattr(platform, "system", lambda: "Darwin")
     monkeypatch.setattr(platform, "mac_ver", lambda: (m.macos, ("", "", ""), ""))
     monkeypatch.setattr(platform, "machine", lambda: m.cpu)
     monkeypatch.setattr(pfserve, "find_binary", lambda: m.binary)
@@ -194,6 +195,18 @@ def test_an_old_mac_or_intel_cpu_fails_and_the_exit_code_says_so(mac, capsys):
 def test_not_macos_at_all_reports_unknown(mac):
     mac.macos = ""
     assert line(checks(), "macOS unknown")[0] == doctor.FAIL
+
+
+def test_linux_runs_the_rules_alone(mac, monkeypatch):
+    monkeypatch.setattr(platform, "system", lambda: "Linux")
+    mac.cpu, mac.binary, mac.model = "x86_64", None, None
+    r = checks()
+    assert line(r, "Linux on x86_64")[0] == doctor.OK
+    assert line(r, "model on, but")[0] == doctor.FAIL and "keepmum model off" in line(r, "model on, but")[1]
+    mac.config("[detect]\nmodel = false\n")
+    r = checks()
+    assert line(r, "model off: the rules work alone")[0] == doctor.OK
+    assert not [t for s, t in r if s == doctor.FAIL or "macOS" in t or "pf-serve" in t]
 
 
 def test_json_report_names_statuses(mac, capsys):
