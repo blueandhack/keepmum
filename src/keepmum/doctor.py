@@ -187,12 +187,22 @@ def checks() -> list[tuple[str, str]]:
 GUARD_MEMORY = {"injection": "0.4 GB", "small": "0.4 GB", "0.6b": "1.1 GB", "4b": "4.9 GB"}
 
 
+def _memory_gb() -> float:
+    """This computer's memory, 0 when it cannot be read. Linux has no hw.memsize, and often no sysctl command."""
+    try:
+        if platform.system() == "Linux":
+            return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 2**30
+        return int(subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True, text=True).stdout or 0) / 2**30
+    except (OSError, ValueError):
+        return 0
+
+
 def _guard_checks(r, cfg) -> None:
     """The optional checks: whether each that is on can run, and what it costs in memory."""
     from . import guard, harm
     from .llamacpp import STOCK_HINT, find_server, stock
 
-    gb = int(subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True, text=True).stdout or 0) / 2**30
+    gb = _memory_gb()
     if cfg.guard_injection != "off":
         why = (f"model from an earlier keepmum; keepmum downloads {guard.RELEASE} when it starts "
                "(or `keepmum guard setup injection`)" if guard.outdated()
