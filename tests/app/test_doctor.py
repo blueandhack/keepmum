@@ -209,6 +209,23 @@ def test_linux_runs_the_rules_alone(mac, monkeypatch):
     assert not [t for s, t in r if s == doctor.FAIL or "macOS" in t or "pf-serve" in t]
 
 
+def test_linux_without_a_sysctl_command(mac, monkeypatch):
+    """python:3.12-slim has none: doctor crashed there (Dec 28)."""
+    run = subprocess.run
+
+    def no_sysctl(cmd, *a, **kw):
+        if cmd[0] == "sysctl":
+            raise FileNotFoundError(2, "No such file or directory", "sysctl")
+        return run(cmd, *a, **kw)
+
+    monkeypatch.setattr(subprocess, "run", no_sysctl)
+    assert doctor._memory_gb() == 0
+    monkeypatch.setattr(platform, "system", lambda: "Linux")
+    assert doctor._memory_gb() > 0
+    mac.config("[detect]\nmodel = false\n")
+    assert line(checks(), "Linux on")[0] == doctor.OK
+
+
 def test_json_report_names_statuses(mac, capsys):
     mac.cpu = "x86_64"
     assert doctor.run(as_json=True) == 1

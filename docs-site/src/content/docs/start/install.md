@@ -38,4 +38,14 @@ keepmum selftest
 
 [Rules only](/docs/masking/rules-only/) says what this finds and what it misses.
 
+## Windows
+
+keepmum does not run on Windows itself. With Docker, its self-test and [Drawerrr's benchmark](https://github.com/blueandhack/keepmum/blob/main/bench/README.md#drawerrrs-data-leakage-challenge) run in a Linux container; from keepmum's folder, in PowerShell or a shell:
+
+```sh
+docker run --rm -v "$PWD:/src:ro" python:3.12-slim sh -c "cp -r /src /keepmum && pip install -q /keepmum && keepmum model off && keepmum selftest"
+```
+
+WSL 2 is a Linux system, so the Linux steps above should work in it, but keepmum has not been tested there.
+
 Next: [use keepmum with your agents](/docs/start/agents/), or [run it in the background for every session](/docs/start/background/).
