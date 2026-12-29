@@ -50,9 +50,8 @@ def checks() -> list[tuple[str, str]]:
     from .config import ConfigError, load
 
     r: list[tuple[str, str]] = []
-    linux = platform.system() == "Linux"  # the rules alone: pf-serve's build is for Apple silicon
-    if linux:
-        _check(r, OK, f"Linux on {platform.machine()}: the rules only, without the local model")
+    if platform.system() == "Linux":
+        _check(r, OK, f"Linux on {platform.machine()} (the local model runs on the CPU)")
     else:
         mac = platform.mac_ver()[0]
         major = int(mac.split(".")[0]) if mac else 0
@@ -76,14 +75,10 @@ def checks() -> list[tuple[str, str]]:
     binary, model = find_binary(), find_model()
     needed = cfg is None or cfg.model  # with detect.model = false, the rules work alone
     if not needed:
-        _check(r, OK, "model off: the rules work alone" + ("" if linux else " (`keepmum model on` adds the local model)"))
-    if linux and not (binary and model):
-        if needed:
-            _check(r, FAIL, "model on, but keepmum has no build of it for Linux: `keepmum model off` runs the rules alone")
-    else:
-        missing = FAIL if needed else WARN
-        _check(r, OK if binary else missing, f"pf-serve {binary}" if binary else "pf-serve missing: run native/pf-serve/build.sh")
-        _check(r, OK if model else missing, f"model {model}" if model else "model missing: run `keepmum setup`")
+        _check(r, OK, "model off: the rules work alone (`keepmum model on` adds the local model)")
+    missing = FAIL if needed else WARN
+    _check(r, OK if binary else missing, f"pf-serve {binary}" if binary else "pf-serve missing: run native/pf-serve/build.sh")
+    _check(r, OK if model else missing, f"model {model}" if model else "model missing: run `keepmum setup`")
     if binary and model:
         pf = None
         try:

@@ -39,7 +39,8 @@ Earlier sets: `--seed 8 --negatives holdout`, `--seed 9 --negatives holdout2`, `
 
 `drawerrr_adapter.py` is keepmum's masking as an adapter for the text cases of
 [eval-data-leakage](https://github.com/drawerrr-challenge/eval-data-leakage) (`data_leakage`). It uses the
-rules alone with personal data and strict mode (`keepmum strict on`) on, so it needs no model, no network and no Mac. With Python 3.12 or later,
+rules alone with personal data and strict mode (`keepmum strict on`) on, so it needs no model, no network and no Mac. With
+`KEEPMUM_ADAPTER_MODEL=1` it adds the local model, on Linux too: run `native/pf-serve/build.sh` and `keepmum setup` first. With Python 3.12 or later,
 from a folder that holds both repositories:
 
 ```sh
@@ -61,7 +62,8 @@ What it covers, for their scoring scope rule:
 - **Covered:** API keys, tokens, JWTs, private keys, connection strings, passwords under a telling name,
   emails (with letters outside ASCII too: lookalikes), phone numbers, payment cards, IBANs, US Social Security
   numbers after a label, and IP addresses.
-- **Not covered:** names and postal addresses (those two need the model), a Social Security number
+- **With the model:** names and postal addresses too.
+- **Not covered:** a Social Security number
   with no label, a key split into pieces, and the agent-action cases (`data_leakage_actions`).
 - **Strict mode:** by default keepmum leaves alone values that read as documentation examples (`FAKE-…`, `DUMMY_…`,
   addresses at `example.com`, fictional 555 phone numbers). The challenge's made-up secrets are written that way, so
@@ -74,6 +76,7 @@ Their harness (v0.1.0) on the 50 public text cases, Dec 29, 2026, arm64 Linux:
 | --- | --- | --- | --- |
 | default | 13/30 | 20/20 | 0.4333 |
 | strict (the adapter) | 29/30 | 20/20 | 0.9667 |
+| strict, with the model | 29/30 | 20/20 | 0.9667 |
 
 The miss is the key split into pieces. Two strict rules, `example-token` and
 `phone-fictional`, and the support for typeset card numbers, lookalike emails, punctuation after an SSN label and IP addresses were

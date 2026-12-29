@@ -121,6 +121,9 @@ int main(int argc, char ** argv) {
     // in a short text and longer ones, as kernels are picked by size
     std::string warm = "Hi Bob";
     for (int n : {0, 1, 12, 48}) {
+        if (n > 0 && device == "cpu") {
+            break;  // no kernels to build: seconds of work on a small server
+        }
         while ((int) warm.size() < n * 160) {
             warm += " Ask Jane Doe at jane.doe@example.com or +1 415 555 0100 about 221B Baker Street, account 12345678.";
         }

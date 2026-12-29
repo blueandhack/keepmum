@@ -198,7 +198,8 @@ e2e/ci.sh                  # every case; e2e/ci.sh fn- for some
 ```
 
 The `linux` job installs keepmum as the README says in a bare `python:3.12-slim`, on x86-64 and arm64, and runs
-`e2e/linux.py`: the self-test, `doctor`, and a request through `keepmum serve` to a mock provider. No agents.
+`e2e/linux.py`: the self-test, `doctor`, and a request through `keepmum serve` to a mock provider. No agents. The `linux-model` job does the same with
+the local model, built and run on the runner's CPU (`e2e/linux.py --model`).
 
 The agents sign in with dummy API keys, in a folder of the run's own (under `RUNNER_TEMP`, or
 `~/.cache`: not the temp folder, where Codex will not create the helper binaries every file write
