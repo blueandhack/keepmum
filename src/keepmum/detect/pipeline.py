@@ -640,6 +640,10 @@ class Pipeline:
         before = text[max(0, span.start - 40) : span.start]
         if _dump_fields(text, span.start, span.end):
             return False
+        # A time in a log is no one's name or number, whatever the model calls it: `timestamp 2026-01-15T10:30:00Z
+        # logged` was a PERSON (Drawerrr's public cases, Dec 29).
+        if _TIMESTAMP.fullmatch(value.strip().replace(" ", "T", 1)):
+            return False
         if span.type == "ACCOUNT":
             after = text[span.end : span.end + 16]
             if _UNIT_AFTER.match(after) or text[span.start - 1 : span.start] == "." or after[:1] == "." and after[1:2].isdigit():
