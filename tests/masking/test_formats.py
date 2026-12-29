@@ -193,11 +193,13 @@ def test_runs_mark_a_placeholder_from_a_third_of_the_value(rules):
 # A key whose random part has no digit and ends at a separator is still a key, not its prefix or frame (rules.py's
 # _PIECE): `dckr_pat_kCNr…` passed for a prefix and was not masked (1 Docker Hub token in about
 # 3,000, Dec 6). Every format above: the digits of its random part (after what its keys share) turned to letters
-# it already has, then cut at each separator; a variant its own rule does not match is no such key.
+# it already has or six more, then cut at each separator; a variant its own rule does not match is no such key. Its
+# letters alone could be two, and a key of only c and d has runs enough to pass for a placeholder (CI, Dec 29).
 def _digit_free(make, rng: random.Random) -> str:
     fixed = len(os.path.commonprefix([make() for _ in range(4)]))
     value = make()
-    letters = sorted({c for c in value[fixed:] if c.isalpha()}) or ["x"]
+    own = {c for c in value[fixed:] if c.isalpha()}
+    letters = sorted(own | set("ABCDEF" if own and not any(c.islower() for c in own) else "abcdef"))
     return value[:fixed] + "".join(rng.choice(letters) if c.isdigit() else c for c in value[fixed:])
 
 
@@ -206,8 +208,9 @@ SEPARATOR_ENDED = {"docker-hub-token", "gitlab-token", "google-oauth-access-toke
                    "square-access-token", "heroku-api-key", "pypi-token"}
 
 
-def test_a_key_with_no_digit_ending_at_a_separator_is_still_a_key(rules):
+def test_a_key_with_no_digit_ending_at_a_separator_is_still_a_key(rules, monkeypatch):
     rng, asked, missed = random.Random(6), Counter(), []
+    monkeypatch.setitem(globals(), "rnd", lambda chars, n: "".join(rng.choice(chars) for _ in range(n)))  # the same keys every run
     for rule, make in PROVIDERS:
         regex = next(r.regex for r in rules.rules if r.id == rule)
         for _ in range(50):
