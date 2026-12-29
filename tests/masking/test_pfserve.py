@@ -110,7 +110,7 @@ def test_a_crash_fails_that_request_and_the_next_one_restarts(tmp_path):
 
 
 def test_a_hung_process_times_out(tmp_path, monkeypatch):
-    monkeypatch.setattr(pfserve, "request_timeout", lambda n: 0.5)
+    monkeypatch.setattr(pfserve, "request_timeout", lambda n, device="": 0.5)
     pf = PfServe(fake(tmp_path, "hang"), "model.gguf")
     with pytest.raises(PfServeError, match="timed out"):
         pf.detect("hello Priya Raman")
@@ -202,3 +202,23 @@ def test_a_long_reply_is_read_whole(tmp_path):
         assert len(spans) == 3000 and text[spans[-1].start:spans[-1].end] == "ghp_002999"
     finally:
         pf.close()
+
+
+@pytest.mark.parametrize("machine, affinity, limit, expected", [
+    (16, 16, "200000 100000", 2), (16, 16, "50000 100000", 1), (16, 4, "max 100000", 4), (16, 4, "800000 100000", 4),
+    (16, 16, "max 100000", None), (2, 2, "400000 100000", None), (16, 16, None, None),
+])
+def test_threads_follow_the_cpus_a_container_may_use(monkeypatch, machine, affinity, limit, expected):
+    def read_text(path, *a, **kw):
+        if limit is None:
+            raise FileNotFoundError(path)
+        return limit
+
+    monkeypatch.setattr(pfserve.os, "cpu_count", lambda: machine)
+    monkeypatch.setattr(pfserve.os, "sched_getaffinity", lambda pid: set(range(affinity)), raising=False)
+    monkeypatch.setattr(pfserve.Path, "read_text", read_text)
+    assert pfserve.allowed_cpus() == expected
+
+
+def test_a_cpu_gets_longer_to_answer():
+    assert pfserve.request_timeout(4096, "cpu") > pfserve.request_timeout(4096, "MTL: Apple M5 Pro") == pfserve.request_timeout(4096)

@@ -197,16 +197,18 @@ def test_not_macos_at_all_reports_unknown(mac):
     assert line(checks(), "macOS unknown")[0] == doctor.FAIL
 
 
-def test_linux_runs_the_rules_alone(mac, monkeypatch):
+def test_linux_with_and_without_the_model(mac, monkeypatch):
     monkeypatch.setattr(platform, "system", lambda: "Linux")
-    mac.cpu, mac.binary, mac.model = "x86_64", None, None
+    mac.cpu = "x86_64"
     r = checks()
-    assert line(r, "Linux on x86_64")[0] == doctor.OK
-    assert line(r, "model on, but")[0] == doctor.FAIL and "keepmum model off" in line(r, "model on, but")[1]
+    assert line(r, "Linux on x86_64")[0] == doctor.OK and line(r, "catches a canary")[0] == doctor.OK
+    mac.binary = mac.model = None
+    r = checks()
+    assert line(r, "pf-serve missing")[0] == doctor.FAIL and line(r, "model missing")[0] == doctor.FAIL
     mac.config("[detect]\nmodel = false\n")
     r = checks()
     assert line(r, "model off: the rules work alone")[0] == doctor.OK
-    assert not [t for s, t in r if s == doctor.FAIL or "macOS" in t or "pf-serve" in t]
+    assert not [t for s, t in r if s == doctor.FAIL or "macOS" in t]
 
 
 def test_linux_without_a_sysctl_command(mac, monkeypatch):

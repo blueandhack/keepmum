@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# build.sh [out-dir]: pf-serve for macOS on Apple silicon (Metal), from pinned sources.
+# build.sh [out-dir]: pf-serve for macOS on Apple silicon (Metal) or Linux (the CPU), from pinned sources.
 # The default out-dir, ~/.local/share/keepmum/bin, is where keepmum looks for it.
 #
 # pf-serve runs OpenAI Privacy Filter on privacy-filter.cpp (ggml) for keepmum's L2 detector
@@ -13,8 +13,9 @@
 # run in 16384-token windows, not 4096, so a long one repeats less context: 18K tokens 830 -> 520
 # ms on an M5 Pro, peak memory 0.21 -> 0.32 GB; PF_WINDOW sets another); privacy-filter.cpp (MIT) is fetched at
 # PF_COMMIT with its pinned ggml submodule. cmake and ninja run through uvx, so nothing is
-# installed system-wide. Windows and Linux targets (Vulkan, CPU) come later; magpie's
-# build.sh shows how.
+# installed system-wide. On Linux it needs git and a C++ compiler, and builds for this machine's own
+# processor; PF_NATIVE=OFF builds one that runs on others too (x86-64 with AVX2, any arm64).
+# A Windows target and Vulkan come later; magpie's build.sh shows how.
 set -euo pipefail
 
 MAGPIE_COMMIT=642d430ecb076319b51930f4c13576ce25a8a534
@@ -44,11 +45,19 @@ for p in "$here"/patches/*.patch; do
 done
 
 ninja=$(uvx --from ninja python -c "import ninja, os; print(os.path.join(ninja.BIN_DIR, 'ninja'))")
-b=$work/build-darwin-arm64
+case "$(uname -s)-$(uname -m)" in
+  Darwin-arm64)
+    target=(-DGGML_NATIVE=OFF -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0
+      -DGGML_METAL=ON -DGGML_METAL_EMBED_LIBRARY=ON) ;;
+  Linux-x86_64 | Linux-aarch64)
+    target=(-DGGML_NATIVE="${PF_NATIVE:-ON}" -DGGML_METAL=OFF) ;;
+  *)
+    echo "build.sh: no pf-serve build for $(uname -sm); \`keepmum model off\` runs the rules alone" >&2
+    exit 1 ;;
+esac
+b=$work/build-$(uname -s | tr '[:upper:]' '[:lower:]')-$(uname -m)
 uvx --from cmake cmake -S "$here" -B "$b" -G Ninja -DCMAKE_MAKE_PROGRAM="$ninja" \
-  -DCMAKE_BUILD_TYPE=Release -DPF_SRC="$src" -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF \
-  -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 \
-  -DGGML_METAL=ON -DGGML_METAL_EMBED_LIBRARY=ON -DGGML_BLAS=OFF
+  -DCMAKE_BUILD_TYPE=Release -DPF_SRC="$src" -DBUILD_SHARED_LIBS=OFF -DGGML_OPENMP=OFF -DGGML_BLAS=OFF "${target[@]}"
 uvx --from cmake cmake --build "$b" -j "$(getconf _NPROCESSORS_ONLN)" --target pf-serve
 
 rm -f "$out/pf-serve"

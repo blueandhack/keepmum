@@ -1,6 +1,6 @@
 """L2: OpenAI Privacy Filter through pf-serve, privacy-filter.cpp (ggml) in a process of its own.
 
-pf-serve runs on Metal on a Mac and on Vulkan or the CPU elsewhere, so keepmum needs no Python ML
+pf-serve runs on Metal on a Mac and on the CPU on Linux, so keepmum needs no Python ML
 packages. Protocol (little-endian), after one JSON hello line on stdout:
 
     request: u32 n, then n times: u32 len, len bytes of UTF-8
@@ -55,8 +55,24 @@ START_TIMEOUT = 120.0  # the first start after a build compiles Metal kernels
 IDLE_S = 600.0
 
 
-def request_timeout(nbytes: int) -> float:
-    return 30.0 + nbytes / 4096
+def request_timeout(nbytes: int, device: str = "") -> float:
+    """On a CPU four times as long: two cores read about 4 KB a second (Docker on an M5 Pro, Dec 29), an older server's fewer."""
+    return (30.0 + nbytes / 4096) * (4 if device == "cpu" else 1)
+
+
+def allowed_cpus() -> int | None:
+    """How many CPUs this process may use when that is fewer than the machine has: a container's limit, or an
+    affinity; else None. pf-serve counts the machine's, and with a thread for each of 16 on 2 it took three
+    times as long as with 2 (Dec 29)."""
+    if not hasattr(os, "sched_getaffinity"):  # Linux only
+        return None
+    n = len(os.sched_getaffinity(0))
+    try:
+        quota, period = Path("/sys/fs/cgroup/cpu.max").read_text().split()
+        n = min(n, max(1, round(int(quota) / int(period))))
+    except (OSError, ValueError, ZeroDivisionError):  # no limit: "max 100000", or no cgroup v2
+        pass
+    return n if n < (os.cpu_count() or 1) else None
 
 
 class PfServeError(RuntimeError):
@@ -139,6 +155,7 @@ class PfServe:
     """
 
     idle_s = IDLE_S
+    device = ""  # what the hello line says: "cpu", or the GPU
 
     # 0: every decoded span comes back; the pipeline's refinement decides what to keep.
     def __init__(self, binary: str | Path, model: str | Path, threshold: float = 0.0, name: str = SOURCE):
@@ -156,8 +173,10 @@ class PfServe:
         self._start()
 
     def _start(self) -> None:
+        cpus = allowed_cpus()
+        env = {**os.environ, "PF_NTHREADS": str(cpus)} if cpus and "PF_NTHREADS" not in os.environ else None
         self._proc = subprocess.Popen(self.args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                      stderr=subprocess.DEVNULL, bufsize=0)
+                                      stderr=subprocess.DEVNULL, bufsize=0, env=env)
         self._buf = bytearray()
         self._sel = selectors.DefaultSelector()
         self._sel.register(self._proc.stdout.fileno(), selectors.EVENT_READ)
@@ -216,7 +235,7 @@ class PfServe:
             else:
                 self.restarts += 1
             self._start()
-        deadline = time.monotonic() + request_timeout(len(raw))
+        deadline = time.monotonic() + request_timeout(len(raw), self.device)
         try:
             self._write(struct.pack("<II", 1, len(raw)) + raw, deadline)
             if self._u32(deadline) != 0:

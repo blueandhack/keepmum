@@ -1,6 +1,9 @@
 """keepmum on a bare Linux, installed as the README says (the `linux` job in ci.yml): the self-test, `doctor`, and a
 request with made-up values through `keepmum serve` to a mock provider on this machine. Standard library only.
 
+With --model, the local model too (native/pf-serve/build.sh and `keepmum setup` first): a name and a postal address,
+which no rule finds, and doctor's own check of it.
+
 It writes keepmum's settings under $HOME, so run it in a container:
 
     docker run --rm -v "$PWD:/src:ro" python:3.12-slim sh -c \\
@@ -18,7 +21,12 @@ import urllib.request
 from pathlib import Path
 
 VALUES = ["q8ZrT4mKxW7vLp29", "maria.keller@brightforge.io", "4111\u20091111\u20091111\u20091111"]
+MODEL = "--model" in sys.argv[1:]
+MODEL_VALUES = ["Margaret Thornbury", "12 Baker Street, Leeds"]
 TEXT = "DB_PASSWORD={} mail {} card {}".format(*VALUES)
+if MODEL:
+    TEXT += "\nPlease ask {} at {} to call back.".format(*MODEL_VALUES)
+    VALUES += MODEL_VALUES
 received: list[dict] = []
 
 
@@ -61,7 +69,8 @@ def main() -> None:
     if sys.platform != "linux" or config.exists():
         sys.exit("e2e/linux.py changes keepmum's settings: run it on a Linux without any, such as a container")
 
-    keepmum("model", "off")
+    if not MODEL:
+        keepmum("model", "off")
     keepmum("pii", "on")
     keepmum("selftest")
     print("ok  selftest")
@@ -69,7 +78,8 @@ def main() -> None:
     # Agents are not installed here, which doctor counts as a failure; nothing else may fail.
     checks = json.loads(keepmum("doctor", "--json", ok=(0, 1)))["checks"]
     failed = [c["text"] for c in checks if c["status"] == "fail" and "`claude` not on PATH" not in c["text"]]
-    if failed or not any(c["text"].startswith("Linux on") for c in checks):
+    ran = any("catches a canary" in c["text"] for c in checks)
+    if failed or ran != MODEL or not any(c["text"].startswith("Linux on") for c in checks):
         sys.exit(f"doctor: {failed or checks}")
     print("ok  doctor")
 

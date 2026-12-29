@@ -25,18 +25,23 @@ keepmum doctor                                # every line should be ✓ (the ap
 keepmum selftest                              # sends a canary secret through keepmum to a local mock; fails if it leaks
 ```
 
-## Linux: the rules only
+## Linux
 
-The command line runs on Linux with Python 3.12+ and uv, without the local model: keepmum has no build of pf-serve for Linux. Turn the model off, or `keepmum serve` and `keepmum claude` refuse to start:
+The command line runs on Linux, x86-64 (with AVX2) or arm64, with Python 3.12+, uv, git and a C++ compiler:
 
 ```sh
+sudo apt install git g++                      # Debian, Ubuntu
 git clone https://github.com/blueandhack/keepmum.git && cd keepmum
 uv tool install --editable .
-keepmum model off
+native/pf-serve/build.sh                      # pf-serve for this machine's CPU
+keepmum setup                                 # downloads the model (1.6 GB, once)
+keepmum doctor
 keepmum selftest
 ```
 
-[Rules only](/docs/masking/rules-only/) says what this finds and what it misses.
+The model runs on the CPU, about 1.5 GB in memory while loaded, most of it the file's pages. In Docker on an M5 Pro, 16,000 characters took 0.8 seconds with 16 cores and 3.7 with 2; keepmum scans a text once and remembers it. On a small server, `keepmum model off` runs [the rules alone](/docs/masking/rules-only/): then skip `build.sh` and `setup`. For a build to copy to another machine, use `PF_NATIVE=OFF native/pf-serve/build.sh`.
+
+The Mac app and the optional injection and harm checks are not available on Linux.
 
 ## Windows
 
