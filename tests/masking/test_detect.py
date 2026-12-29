@@ -2708,3 +2708,17 @@ def test_an_address_with_letters_outside_ascii(address):
                                   "SSN format is NNN-NN-NNNN", "part 412-55-8192 in stock"])
 def test_what_only_resembles_them_is_left_alone(text):
     assert not Pipeline(RulesDetector(), None, pii=True).detect(text)
+
+
+@pytest.mark.parametrize("kind", ["PERSON", "ACCOUNT", "PHONE", "ADDRESS", "DATE"])
+@pytest.mark.parametrize("value", ["2026-01-15T10:30:00Z", "2026-01-15 10:30:00", "2026-01-15T10:30:00.123456+02:00", "2026-01-15T10:30"])
+def test_a_timestamp_is_no_personal_data(kind, value):
+    text = f"timestamp {value} logged"
+    start = text.index(value)
+    assert not Pipeline.keep_pii(text, Span(start, start + len(value), kind, 0.9, "pf-serve"))
+
+
+def test_a_name_next_to_a_timestamp_is_kept():
+    text = "2026-01-15T10:30:00Z Margaret Thornbury logged in"
+    start = text.index("Margaret")
+    assert Pipeline.keep_pii(text, Span(start, start + len("Margaret Thornbury"), "PERSON", 0.9, "pf-serve"))
