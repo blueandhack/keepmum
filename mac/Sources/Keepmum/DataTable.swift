@@ -735,9 +735,10 @@ func typeCount(_ n: Int, _ type: String) -> String {
     case "ADDRESS": "address"
     case "URL": "URL"
     case "DATE": "date"
+    case "IP": "IP address"
     default: type.lowercased()
     }
-    return n == 1 ? "1 \(one)" : "\(n) \(one == "address" ? "addresses" : one + "s")"
+    return n == 1 ? "1 \(one)" : "\(n) \(one.hasSuffix("address") ? "addresses" : one + "s")"
 }
 
 /// The full date and time, and how long ago.

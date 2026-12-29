@@ -82,6 +82,7 @@ private struct TypeTable: View {
                 Image(systemName: Theme.icon(type)).font(.km(.caption)).foregroundStyle(Theme.textSecondary).frame(width: 16)
                 Text(Theme.label(type)).font(.km(.body)).foregroundStyle(Theme.text)
                 if pass.contains(type) { Chip(text: "passes through", tone: Theme.warning) }
+                if type == "IP" { Chip(text: "strict mode only") }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             number(c.found, width: 56)

@@ -558,7 +558,7 @@ def pii(action: str = typer.Argument("status", help="on, off, or status")) -> No
 @app.command()
 def strict(action: str = typer.Argument("status", help="on, off, or status")) -> None:
     """Strict (on): also mask values that look like examples (FAKE-…, DUMMY_…, addresses at example.com, 555-01xx
-    phone numbers). Off, the default: they are left alone, as documentation is full of them."""
+    phone numbers) and, with personal data on, IP addresses. Off, the default: they are left alone, as documentation is full of them."""
     from .config import ConfigError
 
     cfg = _config()
@@ -574,7 +574,7 @@ def strict(action: str = typer.Argument("status", help="on, off, or status")) ->
     else:
         typer.echo("keepmum strict: use on, off or status", err=True)
         raise typer.Exit(2)
-    typer.echo("strict: values that look like examples are masked too" if on
+    typer.echo("strict: values that look like examples are masked too, and IP addresses when personal data is on" if on
                else "not strict: values that look like examples (FAKE-…, user@example.com) go out as they are", err=True)
     if action != "status":
         typer.echo("Running proxies switch on their next request.", err=True)
@@ -2343,7 +2343,7 @@ def destinations_remove(
 @app.command()
 def types(
     action: str = typer.Argument("list", help="list, mask or pass"),
-    names: list[str] = typer.Argument(None, help="Types: SECRET, ACCOUNT, PERSON, EMAIL, PHONE, ADDRESS, URL, DATE."),
+    names: list[str] = typer.Argument(None, help="Types: SECRET, ACCOUNT, PERSON, EMAIL, PHONE, ADDRESS, URL, DATE, IP."),
     yes: bool = typer.Option(False, "--yes", help="Confirm letting secrets through unmasked."),
     as_json: bool = typer.Option(False, "--json", help="Print JSON."),
 ) -> None:
@@ -2373,6 +2373,8 @@ def types(
     personal = [t for t in TYPES if t != "SECRET"]
     state = {t: ("pass" if t in passed else "mask" if t == "SECRET" or cfg.pii else "off: personal data is off")
              for t in TYPES}
+    if state["IP"] == "mask" and not cfg.strict:
+        state["IP"] = "off: only in strict mode (`keepmum strict on`)"
     if as_json:
         typer.echo(json.dumps({"pii": cfg.pii, "types": state}))
         return
