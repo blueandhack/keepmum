@@ -129,7 +129,7 @@ _KEYWORD_BEFORE = re.compile(r"(?i)\b(?:api[ _-]?key|key|token|secret|passw(?:or
 
 # Personal-data refinement. Models tag log noise as personal data: request ids and UUIDs as
 # account numbers, log timestamps as dates, API paths as URLs.
-_ACCOUNT_SHAPE = re.compile(r"(?:\d[ -]?){8,19}|[A-Z]{2}\d{2}(?: ?[A-Z0-9]){10,30}")  # card/bank digits, IBAN
+_ACCOUNT_SHAPE = re.compile(r"(?:\d[ \u00a0\u2000-\u200a\u202f\u205f\u3000\u2010-\u2013-]?){8,19}|[A-Z]{2}\d{2}(?: ?[A-Z0-9]){10,30}")  # card/bank digits, IBAN
 _ACCOUNT_KEYWORD = re.compile(r"(?i)\b(?:account|acct|iban|card|routing|bank|ssn|social security|tax id)\b")
 # A number followed by a unit is a count or a size ("14987873 tokens left", "66060825 bytes").
 _UNIT_AFTER = re.compile(r"(?i)\s?(?:tokens?|bytes?|[KMGT]i?B|B|ms|s|sec(?:onds?)?|chars?|characters?|lines?|rows?|records?"

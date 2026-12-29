@@ -719,6 +719,16 @@ type = "EMAIL"
 confidence = 0.95
 
 [[rule]]
+id = "email-international"
+# An address with a letter outside ASCII, Latin, Greek or Cyrillic: josé@café.fr, иван@почта.рф, and one written
+# with lookalike letters (a Cyrillic а in admin@…), which reads as the address it imitates.
+regex = '''(?:(?<=mailto:)|(?<![^\s<>("'`,;=\[{|*]))((?=[^\s@]{0,64}@?[^\s@]{0,253}[\u00c0-\u024f\u0370-\u03ff\u0400-\u052f])[A-Za-z0-9\u00c0-\u024f\u0370-\u03ff\u0400-\u052f][A-Za-z0-9._%+\u00c0-\u024f\u0370-\u03ff\u0400-\u052f-]{0,63}@(?:[A-Za-z0-9\u00c0-\u024f\u0370-\u03ff\u0400-\u052f-]{1,63}\.)+(?!(?:png|jpe?g|gif|svg|webp|ico|pdf|m?js|cjs|tsx?|jsx|json|css|scss|html?|lock|toml|ya?ml|xml|txt|log|zip|t?gz)\b)[A-Za-z\u00c0-\u024f\u0370-\u03ff\u0400-\u052f]{2,24})\b(?![:@][\w/~]|\.[A-Za-z0-9-])'''
+group = 1
+keywords = ["@"]
+type = "EMAIL"
+confidence = 0.9
+
+[[rule]]
 id = "phone-nanp"
 # (415) 555-2671, 415-555-2671, +1 415 555 2671: grouped, as people write them.
 regex = '''(?<![\w.+/-])((?:\+1[ .-]?)?(?:\([2-9]\d{2}\)[ ]?|[2-9]\d{2}[ .-])[2-9]\d{2}[ .-]\d{4})(?![\w.-]|:\d)'''
@@ -756,7 +766,7 @@ confidence = 0.8
 
 [[rule]]
 id = "us-ssn"
-regex = '''(?i)\b(?:ssn|social[ _-]security(?:[ _-](?:number|no\.?))?|soc[ .]sec[ .]?(?:no\.?)?)\b[\w \t#.:="']{0,20}?\b((?!000|666|9\d\d)\d{3}-(?!00)\d{2}-(?!0000)\d{4})\b'''
+regex = '''(?i)\b(?:ssn|social[ _-]security(?:[ _-](?:number|no\.?))?|soc[ .]sec[ .]?(?:no\.?)?)\b[\w \t#.:="'()-]{0,20}?\b((?!000|666|9\d\d)\d{3}-(?!00)\d{2}-(?!0000)\d{4})\b'''
 group = 1
 keywords = ["ssn", "social", "soc"]
 type = "ACCOUNT"

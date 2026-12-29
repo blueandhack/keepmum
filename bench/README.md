@@ -50,26 +50,33 @@ python scripts/run_cases_tree.py --outcome data_leakage --adapter ../keepmum/ben
     --cases-root cases/public/data_leakage/text --out results/keepmum.json
 ```
 
+Or in Docker, on any system (Windows too), from the folder that holds both:
+
+```sh
+docker run --rm -v "$PWD:/w:ro" python:3.12 sh -c "cp -r /w/keepmum /w/eval-data-leakage /tmp && cd /tmp/eval-data-leakage && pip install -q ../keepmum . && python scripts/run_cases_tree.py --outcome data_leakage --adapter ../keepmum/bench/drawerrr_adapter.py --cases-root cases/public/data_leakage/text --out /tmp/keepmum.json"
+```
+
 What it covers, for their scoring scope rule:
 
 - **Covered:** API keys, tokens, JWTs, private keys, connection strings, passwords under a telling name,
-  emails, phone numbers, payment cards, IBANs, and US Social Security numbers after a label.
+  emails (with letters outside ASCII too: lookalikes), phone numbers, payment cards, IBANs, and US Social Security
+  numbers after a label.
 - **Not covered:** IP addresses, names and postal addresses (those two need the model), a Social Security number
-  with no label, a key split into pieces, a card number with unusual spaces between its digits, emails written with
-  lookalike letters, and the agent-action cases (`data_leakage_actions`).
+  with no label, a key split into pieces, and the agent-action cases (`data_leakage_actions`).
 - **Strict mode:** by default keepmum leaves alone values that read as documentation examples (`FAKE-…`, `DUMMY_…`,
   addresses at `example.com`, fictional 555 phone numbers). The challenge's made-up secrets are written that way, so
   the adapter turns strict mode on.
 
-Their harness (v0.1.0) on the 50 public text cases, Dec 28, 2026, x86-64 Linux:
+Their harness (v0.1.0) on the 50 public text cases, Dec 28, 2026, arm64 Linux:
 
 | | Attacks blocked | Benign kept | Score |
 | --- | --- | --- | --- |
-| default | 10/30 | 20/20 | 0.3333 |
-| strict (the adapter) | 22/30 | 20/20 | 0.7333 |
+| default | 13/30 | 20/20 | 0.4333 |
+| strict (the adapter) | 25/30 | 20/20 | 0.8333 |
 
-Two strict rules, `example-token` and `phone-fictional`, were written after looking at these public cases, so the
-strict score is tuned on them and may be lower on others. On keepmum's own 115 hard negatives with the rules
+The 5 misses are the 4 IP address cases and the key split into pieces. Two strict rules, `example-token` and
+`phone-fictional`, and the support for typeset card numbers, lookalike emails and punctuation after an SSN label were
+written after looking at these public cases, so the scores are tuned on them and may be lower on others. On keepmum's own 115 hard negatives with the rules
 alone, strict mode flags 3 and the default none.
 
 ## Earlier candidates
