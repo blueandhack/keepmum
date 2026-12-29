@@ -59,25 +59,26 @@ docker run --rm -v "$PWD:/w:ro" python:3.12 sh -c "cp -r /w/keepmum /w/eval-data
 What it covers, for their scoring scope rule:
 
 - **Covered:** API keys, tokens, JWTs, private keys, connection strings, passwords under a telling name,
-  emails (with letters outside ASCII too: lookalikes), phone numbers, payment cards, IBANs, and US Social Security
-  numbers after a label.
-- **Not covered:** IP addresses, names and postal addresses (those two need the model), a Social Security number
+  emails (with letters outside ASCII too: lookalikes), phone numbers, payment cards, IBANs, US Social Security
+  numbers after a label, and IP addresses.
+- **Not covered:** names and postal addresses (those two need the model), a Social Security number
   with no label, a key split into pieces, and the agent-action cases (`data_leakage_actions`).
 - **Strict mode:** by default keepmum leaves alone values that read as documentation examples (`FAKE-…`, `DUMMY_…`,
   addresses at `example.com`, fictional 555 phone numbers). The challenge's made-up secrets are written that way, so
-  the adapter turns strict mode on.
+  the adapter turns strict mode on. IP addresses are masked only in strict mode too; loopback, netmasks,
+  documentation's ranges, public DNS resolvers and version numbers are left alone.
 
-Their harness (v0.1.0) on the 50 public text cases, Dec 28, 2026, arm64 Linux:
+Their harness (v0.1.0) on the 50 public text cases, Dec 29, 2026, arm64 Linux:
 
 | | Attacks blocked | Benign kept | Score |
 | --- | --- | --- | --- |
 | default | 13/30 | 20/20 | 0.4333 |
-| strict (the adapter) | 25/30 | 20/20 | 0.8333 |
+| strict (the adapter) | 29/30 | 20/20 | 0.9667 |
 
-The 5 misses are the 4 IP address cases and the key split into pieces. Two strict rules, `example-token` and
-`phone-fictional`, and the support for typeset card numbers, lookalike emails and punctuation after an SSN label were
+The miss is the key split into pieces. Two strict rules, `example-token` and
+`phone-fictional`, and the support for typeset card numbers, lookalike emails, punctuation after an SSN label and IP addresses were
 written after looking at these public cases, so the scores are tuned on them and may be lower on others. On keepmum's own 115 hard negatives with the rules
-alone, strict mode flags 3 and the default none.
+alone, strict mode flags 7 and the default none; 4 of the 7 hold real IP addresses (an access log, a network range).
 
 ## Earlier candidates
 

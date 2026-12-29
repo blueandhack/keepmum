@@ -216,7 +216,7 @@ enum Motion {
 // MARK: - Sensitive types
 
 extension Theme {
-    static let typeOrder = ["SECRET", "ACCOUNT", "PERSON", "EMAIL", "PHONE", "ADDRESS", "URL", "DATE"]
+    static let typeOrder = ["SECRET", "ACCOUNT", "PERSON", "EMAIL", "PHONE", "ADDRESS", "URL", "DATE", "IP"]
 
     static func label(_ type: String) -> String {
         switch type {
@@ -228,6 +228,7 @@ extension Theme {
         case "ADDRESS": "Addresses"
         case "URL": "URLs"
         case "DATE": "Dates"
+        case "IP": "IP addresses"
         default: type.capitalized
         }
     }
@@ -242,6 +243,7 @@ extension Theme {
         case "ADDRESS": "house.fill"
         case "URL": "link"
         case "DATE": "calendar"
+        case "IP": "network"
         default: "circle.fill"
         }
     }

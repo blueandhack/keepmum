@@ -1118,6 +1118,7 @@ func valueName(_ type: String) -> String {
     case "ADDRESS": "address"
     case "URL": "URL"
     case "DATE": "date"
+    case "IP": "IP address"
     default: type.lowercased()
     }
 }

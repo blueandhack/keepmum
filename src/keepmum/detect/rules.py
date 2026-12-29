@@ -7,6 +7,7 @@ import math
 import re
 import tomllib
 from collections import Counter
+import ipaddress
 from dataclasses import dataclass
 from functools import cache
 from importlib import resources
@@ -16,7 +17,7 @@ from . import Span
 
 SOURCE = "rules"
 # Checks that are not regex rules, by the name they report (rules:entropy) and their type.
-CHECKS = {"entropy": "SECRET", "luhn": "ACCOUNT", "iban": "ACCOUNT"}
+CHECKS = {"entropy": "SECRET", "luhn": "ACCOUNT", "iban": "ACCOUNT", "ip": "IP"}
 
 _BASE64_VALUE = re.compile(r"[A-Za-z0-9+/]{12,}={0,2}|[A-Za-z0-9_-]{12,}={0,2}")
 
@@ -1380,6 +1381,28 @@ _CARD = re.compile(rf"(?<![\d-])\d(?:{_CARD_SEP}?\d){{12,18}}(?![\d-])", re.ASCI
 # Chinese text, `345 267 262 345 217 221`, were taken for a card (i18n-01 on Claude Code, Dec 1).
 _CARD_GROUPS = re.compile(r"\d{13,19}|\d{4}(?P<sep>" + _CARD_SEP + r")\d{4}(?:(?P=sep)\d{4}){1,2}(?:(?P=sep)\d{1,4})?"
                           r"|\d{4}(?P<amex>" + _CARD_SEP + r")\d{6}(?P=amex)\d{4,5}")
+# An IP address, in strict mode: four numbers, or IPv6 with a `::` or all its groups (ip_address checks them). It may
+# follow an escaped line break (`\n10.1.2.3`) and end a sentence, but is no part of a longer dotted number (an
+# OID), a name (ip-10-1-2-3, app-1.2.3.4) or a pre-release (1.2.3.4-rc1).
+_IPV4 = re.compile(r"(?:(?<![\w.-])|(?<=\\[nrt])|(?<=\d-))\d{1,3}(?:\.\d{1,3}){3}(?!\w|\.\w|-[A-Za-z])", re.ASCII)
+_IPV6 = re.compile(r"(?:(?<![\w:.])|(?<=\\[nrt]))(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}(?![\w:]|\.\w)", re.ASCII)
+# What makes four numbers a version or a section: a word for one before them, a requirement's operator
+# (`pkg==1.2.3.4`), a product's name and slash (`Chrome/120.0.0.0`), a heading's marks.
+_VERSION_BEFORE = re.compile(
+    r"(?:(?i:version|semver|(?<![a-z])(?:release|revision|firmware|build|section|chapter|figure|ver|rev|tag|table|clause|oid))s?"
+    r"(?i:[ \t]+(?:tag|number|no\.?|is|was))?\\?[\"']?[ \t]*[:=]?[ \t]*\(?\\?[\"']?"
+    r"|[\w\]](?:[=~!<>]=|===)|\b[A-Z][A-Za-z]+/|(?:^|\n)#+[ \t]+|\u00a7[ \t]?)$")
+_NOBODYS_NETWORKS = tuple(ipaddress.ip_network(n) for n in (
+    "0.0.0.0/8", "127.0.0.0/8", "169.254.0.0/16",  # this host, loopback, link-local (a cloud's metadata address)
+    "192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24", "2001:db8::/32", "3fff::/20",  # documentation
+    "224.0.0.0/3",  # multicast, reserved, netmasks, broadcast
+    # Public DNS resolvers.
+    "1.1.1.1/32", "1.0.0.1/32", "8.8.8.8/32", "8.8.4.4/32", "9.9.9.9/32", "2606:4700:4700::/48", "2001:4860:4860::/48"))
+# The IPv6 in use: global, unique local, link-local. Others are times, hashes and C++ names that parse as one.
+_IPV6_USED = tuple(ipaddress.ip_network(n) for n in ("2000::/3", "fc00::/7", "fe80::/10"))
+# The private ranges themselves, as a firewall or a VPC names them: they say nothing of anyone's network.
+_PRIVATE_RANGES = frozenset(("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7", "fd00::/8", "fe80::/10"))
+_PREFIX_LENGTH = re.compile(r"/\d{1,3}(?!\d)")
 # A hex dump's row: an offset (xxd, hexdump, od: a multiple of 16, so it ends in 0), then its bytes.
 _DUMP_ROW = re.compile(r"[ \t]*[0-9a-fA-F]{5,15}0:?(?:[ \t]+[0-9a-fA-F]{2,8})*[ \t]+")
 _HEX_GROUP = re.compile(r"[0-9a-fA-F]+")
@@ -1655,6 +1678,8 @@ class RulesDetector:
             spans.extend(self._card_spans(text))
         if personal and self.iban.get("enabled") and "iban" not in self.off:
             spans.extend(self._iban_spans(text))
+        if personal and self.strict and "ip" not in self.off:
+            spans.extend(self._ip_spans(text))
         return self.allowlist.filter(text, spans) if allowlist else spans
 
     def _entropy_spans(self, text: str, min_len: int | None = None) -> list[Span]:
@@ -1705,6 +1730,24 @@ class RulesDetector:
                 continue
             if 13 <= len(digits) <= 19 and _CARD_IIN.match(digits) and luhn_valid(digits):
                 out.append(Span(m.start(), m.end(), "ACCOUNT", self.luhn["confidence"], f"{SOURCE}:luhn"))
+        return out
+
+    def _ip_spans(self, text: str) -> list[Span]:
+        """IP addresses that could be someone's: not loopback, documentation's, a public resolver or a version."""
+        out = []
+        for rx in (_IPV4, _IPV6):
+            for m in rx.finditer(text):
+                try:
+                    ip = ipaddress.ip_address(m.group())
+                except ValueError:
+                    continue
+                if any(ip in n for n in _NOBODYS_NETWORKS) or ip.version == 6 and not any(ip in n for n in _IPV6_USED):
+                    continue
+                if (length := _PREFIX_LENGTH.match(text, m.end())) and m.group().lower() + length.group() in _PRIVATE_RANGES:
+                    continue
+                if ip.version == 4 and _VERSION_BEFORE.search(text[max(0, m.start() - 48):m.start()]):
+                    continue
+                out.append(Span(m.start(), m.end(), "IP", 0.85, f"{SOURCE}:ip"))
         return out
 
     def _iban_spans(self, text: str) -> list[Span]:

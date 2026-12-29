@@ -305,6 +305,72 @@ def test_strict_command_is_saved_and_audited(tmp_path, monkeypatch):
     assert entries[-1]["weakens"] and entries[-1]["by"] == "keepmum strict off"
 
 
+# --- IP addresses: strict mode with personal data on ----------------------------------------
+
+def strict(pii=True, **settings):
+    p = Pipeline(RulesDetector(), None, pii=pii)
+    p.apply_settings(strict=True, **settings)
+    return p
+
+
+@pytest.mark.parametrize("text, found", [
+    ("origin 192.168.7.33 in logs", ["192.168.7.33"]),
+    ("peers 172.16.4.77, 81.2.69.142.", ["172.16.4.77", "81.2.69.142"]),
+    ("curl http://10.4.5.6:8080/health", ["10.4.5.6"]),
+    ("ssh root@10.4.5.6", ["10.4.5.6"]),
+    ("allow 10.4.5.0/24 from 10.4.5.6-10.4.5.9", ["10.4.5.0", "10.4.5.6", "10.4.5.9"]),
+    ("one\\n10.4.5.6 GET /", ["10.4.5.6"]),  # a line break still escaped
+    ('if ip == "10.4.5.6":', ["10.4.5.6"]),
+    ("release to 10.4.5.6, then rebuild 10.4.5.7", ["10.4.5.6", "10.4.5.7"]),
+    ("host [2a02:6b8::2:242]:443", ["2a02:6b8::2:242"]),
+    ("fd12:3456:789a::7:42 and fe80::1ff:fe23:4567:890a%eth0", ["fd12:3456:789a::7:42", "fe80::1ff:fe23:4567:890a"]),
+    ("mapped ::ffff:10.4.5.6", ["10.4.5.6"]),
+])
+def test_strict_masks_ip_addresses(text, found):
+    spans = strict().detect(text)
+    assert values(text, spans) == found and {s.type for s in spans} == {"IP"}
+    assert strict(pii=False).detect(text) == []
+    assert Pipeline(RulesDetector(), None, pii=True).detect(text) == []  # not by default
+    assert strict(pass_types=["IP"]).detect(text) == [] and strict(off_rules=["ip"]).detect(text) == []
+
+
+@pytest.mark.parametrize("text", [
+    "listening on 127.0.0.1:8080 and 0.0.0.0", "bind ::1", "mask 255.255.240.0", "join 239.1.2.3", "dns 8.8.8.8, 1.1.1.1",
+    "docs use 192.0.2.7, 198.51.100.7, 203.0.113.7 and 2001:db8::7", "curl http://169.254.169.254/latest/meta-data",
+    "allow 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 and fc00::/7",
+    "version 4.10.20.30", '{"version": "4.10.20.30"}', 'AssemblyVersion("4.10.20.30")', "release tag v4.10.20.30", "pkg==4.10.20.30",
+    "Chrome/120.0.0.0 Safari/537.36", "lib-4.10.20.30.tar.gz", "4.10.20.30-rc1", "OID 1.3.6.1.4.1.311", "### 4.10.20.30 Scope",
+    "at 10:30:45", "mac aa:bb:cc:dd:ee:ff", "std::add::face", "dead::beef", "300.4.5.6", "10.4.5",
+])
+def test_strict_leaves_what_is_no_ones_address(text):
+    assert strict().detect(text) == []
+
+
+def test_an_ip_address_is_restored():
+    from keepmum.redact import Redactor
+    from keepmum.restore import restore_text
+    from keepmum.vault import Vault
+
+    vault = Vault(bytes(range(32)))
+    masked = Redactor(strict(), vault).redact_text("ping 10.4.5.6 now")
+    assert "10.4.5.6" not in masked and "KEEPMUM_IP_" in masked
+    assert restore_text(masked, vault) == "ping 10.4.5.6 now"
+
+
+def test_types_says_ip_addresses_need_strict_mode(tmp_path, monkeypatch):
+    from typer.testing import CliRunner
+
+    from keepmum.cli import app
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    run = lambda *a: CliRunner().invoke(app, list(a))
+    run("pii", "on")
+    state = lambda: json.loads(run("types", "--json").stdout)["types"]["IP"]
+    assert "strict" in state()
+    run("strict", "on")
+    assert state() == "mask"
+
+
 # --- Built-in rules turned off ([rules] off) ----------------------------------------------
 
 
