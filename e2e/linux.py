@@ -1,0 +1,109 @@
+"""keepmum on a bare Linux, installed as the README says (the `linux` job in ci.yml): the self-test, `doctor`, and a
+request with made-up values through `keepmum serve` to a mock provider on this machine. Standard library only.
+
+It writes keepmum's settings under $HOME, so run it in a container:
+
+    docker run --rm -v "$PWD:/src:ro" python:3.12-slim sh -c \\
+        "cp -r /src /k && cd /k && pip install -q uv && uv tool install -q . && PATH=~/.local/bin:$PATH python e2e/linux.py"
+"""
+
+import http.server
+import json
+import socket
+import subprocess
+import sys
+import threading
+import time
+import urllib.request
+from pathlib import Path
+
+VALUES = ["q8ZrT4mKxW7vLp29", "maria.keller@brightforge.io", "4111\u20091111\u20091111\u20091111"]
+TEXT = "DB_PASSWORD={} mail {} card {}".format(*VALUES)
+received: list[dict] = []
+
+
+class Provider(http.server.BaseHTTPRequestHandler):
+    """Answers a Messages request with its own text."""
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["content-length"])))
+        received.append(body)
+        content = body["messages"][0]["content"]
+        text = content if isinstance(content, str) else content[0]["text"]
+        out = json.dumps({"id": "msg_1", "type": "message", "role": "assistant", "model": "mock", "stop_reason": "end_turn",
+                          "stop_sequence": None, "content": [{"type": "text", "text": text}],
+                          "usage": {"input_tokens": 1, "output_tokens": 1}}).encode()
+        self.send_response(200)
+        self.send_header("content-type", "application/json")
+        self.send_header("content-length", str(len(out)))
+        self.end_headers()
+        self.wfile.write(out)
+
+    def log_message(self, *args):
+        pass
+
+
+def keepmum(*args: str, ok: tuple[int, ...] = (0,)) -> str:
+    r = subprocess.run(["keepmum", *args], capture_output=True, text=True, timeout=120)
+    if r.returncode not in ok:
+        sys.exit(f"keepmum {' '.join(args)}: exit {r.returncode}\n{r.stdout}{r.stderr}")
+    return r.stdout
+
+
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def main() -> None:
+    config = Path.home() / ".config" / "keepmum" / "config.toml"
+    if sys.platform != "linux" or config.exists():
+        sys.exit("e2e/linux.py changes keepmum's settings: run it on a Linux without any, such as a container")
+
+    keepmum("model", "off")
+    keepmum("pii", "on")
+    keepmum("selftest")
+    print("ok  selftest")
+
+    # Agents are not installed here, which doctor counts as a failure; nothing else may fail.
+    checks = json.loads(keepmum("doctor", "--json", ok=(0, 1)))["checks"]
+    failed = [c["text"] for c in checks if c["status"] == "fail" and "`claude` not on PATH" not in c["text"]]
+    if failed or not any(c["text"].startswith("Linux on") for c in checks):
+        sys.exit(f"doctor: {failed or checks}")
+    print("ok  doctor")
+
+    provider = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Provider)
+    threading.Thread(target=provider.serve_forever, daemon=True).start()
+    port = free_port()
+    with config.open("a") as f:
+        f.write(f'\n[server]\nport = {port}\nupstream = "http://127.0.0.1:{provider.server_port}"\n')
+    serve = subprocess.Popen(["keepmum", "serve"])
+    try:
+        for _ in range(120):
+            if serve.poll() is not None:
+                sys.exit(f"keepmum serve stopped: exit {serve.returncode}")
+            try:
+                socket.create_connection(("127.0.0.1", port), 1).close()
+                break
+            except OSError:
+                time.sleep(0.5)
+        body = {"model": "claude-opus-5-6", "max_tokens": 50, "messages": [{"role": "user", "content": TEXT}]}
+        request = urllib.request.Request(f"http://127.0.0.1:{port}/v1/messages", json.dumps(body).encode(), {
+            "content-type": "application/json", "x-api-key": "dummy", "anthropic-version": "2023-06-01"})
+        with urllib.request.urlopen(request, timeout=60) as r:
+            answer = json.load(r)["content"][0]["text"]
+    finally:
+        serve.terminate()
+        serve.wait(20)
+    sent = json.dumps(received, ensure_ascii=False)
+    leaked = [v for v in VALUES if v in sent]
+    if len(received) != 1 or leaked or sent.count("KEEPMUM_") < len(VALUES):
+        sys.exit(f"the provider got {leaked or 'something else'}: {sent}")
+    if answer != TEXT:
+        sys.exit(f"values not restored: {answer}")
+    print("ok  serve: masked for the provider, restored for the client")
+
+
+if __name__ == "__main__":
+    main()

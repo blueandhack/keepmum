@@ -35,6 +35,22 @@ jobs:
           uv run --frozen coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY" || true
           uv run --frozen coverage report
 
+  linux:
+    # keepmum as someone on Linux gets it: the README's steps on a bare image, with the oldest Python it supports and
+    # none of the tools a runner has (no sysctl: doctor crashed there, Dec 28), then e2e/linux.py.
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]  # x86-64, arm64
+    runs-on: ${{ matrix.runner }}
+    container: python:3.12-slim
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv tool install --python 3.12 --editable .
+      - run: PATH="$(uv tool dir --bin):$PATH" python e2e/linux.py
+
   agents:
     # The e2e suite (e2e/README.md): the real Codex, Claude Code, Antigravity CLI, pi and opencode through keepmum,
     # answered by a scripted model and signed in with dummy keys, so no secret is needed (e2e/ci.sh). The agents
