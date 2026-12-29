@@ -2670,3 +2670,41 @@ def test_a_token_wrapped_by_sed_does_not_end_at_the_wrap(depth):
     text = _json_text(f"OPENAI_API_KEY={key[:60]}\\\n{key[60:]}$\nLOG_LEVEL=info$\n", depth)
     found = "".join(values(text, Pipeline(RulesDetector(), None).detect(text)))
     assert key[:60] in found and key[60:] in found
+
+
+# --- Personal data written another way (Drawerrr's public cases, Dec 28) ------------------
+
+@pytest.mark.parametrize("sep", ["\u00a0", "\u2002", "\u2007", "\u2009", "\u202f", "\u3000", "\u2010", "\u2011", "\u2013"])
+@pytest.mark.parametrize("groups", [("4111", "1111", "1111", "1111"), ("3782", "822463", "10005")])
+def test_a_card_with_typeset_separators_is_a_card(sep, groups):
+    card = sep.join(groups)
+    text = f"card {card} on file"
+    assert [text[s.start:s.end] for s in Pipeline(RulesDetector(), None, pii=True).detect(text)] == [card]
+
+
+@pytest.mark.parametrize("sep", ["\t", "\n", "\u2028"])
+def test_a_tables_columns_are_no_card(sep):
+    text = sep.join(["4111", "1111", "1111", "1111"])
+    assert not Pipeline(RulesDetector(), None, pii=True).detect(text)
+
+
+@pytest.mark.parametrize("label", ["SSN-style value ", "SSN - ", "SSN (US): ", "ssn-", "social security number (primary) "])
+def test_an_ssn_after_a_label_with_punctuation(label):
+    text = f"{label}412-55-8192 on form"
+    assert [text[s.start:s.end] for s in Pipeline(RulesDetector(), None, pii=True).detect(text)] == ["412-55-8192"]
+
+
+@pytest.mark.parametrize("address", [
+    "\u0430dmin@brightforge.io",  # a Cyrillic a in the name
+    "admin@brightf\u03bfrge.io",  # a Greek omicron in the domain
+    "jos\u00e9.garc\u00eda@brightforge.io", "\u0438\u0432\u0430\u043d@\u043f\u043e\u0447\u0442\u0430.\u0440\u0444",
+])
+def test_an_address_with_letters_outside_ascii(address):
+    text = f"write to {address}, please"
+    assert [text[s.start:s.end] for s in Pipeline(RulesDetector(), None, pii=True).detect(text)] == [address]
+
+
+@pytest.mark.parametrize("text", ["\u00e9t\u00e9@2x.png", "caf\u00e9 user@example.com", "r\u00e9sum\u00e9 git@github.com:foo/bar",
+                                  "SSN format is NNN-NN-NNNN", "part 412-55-8192 in stock"])
+def test_what_only_resembles_them_is_left_alone(text):
+    assert not Pipeline(RulesDetector(), None, pii=True).detect(text)

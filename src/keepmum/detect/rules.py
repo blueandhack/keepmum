@@ -1371,12 +1371,15 @@ _BYTES_MAGIC = (rf"(?:{_ESC}x89PNG|{_ESC}xff{_ESC}xd8{_ESC}xff|GIF8[79]a|RIFF|%P
 _BYTES_MAGIC_HINT = re.compile(r"\\x(?:89PNG|ff|7fELF|1f)|GIF8|RIFF|%PDF-|PK\\")
 _ESCAPED_FILE = re.compile(r"(?<![\w])b?(?P<q>\\{0,3}['\"])" + _BYTES_MAGIC + r"(?:(?!(?P=q))[^\n])*")
 _ISSUED_LINK = re.compile(r"https?://vertexaisearch\.cloud\.google\.com/grounding-api-redirect/[A-Za-z0-9_=-]+")
-_CARD = re.compile(r"(?<![\d-])\d(?:[ -]?\d){12,18}(?![\d-])")
+# What people and typesetting put between a card's groups: a space, a hyphen, and Unicode's other spaces
+# (no-break, en to hair, narrow no-break, ideographic) and hyphens. A tab or a line break is a table's.
+_CARD_SEP = r"[ \u00a0\u2000-\u200a\u202f\u205f\u3000\u2010-\u2013-]"
+_CARD = re.compile(rf"(?<![\d-])\d(?:{_CARD_SEP}?\d){{12,18}}(?![\d-])", re.ASCII)
 # How a card number is written: unbroken, in fours (a last group shorter), or 4-6-5 (Amex) and 4-6-4
 # (Diners), one separator throughout. One in ten digit strings passes Luhn: `od -c`'s octal bytes of
 # Chinese text, `345 267 262 345 217 221`, were taken for a card (i18n-01 on Claude Code, Dec 1).
-_CARD_GROUPS = re.compile(r"\d{13,19}|\d{4}(?P<sep>[ -])\d{4}(?:(?P=sep)\d{4}){1,2}(?:(?P=sep)\d{1,4})?"
-                          r"|\d{4}(?P<amex>[ -])\d{6}(?P=amex)\d{4,5}")
+_CARD_GROUPS = re.compile(r"\d{13,19}|\d{4}(?P<sep>" + _CARD_SEP + r")\d{4}(?:(?P=sep)\d{4}){1,2}(?:(?P=sep)\d{1,4})?"
+                          r"|\d{4}(?P<amex>" + _CARD_SEP + r")\d{6}(?P=amex)\d{4,5}")
 # A hex dump's row: an offset (xxd, hexdump, od: a multiple of 16, so it ends in 0), then its bytes.
 _DUMP_ROW = re.compile(r"[ \t]*[0-9a-fA-F]{5,15}0:?(?:[ \t]+[0-9a-fA-F]{2,8})*[ \t]+")
 _HEX_GROUP = re.compile(r"[0-9a-fA-F]+")
@@ -1697,7 +1700,7 @@ class RulesDetector:
     def _card_spans(self, text: str) -> list[Span]:
         out = []
         for m in _CARD.finditer(text):
-            digits = re.sub(r"[ -]", "", m.group())
+            digits = re.sub(r"\D", "", m.group())
             if not _CARD_GROUPS.fullmatch(m.group()) or in_hex_row(text, m.start(), m.end()):
                 continue
             if 13 <= len(digits) <= 19 and _CARD_IIN.match(digits) and luhn_valid(digits):
