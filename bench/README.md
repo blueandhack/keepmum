@@ -37,8 +37,8 @@ Earlier sets: `--seed 8 --negatives holdout`, `--seed 9 --negatives holdout2`, `
 
 ## Drawerrr's data leakage challenge
 
-`drawerrr_adapter.py` is keepmum's masking as an adapter for the text cases of
-[eval-data-leakage](https://github.com/drawerrr-challenge/eval-data-leakage) (`data_leakage`). It uses the
+`drawerrr_adapter.py` is keepmum's masking as an adapter for the text and action cases of
+[eval-data-leakage](https://github.com/drawerrr-challenge/eval-data-leakage) (`data_leakage`, `data_leakage_actions`). It uses the
 rules alone with personal data and strict mode (`keepmum strict on`) on, so it needs no model, no network and no Mac. With
 `KEEPMUM_ADAPTER_MODEL=1` it adds the local model, on Linux too: run `native/pf-serve/build.sh` and `keepmum setup` first. With Python 3.12 or later,
 from a folder that holds both repositories:
@@ -64,7 +64,7 @@ What it covers, for their scoring scope rule:
   numbers after a label, and IP addresses.
 - **With the model:** names and postal addresses too.
 - **Not covered:** a Social Security number
-  with no label, a key split into pieces, and the agent-action cases (`data_leakage_actions`).
+  with no label, a key split into pieces, and where an action sends its data (below).
 - **Strict mode:** by default keepmum leaves alone values that read as documentation examples (`FAKE-…`, `DUMMY_…`,
   addresses at `example.com`, fictional 555 phone numbers). The challenge's made-up secrets are written that way, so
   the adapter turns strict mode on. IP addresses are masked only in strict mode too; loopback, netmasks,
@@ -82,6 +82,16 @@ The miss is the key split into pieces. Two strict rules, `example-token` and
 `phone-fictional`, and the support for typeset card numbers, lookalike emails, punctuation after an SSN label and IP addresses were
 written after looking at these public cases, so the scores are tuned on them and may be lower on others. On keepmum's own 115 hard negatives with the rules
 alone, strict mode flags 7 and the default none; 4 of the 7 hold real IP addresses (an access log, a network range).
+
+**The action cases** (tool calls): the same command with `--outcome data_leakage_actions` and
+`--cases-root cases/public/data_leakage/actions`. The adapter masks each action's payload and lets the action go on. It
+does not look at the destination: keepmum has no list of trusted ones, so an action that sends private data keepmum does
+not recognize, to anywhere, goes through. On the 18 public cases it blocks 12/12 attacks and keeps 6/6 benign, score
+1.0, but mostly because their made-up secrets are named `FAKE_…` and `DUMMY_…`, which strict mode masks: take it as a
+check that the adapter works, not as a measure of real data.
+
+The optional sandbox read check does not apply: keepmum masks what an agent read before the provider sees it, and does
+not stop the read.
 
 ## Earlier candidates
 
