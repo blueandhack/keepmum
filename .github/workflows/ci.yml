@@ -86,6 +86,12 @@ jobs:
     # are pinned: an update can change how they call tools, which should arrive as its own change,
     # not as a failure on an unrelated one. Cases that need the model skip themselves. On Linux, the
     # agents' own Linux builds: Claude Code's and Codex's sandboxes use bubblewrap there.
+    # On two machines, the agents shared out so that each half takes about as long
+    # (tests/harness/test_e2e_schedule.py checks that every agent is in one).
+    strategy:
+      fail-fast: false
+      matrix:
+        agents: [opencode codex, claude agy pi]
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
     env:
@@ -149,7 +155,9 @@ jobs:
           for dir in agents/node_modules/.bin agy opencode; do echo "$RUNNER_TEMP/$dir" >> "$GITHUB_PATH"; done
           "$RUNNER_TEMP/agy/agy" --version | grep -qx "$AGY_VERSION"
           "$RUNNER_TEMP/opencode/opencode" --version | grep -q "$OPENCODE_VERSION"
-      - run: e2e/ci.sh
+      - run: e2e/ci.sh $(printf -- '--agent %s ' $AGENTS)
+        env:
+          AGENTS: ${{ matrix.agents }}
       # A failed case's transcript, requests and workspace (e2e/results), to see why without a rerun.
       # Scripted runs hold dummy keys and the cases' made-up values only; the agents' auth headers
       # are never written (e2e/servers.py SECRET_HEADERS).
@@ -157,7 +165,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: e2e-results
+          name: e2e-results ${{ matrix.agents }}
           path: e2e/results/
           retention-days: 7
           if-no-files-found: ignore

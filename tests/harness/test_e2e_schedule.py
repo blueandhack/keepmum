@@ -183,6 +183,17 @@ def test_a_retry_goes_ahead_of_the_runs_waiting(monkeypatch):
     assert started == [("c0", 1), ("c0", 2), ("c1", 1), ("c2", 1), ("c3", 1)]
 
 
+def test_ci_runs_every_agent_on_one_of_its_machines():
+    """The agents job shares the agents out by name: one added to e2e and not there would never run in CI."""
+    import re
+
+    from e2e.agents import AGENTS
+
+    ci = (Path(__file__).resolve().parents[2] / ".github" / "workflows" / "ci.yml").read_text()
+    halves = re.search(r"^ +agents: \[(.+)\]$", ci, re.M).group(1).split(",")
+    assert sorted(" ".join(halves).split()) == sorted(AGENTS)
+
+
 def test_codexes_at_once_have_a_home_each(monkeypatch, tmp_path):
     """Two in one CODEX_HOME delete each other's shell snapshots, and a command prints nothing."""
     login = tmp_path / "codex"
