@@ -7,7 +7,7 @@ name: Site
 on:
   push:
     branches: [main]
-    paths: ["site/**", "docs-site/**", "mac/docs/**", "mac/appcast.xml", "mac/appcast-github.xml", ".github/scripts/site_release.py", ".github/workflows/site.yml"]
+    paths: ["site/**", "docs-site/**", "mac/docs/**", "mac/appcast.xml", "mac/appcast-github.xml", "linux/install.sh", ".github/scripts/site_release.py", ".github/workflows/site.yml"]
   workflow_dispatch:
 
 permissions:
@@ -31,6 +31,8 @@ jobs:
         with:
           fetch-depth: 0  # each docs page's "Last updated" is its last commit
       - run: python3 .github/scripts/site_release.py
+      # keepmum.app/install.sh: keepmum on Linux in one command (linux/README.md).
+      - run: cp linux/install.sh site/install.sh
       # keepmum.app/docs: Starlight, from the Markdown in docs-site/, built into site/docs/.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:

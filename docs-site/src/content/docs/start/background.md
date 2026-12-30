@@ -27,7 +27,7 @@ Each file is backed up next to itself first, and `off` removes only what `on` ad
 
 ## Keep it running
 
-While protection is on, `keepmum serve` must keep running, or the protected agents cannot connect: the Mac app runs it at login. On Linux, systemd can. Save this as `~/.config/systemd/user/keepmum.service`:
+While protection is on, `keepmum serve` must keep running, or the protected agents cannot connect: the Mac app runs it at login. On Linux, [the installer](/docs/start/install/#linux) sets up a systemd service that does. For keepmum from source, save this as `~/.config/systemd/user/keepmum.service`:
 
 ```ini
 [Unit]

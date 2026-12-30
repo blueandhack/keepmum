@@ -6,7 +6,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self' https://*.google-analytics.com https://*.googletagmanager.com; media-src 'self'; script-src 'self' https://static.cloudflareinsights.com https://*.googletagmanager.com; connect-src https://cloudflareinsights.com https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <title>keepmum: mask API keys and secrets for Claude Code, Codex and Gemini CLI</title>
-<meta name="description" content="Free, open-source local proxy for Mac. It masks API keys, passwords, .env secrets and personal data before Claude Code, Codex or Gemini CLI send a request, and restores them in the answer.">
+<meta name="description" content="Free, open-source local proxy for Mac and Linux. It masks API keys, passwords, .env secrets and personal data before Claude Code, Codex or Gemini CLI send a request, and restores them in the answer.">
 <meta name="theme-color" content="#E4572E">
 <link rel="canonical" href="https://keepmum.app/">
 <link rel="alternate" type="text/plain" href="/llms.txt" title="keepmum, for language models">
@@ -30,7 +30,7 @@
 <meta property="og:site_name" content="keepmum">
 <meta property="og:locale" content="en_US">
 <meta property="og:url" content="https://keepmum.app/">
-<meta property="og:title" content="keepmum: keep secrets on your Mac">
+<meta property="og:title" content="keepmum: keep secrets on your computer">
 <meta property="og:description" content="Your coding agent reads your secrets. keepmum makes sure that’s where they stop.">
 <meta property="og:image" content="https://keepmum.app/og.png">
 <meta property="og:image:width" content="1200">
@@ -54,15 +54,15 @@
    "@type": "SoftwareApplication",
    "@id": "https://keepmum.app/#app",
    "name": "keepmum",
-   "description": "A free, open-source local proxy for macOS that masks API keys, tokens, passwords and personal data before Claude Code, Codex, the Antigravity CLI, Gemini CLI, pi or opencode send a request to Anthropic, OpenAI or Google, and restores them in the answer.",
+   "description": "A free, open-source local proxy for macOS and Linux that masks API keys, tokens, passwords and personal data before Claude Code, Codex, the Antigravity CLI, Gemini CLI, pi or opencode send a request to Anthropic, OpenAI or Google, and restores them in the answer.",
    "url": "https://keepmum.app/",
    "applicationCategory": "SecurityApplication",
    "applicationSubCategory": "Developer tool",
-   "operatingSystem": "macOS 14 or later, Apple silicon",
+   "operatingSystem": "macOS 14 or later on Apple silicon; Linux on x86-64 or arm64",
    "softwareVersion": "0.1.0a6",
    "downloadUrl": "https://keepmum.app/download",
    "installUrl": "https://github.com/blueandhack/keepmum#install",
-   "softwareRequirements": "macOS 14 or later on Apple silicon; 1.6 GB of disk for the local model, and about 0.2 GB of memory while it runs, with its file in macOS's cache",
+   "softwareRequirements": "macOS 14 or later on Apple silicon, or Linux with glibc 2.28 or later on x86-64 (AVX2) or arm64; 1.6 GB of disk for the local model, and about 0.2 GB of memory while it runs, with its file in macOS's cache",
    "memoryRequirements": "0.2 GB, and the 1.6 GB model file in macOS's cache while it runs",
    "storageRequirements": "1.6 GB",
    "screenshot": "https://keepmum.app/img/dashboard.webp",
@@ -120,7 +120,7 @@
      "name": "How do I stop Claude Code from sending my API keys to Anthropic?",
      "acceptedAnswer": {
       "@type": "Answer",
-      "text": "Run it through keepmum. In the Mac app, switch on protection for Claude Code; on the command line, start it with keepmum claude. Each request is then scanned on your Mac, and every key, token or password is replaced with a placeholder before it is sent. The real value goes back into the answer, so Claude Code can still use it."
+      "text": "Run it through keepmum. In the Mac app, switch on protection for Claude Code; on the command line, start it with keepmum claude. Each request is then scanned on your computer, and every key, token or password is replaced with a placeholder before it is sent. The real value goes back into the answer, so Claude Code can still use it."
      }
     },
     {
@@ -144,15 +144,15 @@
      "name": "Can my agent still work if the model never sees the real values?",
      "acceptedAnswer": {
       "@type": "Answer",
-      "text": "Yes. Placeholders in the answer become real values again on your Mac, in streamed text, file edits and shell commands, so your agent can still edit your .env, log in and run your tests. The same value always gets the same placeholder, so the provider’s prompt cache keeps working."
+      "text": "Yes. Placeholders in the answer become real values again on your computer, in streamed text, file edits and shell commands, so your agent can still edit your .env, log in and run your tests. The same value always gets the same placeholder, so the provider’s prompt cache keeps working."
      }
     },
     {
      "@type": "Question",
-     "name": "Does anything leave my Mac?",
+     "name": "Does anything leave my computer?",
      "acceptedAnswer": {
       "@type": "Answer",
-      "text": "Only the scanned request, on its way to the provider. Detection runs on your Mac, masked values live only in memory, and there is no telemetry. keepmum downloads its models when you set it up, and the Mac app checks for updates only if you say yes."
+      "text": "Only the scanned request, on its way to the provider. Detection runs on your computer, masked values live only in memory, and there is no telemetry. keepmum downloads its models when you set it up, and the Mac app checks for updates only if you say yes; on Linux, keepmum never does."
      }
     },
     {
@@ -176,7 +176,7 @@
      "name": "Is it free, and what does it need?",
      "acceptedAnswer": {
       "@type": "Answer",
-      "text": "Free and open source, under Apache 2.0. It needs a Mac with Apple silicon and macOS 14 or later. The local model takes 1.6 GB of disk, and while it runs about 0.2 GB of memory, with its file in macOS's cache; with the rules alone, neither."
+      "text": "Free and open source, under Apache 2.0. It needs a Mac with Apple silicon and macOS 14 or later, or Linux on x86-64 or arm64. The local model takes 1.6 GB of disk, and while it runs about 0.2 GB of memory, with its file in macOS's cache; with the rules alone, neither."
      }
     }
    ]
@@ -227,30 +227,30 @@
     <div class="hero-copy">
       <p class="pill">Alpha · not yet independently audited</p>
       <h1>Keep<br>mum.</h1>
-      <p class="lede">Your coding agent reads your secrets. keepmum makes sure that’s where they stop: masked before a request leaves your Mac, restored when the answer comes back.</p>
+      <p class="lede">Your coding agent reads your secrets. keepmum makes sure that’s where they stop: masked before a request leaves your computer, restored when the answer comes back.</p>
       <div class="actions">
         <a class="btn" href="/download">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
           Download for Mac
         </a>
-        <a class="btn outline" href="https://github.com/blueandhack/keepmum" target="_blank" rel="noopener">Read the source</a>
+        <a class="btn outline" href="#linux">Install on Linux</a>
       </div>
       <p class="release">Version <span data-release="version">0.1.0a6</span> · built <time data-release="date" datetime="2026-11-09T09:14:26Z">Nov 9, 2026, 09:14 UTC</time></p>
-      <p class="fine">For Claude Code, Codex, the Antigravity CLI, Gemini CLI, pi and opencode · Free and open source</p>
+      <p class="fine">For Claude Code, Codex, the Antigravity CLI, Gemini CLI, pi and opencode · Free and <a href="https://github.com/blueandhack/keepmum" target="_blank" rel="noopener">open source</a></p>
     </div>
-    <!-- What keepmum does, in one card: the same .env on your Mac, then as it leaves. It turns over
+    <!-- What keepmum does, in one card: the same .env on your computer, then as it leaves. It turns over
          by itself (style.css); with reduced motion it shows what leaves. -->
-    <div class="hero-demo" role="img" aria-label="An .env file your agent read. On your Mac it holds a Stripe key, a database password and a session secret; sent to the provider, each one is a keepmum placeholder.">
+    <div class="hero-demo" role="img" aria-label="An .env file your agent read. On your computer it holds a Stripe key, a database password and a session secret; sent to the provider, each one is a keepmum placeholder.">
       <div class="demo" aria-hidden="true">
         <div class="demo-head">
           <span class="demo-file">.env</span>
-          <span class="demo-state"><span class="on-mac">On your Mac</span><span class="on-wire">Sent to the provider</span></span>
+          <span class="demo-state"><span class="on-mac">On your computer</span><span class="on-wire">Sent to the provider</span></span>
         </div>
         <pre class="demo-body"><span class="k">STRIPE_KEY</span>=<span class="sw"><span class="real">sk_live_51Hx8fQ2eZvKYlo2C7a9Rb</span><span class="ph">KEEPMUM_SECRET_7f3a9c2e</span></span>
 <span class="k">DB_PASSWORD</span>=<span class="sw"><span class="real">Zq8vX2mN4pL7kR9t</span><span class="ph">KEEPMUM_SECRET_3b91d0aa</span></span>
 <span class="k">SESSION_SECRET</span>=<span class="sw"><span class="real">9f4e1c7a2b8d6e3f0a5c</span><span class="ph">KEEPMUM_SECRET_c4d82e19</span></span>
 <span class="k">APP_ENV</span>=production</pre>
-        <p class="demo-foot"><span class="on-mac">Your agent reads the real values</span><span class="on-wire">The provider gets placeholders; they turn back into real values on your Mac</span></p>
+        <p class="demo-foot"><span class="on-mac">Your agent reads the real values</span><span class="on-wire">The provider gets placeholders; they turn back into real values on your computer</span></p>
       </div>
     </div>
   </div>
@@ -279,7 +279,7 @@
   </section>
 
   <section id="how" class="wrap section steps" aria-labelledby="how-title">
-    <h2 id="how-title">Four steps, all on your Mac.</h2>
+    <h2 id="how-title">Four steps, all on your computer.</h2>
     <figure id="video" class="video">
       <video controls muted preload="none" playsinline poster="img/flow-poster.webp" width="1920" height="1080" aria-describedby="video-caption">
         <source src="/video/keepmum-flow-8a1e7e88eb.mp4" type="video/mp4">
@@ -291,12 +291,12 @@
       <div class="step">
         <span class="n">01</span>
         <h3>Detect</h3>
-        <p>96 rules with entropy and checksum checks, then OpenAI Privacy Filter on your Mac’s GPU for what only context gives away. A hex dump or base64 of your .env is decoded and scanned too, even folded across lines. A last step drops UUIDs, hashes and documented example keys.</p>
+        <p>96 rules with entropy and checksum checks, then OpenAI Privacy Filter on your Mac’s GPU (on Linux, the CPU) for what only context gives away. A hex dump or base64 of your .env is decoded and scanned too, even folded across lines. A last step drops UUIDs, hashes and documented example keys.</p>
       </div>
       <div class="step">
         <span class="n">02</span>
         <h3>Mask</h3>
-        <p>Each value becomes a placeholder made with a key only your Mac has. The same value always gets the same placeholder, so the provider’s prompt cache keeps working.</p>
+        <p>Each value becomes a placeholder made with a key only your computer has. The same value always gets the same placeholder, so the provider’s prompt cache keeps working.</p>
       </div>
       <div class="step">
         <span class="n">03</span>
@@ -314,7 +314,7 @@
   <section id="checks" class="wrap section checks" aria-labelledby="checks-title">
     <div class="checks-head">
       <h2 id="checks-title">Three checks, if you want them.</h2>
-      <p class="intro">All off until you turn them on, and all on your Mac. Warn sends the request and logs a hit. Block refuses it. Local, for the first two, sends a flagged request to a model on your Mac instead of the provider, so your agent still gets an answer, with your own skills if you add them. It works with every agent here, the Antigravity CLI and Gemini CLI included. After a check keeps a turn local, keepmum can also hand the conversation back: the local model summarises or rewrites a flagged tool result, or takes the flagged part out of what you typed, and the cloud model carries on without ever seeing it. Each check gets its own instruction and skills for that.</p>
+      <p class="intro">All off until you turn them on, and all on your computer. Warn sends the request and logs a hit. Block refuses it. Local, for the first two, sends a flagged request to a model on your computer instead of the provider, so your agent still gets an answer, with your own skills if you add them. It works with every agent here, the Antigravity CLI and Gemini CLI included. After a check keeps a turn local, keepmum can also hand the conversation back: the local model summarises or rewrites a flagged tool result, or takes the flagged part out of what you typed, and the cloud model carries on without ever seeing it. Each check gets its own instruction and skills for that.</p>
     </div>
     <div class="cols">
       <div class="feature">
@@ -333,7 +333,7 @@
     <figure class="shot"><img src="img/checks.webp" width="2360" height="1440" alt="keepmum’s Local turns settings: for what you typed and for tool results, what follows a local turn, the local model, and each step it takes with its instruction and skills" loading="lazy"></figure>
     <div class="checks-head">
       <h2 id="review-title">You look before it goes.</h2>
-      <p class="intro">Turn on review, and nothing a check flagged goes to the cloud until you say so. A panel shows what the local model wrote beside the original: send it, edit it, ask the local model to change it, or keep the turn on your Mac. Or review the whole turn in one window, every flagged piece side by side, each rewritten, sent as it was (after a warning) or removed. The clock pauses while the local model writes, and never runs past what your agent waits. A demo in the app shows how it works before one comes up.</p>
+      <p class="intro">Turn on review, and nothing a check flagged goes to the cloud until you say so. A panel shows what the local model wrote beside the original: send it, edit it, ask the local model to change it, or keep the turn on your computer. Or review the whole turn in one window, every flagged piece side by side, each rewritten, sent as it was (after a warning) or removed. The clock pauses while the local model writes, and never runs past what your agent waits. A demo in the app shows how it works before one comes up.</p>
     </div>
     <figure class="shot"><img src="img/review.webp" width="2080" height="1440" alt="keepmum’s turn review window: three flagged pieces, what you typed and two tool results, each with the original, the local model’s rewrite or summary, and its own answer" loading="lazy"></figure>
   </section>
@@ -341,7 +341,7 @@
   <section id="map" class="wrap section checks" aria-labelledby="map-title">
     <div class="checks-head">
       <h2 id="map-title">Every check, where it acts.</h2>
-      <p class="intro">The Protection map draws a request’s round trip once, with each setting on the part it acts on: the checks before a request leaves, masking at the edge of your Mac, the commands check and restore on the way back. Where a hit goes follows its mode, to the log, to a refusal, or to your local model and back to the cloud. Change a mode on its card. <strong>Send a sample</strong>, twelve made-up requests from a planted instruction to a role-play prompt the harm check mistakes for harm, takes the route your settings give it and says what happened. Nothing leaves your Mac.</p>
+      <p class="intro">The Protection map draws a request’s round trip once, with each setting on the part it acts on: the checks before a request leaves, masking at the edge of your computer, the commands check and restore on the way back. Where a hit goes follows its mode, to the log, to a refusal, or to your local model and back to the cloud. Change a mode on its card. <strong>Send a sample</strong>, twelve made-up requests from a planted instruction to a role-play prompt the harm check mistakes for harm, takes the route your settings give it and says what happened. Nothing leaves your computer.</p>
     </div>
     <figure class="shot"><img src="img/map.webp" width="2880" height="1820" alt="keepmum’s Protection map: agents on the left, the injection and harm checks, masking, and the providers on the right; a jailbreak sample goes to the local model, which takes the jailbreak out, and the rest goes on to the cloud" loading="lazy"></figure>
   </section>
@@ -429,7 +429,7 @@
       </div>
       <div class="limit">
         <h3>Your local history keeps them too</h3>
-        <p>keepmum protects what leaves your Mac, not what your agent stores on it.</p>
+        <p>keepmum protects what leaves your computer, not what your agent stores on it.</p>
       </div>
       <div class="limit">
         <h3>Unusual IDs get masked by mistake</h3>
@@ -453,16 +453,14 @@
           <p class="release">Version <span data-release="version">0.1.0a6</span> · built <time data-release="date" datetime="2026-11-09T09:14:26Z">Nov 9, 2026, 09:14 UTC</time></p>
           <p class="req">macOS 14 or later on Apple silicon. The model needs 1.6 GB of disk; while it runs, about 0.2 GB of memory, with its file in macOS's cache.</p>
         </div>
-        <div class="way cli">
-          <h3>The command line</h3>
-          <p>With Python 3.12, uv and the Xcode command line tools.</p>
-          <pre id="cli-steps"><code>git clone https://github.com/blueandhack/keepmum.git
-cd keepmum &amp;&amp; uv tool install --editable .
-native/pf-serve/build.sh
-keepmum setup
-keepmum claude</code></pre>
+        <div class="way cli" id="linux">
+          <h3>Linux</h3>
+          <p>One command, no root and no compiler. It sets up the model, a background service, and protection for the agents you have. Run it again to upgrade.</p>
+          <pre id="cli-steps"><code>curl -fsSL https://keepmum.app/install.sh | sh</code></pre>
+          <p class="req">x86-64 with AVX2, or arm64; glibc 2.28 or later (Ubuntu 20.04, Debian 10, Fedora 29). No graphical app; the model runs on the CPU. <a href="/docs/start/install/#linux">Options and uninstall</a></p>
         </div>
       </div>
+      <p>Rather build it yourself? <a href="/docs/start/install/">Install from source</a>, on a Mac or Linux.</p>
     </div>
   </section>
 
@@ -475,7 +473,7 @@ keepmum claude</code></pre>
     <div class="main cols">
       <div class="qa">
         <h3>How do I stop Claude Code from sending my API keys to Anthropic?</h3>
-        <p>Run it through keepmum. In the Mac app, <a href="/claude-code">switch on protection for Claude Code</a>; on the command line, start it with <code>keepmum claude</code>. Each request is then scanned on your Mac, and every key, token or password is replaced with a placeholder before it is sent. The real value goes back into the answer, so Claude Code can still use it.</p>
+        <p>Run it through keepmum. In the Mac app, <a href="/claude-code">switch on protection for Claude Code</a>; on the command line, start it with <code>keepmum claude</code>. Each request is then scanned on your computer, and every key, token or password is replaced with a placeholder before it is sent. The real value goes back into the answer, so Claude Code can still use it.</p>
       </div>
       <div class="qa">
         <h3>Which coding agents and providers does it work with?</h3>
@@ -487,11 +485,11 @@ keepmum claude</code></pre>
       </div>
       <div class="qa">
         <h3>Can my agent still work if the model never sees the real values?</h3>
-        <p>Yes. Placeholders in the answer become real values again on your Mac, in streamed text, file edits and shell commands, so your agent can still edit your .env, log in and run your tests. The same value always gets the same placeholder, so the provider’s prompt cache keeps working.</p>
+        <p>Yes. Placeholders in the answer become real values again on your computer, in streamed text, file edits and shell commands, so your agent can still edit your .env, log in and run your tests. The same value always gets the same placeholder, so the provider’s prompt cache keeps working.</p>
       </div>
       <div class="qa">
-        <h3>Does anything leave my Mac?</h3>
-        <p>Only the scanned request, on its way to the provider. Detection runs on your Mac, masked values live only in memory, and there is no telemetry. keepmum downloads its models when you set it up, and the Mac app checks for updates only if you say yes.</p>
+        <h3>Does anything leave my computer?</h3>
+        <p>Only the scanned request, on its way to the provider. Detection runs on your computer, masked values live only in memory, and there is no telemetry. keepmum downloads its models when you set it up, and the Mac app checks for updates only if you say yes; on Linux, keepmum never does.</p>
       </div>
       <div class="qa">
         <h3>How much time does it add?</h3>
@@ -503,7 +501,7 @@ keepmum claude</code></pre>
       </div>
       <div class="qa">
         <h3>Is it free, and what does it need?</h3>
-        <p>Free and open source, under Apache 2.0. It needs a Mac with Apple silicon and macOS 14 or later. The local model takes 1.6 GB of disk, and while it runs about 0.2 GB of memory, with its file in macOS's cache; with the rules alone, neither.</p>
+        <p>Free and open source, under Apache 2.0. It needs a Mac with Apple silicon and macOS 14 or later, or Linux on x86-64 or arm64. The local model takes 1.6 GB of disk, and while it runs about 0.2 GB of memory, with its file in macOS's cache; with the rules alone, neither.</p>
       </div>
     </div>
     </div>

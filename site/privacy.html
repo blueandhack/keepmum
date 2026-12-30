@@ -38,10 +38,12 @@
     <p class="updated">Last updated November 10, 2026</p>
 
     <h2>The short version</h2>
-    <p>keepmum runs on your Mac. Your prompts, code, files and secrets never reach the keepmum project. The project keeps counts (how many downloads, update checks and updates there are each hour) and nothing about who: no IP addresses, no accounts, no identifiers. The website also uses Google Analytics, which sets a cookie (see below). You can opt out of all of it.</p>
+    <p>keepmum runs on your computer. Your prompts, code, files and secrets never reach the keepmum project. The project keeps counts (how many downloads, update checks and updates there are each hour) and nothing about who: no IP addresses, no accounts, no identifiers. The website also uses Google Analytics, which sets a cookie (see below). You can opt out of all of it.</p>
 
     <h2>On your Mac</h2>
     <p>The keepmum proxy and the Mac app work locally. The values keepmum masks, its logs, its history and the Mac app’s pages stay on your Mac; the app talks only to the proxy on <code>127.0.0.1</code>, apart from update checks and the model downloads you start. Nothing is sent when the app opens or while you use it: no usage data, no crash reports, no analytics. To notice what other apps add to your coding agents, keepmum reads their settings on your Mac and remembers names and hashes, never the settings themselves.</p>
+
+    <p>On Linux there is no app: the same proxy runs as a service, and looks for no updates. The installer fetches itself from keepmum.app and keepmum from GitHub Releases, and keepmum.app does not count it.</p>
 
     <h2>What your AI provider receives</h2>
     <p>keepmum forwards your coding agent’s requests to the provider you already use (Anthropic, OpenAI, Google, or a gateway you set up), with the secrets and personal data it detects replaced by placeholders, and puts the real values back in the answer. What the provider receives is covered by its own privacy policy. Detection can miss things; the <a href="/#limits">limitations</a> say where.</p>

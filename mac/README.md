@@ -101,7 +101,8 @@ either, it checks that keepmum.app's counting Worker is deployed with the last c
 RELEASE_NOTES=notes.md mac/release.sh          # tests, live e2e run, build, sign, notarize, staple -> dist/; adds it to mac/appcast.xml
 git push origin main
 git tag -s v0.1.0a2 -m "keepmum 0.1.0 alpha 2" && git push origin v0.1.0a2
-gh release create v0.1.0a2 dist/Keepmum-0.1.0a2.dmg dist/Keepmum-0.1.0a2.dmg.sha256 \
+gh run download <id of the tag's "Linux app" run> --dir dist/linux   # the Linux downloads, built and tested by CI (linux/README.md)
+gh release create v0.1.0a2 dist/Keepmum-0.1.0a2.dmg dist/Keepmum-0.1.0a2.dmg.sha256 dist/linux/*/keepmum-* \
   --verify-tag --prerelease --title "keepmum 0.1.0 alpha 2" --notes-file notes.md
 git commit -m "chore: keepmum 0.1.0a2 in the update feed" mac/appcast.xml && git push origin main   # installed apps, keepmum.app/download and the version under the site's download buttons see it now; worker.yml has keepmum.app note the release
 ```

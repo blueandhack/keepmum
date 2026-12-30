@@ -327,11 +327,12 @@ section[id], figure[id] { scroll-margin-top: 80px; }
 .way p.release { font-size: 15px; color: var(--muted); margin-top: -8px; }
 .way.cli { background: var(--ink); color: #fff; align-items: stretch; }
 .way.cli p { color: var(--on-ink); }
+.way.cli p a { color: #fff; }
 .way pre { padding: 20px; border-radius: 14px; background: var(--code); overflow-x: auto; font-family: var(--mono); font-size: 14px; line-height: 1.8; color: #fff; }
 .code { position: relative; min-width: 0; }
 .copy { position: absolute; top: 10px; right: 10px; padding: 6px 12px; border: 0; border-radius: 999px; background: rgba(255, 255, 255, 0.12); color: #fff; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
 .copy:hover { background: rgba(255, 255, 255, 0.2); }
-@media (max-width: 600px) { .way { padding: 24px; } .way pre { font-size: 13px; } }
+@media (max-width: 600px) { .way { padding: 24px; } .way pre { font-size: 13px; } .way .code pre { padding-top: 52px; } }  /* the Copy button above the command, not over it */
 
 /* Questions */
 .faq { border-top: 1px solid var(--line); }

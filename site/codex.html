@@ -6,7 +6,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self' https://*.google-analytics.com https://*.googletagmanager.com; script-src 'self' https://static.cloudflareinsights.com https://*.googletagmanager.com; connect-src https://cloudflareinsights.com https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <title>Keep API keys and .env secrets out of Codex’s requests · keepmum</title>
-<meta name="description" content="What Codex reads, it sends to OpenAI: your .env, a token in a config file, a password in a command’s output. keepmum, a free local proxy for Mac, masks them before each request leaves and restores them in the answer.">
+<meta name="description" content="What Codex reads, it sends to OpenAI: your .env, a token in a config file, a password in a command’s output. keepmum, a free local proxy for Mac and Linux, masks them before each request leaves and restores them in the answer.">
 <meta name="theme-color" content="#E4572E">
 <link rel="canonical" href="https://keepmum.app/codex">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
@@ -114,24 +114,28 @@
     <h1>Keep your keys out of Codex’s requests</h1>
     <p class="updated">Last updated November 20, 2026</p>
 
-    <p>Codex reads your <code>.env</code> to find out why the build can’t reach the cache, runs <code>printenv</code>, and gets a log with a token in it. All of that becomes part of the conversation, and every request sends the conversation to OpenAI. keepmum is a free, open-source proxy on your Mac that masks those values before the request leaves and puts them back when the answer comes in, so Codex keeps working with the real values and OpenAI never receives them.</p>
+    <p>Codex reads your <code>.env</code> to find out why the build can’t reach the cache, runs <code>printenv</code>, and gets a log with a token in it. All of that becomes part of the conversation, and every request sends the conversation to OpenAI. keepmum is a free, open-source proxy on your computer that masks those values before the request leaves and puts them back when the answer comes in, so Codex keeps working with the real values and OpenAI never receives them.</p>
 
     <h2>What changes</h2>
     <p>Codex reads a <code>.env</code> file. What it holds, and what goes to OpenAI:</p>
-    <pre><code><span class="cmt"># on your Mac</span>
+    <pre><code><span class="cmt"># on your computer</span>
 GITHUB_TOKEN=ghp_4Rk9vTq2LmX8wZbN7cYpD3fH6jS1aE0uGx5K
 REDIS_URL=redis://default:Pq7Lx2Vn9Rt4Mz8W@cache.internal:6379
 
 <span class="cmt"># sent to OpenAI</span>
 GITHUB_TOKEN=KEEPMUM_SECRET_9c4e2a71
 REDIS_URL=redis://default:KEEPMUM_SECRET_51d8f3b0@cache.internal:6379</code></pre>
-    <p>Only the secret is replaced: Codex still sees which service, host and port it is working with. When the model answers with a patch, a shell command or a script that uses the token, keepmum swaps the placeholder back on your Mac, quoted for the shell or escaped for JavaScript as needed, so the command gets the real value exactly as it was. The same value always gets the same placeholder, so OpenAI’s prompt cache keeps working.</p>
+    <p>Only the secret is replaced: Codex still sees which service, host and port it is working with. When the model answers with a patch, a shell command or a script that uses the token, keepmum swaps the placeholder back on your computer, quoted for the shell or escaped for JavaScript as needed, so the command gets the real value exactly as it was. The same value always gets the same placeholder, so OpenAI’s prompt cache keeps working.</p>
 
     <h2>Set it up</h2>
-    <p>keepmum runs on a Mac with Apple silicon and macOS 14 or later. Pick one way in.</p>
+    <p>keepmum runs on a Mac with Apple silicon and macOS 14 or later, and on Linux (x86-64 or arm64). Pick one way in.</p>
 
     <h3>The Mac app</h3>
     <p><a href="/download">Download the app</a>, drag it into Applications, open it and follow <strong>Setup</strong>: download the model, start the background service, and switch on protection for Codex.</p>
+
+    <h3>Linux: every session</h3>
+    <p>One command installs keepmum with its model and a background service, and switches on protection for Codex if it is installed. No root and no compiler; <a href="/docs/start/install/#linux">the docs</a> have its options.</p>
+    <pre><code>curl -fsSL https://keepmum.app/install.sh | sh</code></pre>
 
     <h3>The terminal: one session</h3>
     <p>With the <a href="/docs/start/install/">command line installed</a>, start Codex through keepmum. It works with a ChatGPT login or an API key, and arguments pass through to <code>codex</code>.</p>
@@ -141,7 +145,7 @@ REDIS_URL=redis://default:KEEPMUM_SECRET_51d8f3b0@cache.internal:6379</code></pr
     <h3>The command line: every session</h3>
     <pre><code>keepmum serve                       <span class="cmt"># the proxy, on http://127.0.0.1:7788</span>
 keepmum protect on --client codex   <span class="cmt"># Codex now sends every session to it</span></code></pre>
-    <p><code>keepmum protect on</code> adds one marked line to <code>~/.codex/config.toml</code>, <code>openai_base_url</code>, after backing the file up, and <code>keepmum protect off</code> removes only what it added. Nothing needs restarting: Codex reads its config as each conversation starts or reopens, so every new conversation goes through keepmum, in a terminal, an editor or the Codex app already running, and an older one does when it is reopened. A conversation open at the moment you switch keeps its route until it is closed, and keepmum says how many still are. Without <code>--client</code>, it protects the other agents you have installed too (Claude Code, pi, opencode). <code>keepmum serve</code> must keep running while protection is on; the Mac app runs it at login.</p>
+    <p><code>keepmum protect on</code> adds one marked line to <code>~/.codex/config.toml</code>, <code>openai_base_url</code>, after backing the file up, and <code>keepmum protect off</code> removes only what it added. Nothing needs restarting: Codex reads its config as each conversation starts or reopens, so every new conversation goes through keepmum, in a terminal, an editor or the Codex app already running, and an older one does when it is reopened. A conversation open at the moment you switch keeps its route until it is closed, and keepmum says how many still are. Without <code>--client</code>, it protects the other agents you have installed too (Claude Code, pi, opencode). <code>keepmum serve</code> must keep running while protection is on; the Mac app and the Linux installer’s service run it at login.</p>
 
     <h3>With a gateway you already use</h3>
     <p>If Codex already goes through a gateway (LiteLLM, OpenRouter, a company proxy), <code>keepmum protect on</code> puts keepmum in front of it. Your provider keeps its key variable, headers and auth, with only its address pointed at keepmum’s route to the gateway (<code>off</code> puts it back), so the gateway still picks models and accounts and only ever receives placeholders. A provider with <code>wire_api = "chat"</code> is refused, because keepmum doesn’t scan Chat Completions.</p>
@@ -157,7 +161,7 @@ keepmum selftest        <span class="cmt"># fails if a test secret gets past kee
       <li><strong>If you turn it on, personal data</strong> (<code>keepmum pii on</code>): names, emails, phone numbers, addresses, account numbers and dates of birth.</li>
       <li><strong>Your own rules:</strong> <code>keepmum rules mask</code> adds a pattern, <code>keepmum rules allow</code> lets an exact value through.</li>
     </ul>
-    <p>Detection runs on your Mac: 96 rules with entropy and checksum checks, then a local model on the Mac’s GPU. If keepmum can’t scan a request, it blocks it rather than send it raw.</p>
+    <p>Detection runs on your computer: 96 rules with entropy and checksum checks, then a local model on the Mac’s GPU, or on Linux the CPU. If keepmum can’t scan a request, it blocks it rather than send it raw.</p>
 
     <h2>What Codex can still do</h2>
     <ul>
@@ -171,7 +175,7 @@ keepmum selftest        <span class="cmt"># fails if a test secret gets past kee
       <li><strong>A Codex script can pass what a command read to a network tool.</strong> Codex runs a model’s tool calls as one JavaScript program, so a script can read a file and hand its contents to an MCP tool without the model, or keepmum, seeing them. keepmum adds a check to such scripts that withholds any key in a provider’s format (<code>[a secret, withheld by keepmum]</code>); a bare password still goes, with a warning. To keep every secret out, ask Codex to make the network call in a step of its own.</li>
       <li><strong>Shell commands get real values.</strong> A password, or a command built to hide where it sends things, can get past the check on known tokens. Keep Codex’s own sandbox on, with network access off where you can: keepmum controls what OpenAI sees, and the sandbox controls what commands can reach.</li>
       <li><strong>The Responses API only.</strong> Codex’s WebSocket transport is refused (it falls back to HTTPS), and Chat Completions requests are blocked, not sent unscanned.</li>
-      <li><strong>Your local history keeps real values.</strong> Codex’s session files on your disk hold the restored conversation. keepmum protects what leaves your Mac, not what is stored on it.</li>
+      <li><strong>Your local history keeps real values.</strong> Codex’s session files on your disk hold the restored conversation. keepmum protects what leaves your computer, not what is stored on it.</li>
       <li><strong>Images and PDFs pass unscanned</strong>, and the local model is strongest on English.</li>
       <li><strong>keepmum is alpha</strong> and not yet independently audited. <a href="/docs/about/limitations/">Every limitation, in full</a>.</li>
     </ul>
@@ -186,7 +190,7 @@ keepmum selftest        <span class="cmt"># fails if a test secret gets past kee
     <h3>How much slower is Codex with keepmum?</h3>
     <p>About 100 to 145 ms a request at the 95th percentile for 4K tokens of new text; earlier turns are cached. With the rules alone (<code>keepmum model off</code>), 8 to 9 ms.</p>
 
-    <p class="doc-cta"><a class="btn" href="/download">Download for Mac</a></p>
+    <p class="doc-cta"><a class="btn" href="/download">Download for Mac</a> or <a href="/#linux">install on Linux</a></p>
     <p>keepmum also works with <a href="/claude-code">Claude Code</a>, the Antigravity CLI, Gemini CLI, pi and opencode. <a href="/">See how it works</a>.</p>
   </div>
 </main>
