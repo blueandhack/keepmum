@@ -111,3 +111,20 @@ def test_the_server_never_outlives_keepmum(fake, tmp_path, how):
         child.wait(timeout=10)  # its exit handler has stopped the server, and so the supervisor
         assert not subprocess.run(["pgrep", "-P", str(supervisor)], capture_output=True, text=True).stdout.strip()
     assert gone_within(supervisor, 5)
+
+
+@pytest.mark.parametrize("cpus, expected", [(2, ["--threads", "2", "--threads-batch", "2"]), (None, [])])
+def test_threads_follow_the_cpus_a_container_may_use(monkeypatch, fake, tmp_path, cpus, expected):
+    # llama-server counts the machine's processors, as pf-serve does, not the ones a container may use.
+    seen, popen = [], subprocess.Popen
+    monkeypatch.setattr(llamacpp, "allowed_cpus", lambda: cpus)
+    monkeypatch.setattr(llamacpp.subprocess, "Popen", lambda args, **kw: seen.append(args) or popen(args, **kw))
+    s = llamacpp.Server(fake, tmp_path / "m.gguf", ["--embedding"])
+    s.start()
+    s.stop()
+    command = next(c for c in seen if "--embedding" in c)
+    assert command[command.index("--embedding") + 1:] == expected
+
+
+def test_a_cpu_gets_longer_to_answer():
+    assert llamacpp.REPLY_S == (60 if sys.platform == "darwin" else 240)

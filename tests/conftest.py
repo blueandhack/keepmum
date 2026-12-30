@@ -33,3 +33,11 @@ def _no_claude_sessions(monkeypatch, tmp_path):
 
     monkeypatch.setattr(protect, "SETTLE_S", 0.0)
     monkeypatch.setattr(protect, "_off_file", lambda: tmp_path / "keepmum-claude-off.json")
+
+
+@pytest.fixture(autouse=True)
+def _splash_as_on_a_mac(monkeypatch):
+    """The Splash tests stand in for launchctl and Splash itself, so they run on Linux too."""
+    from keepmum import splashsvc
+
+    monkeypatch.setattr(splashsvc, "on_a_mac", lambda: True)

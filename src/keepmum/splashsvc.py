@@ -30,6 +30,7 @@ import plistlib
 import re
 import shutil
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -44,10 +45,17 @@ class SplashError(Exception):
     pass
 
 
+def on_a_mac() -> bool:
+    """Splash is built for macOS on Apple silicon only: no Linux release (1.9.3, Dec 28, 2026)."""
+    return sys.platform == "darwin"
+
+
 def why_not() -> str | None:
     """Why Splash cannot run on this Mac, or None: it needs an M3 or newer chip and macOS 26.4 or later."""
     import platform
 
+    if not on_a_mac():
+        return "Splash runs only on a Mac: use Ollama here"
     version = tuple(int(x) for x in re.findall(r"\d+", platform.mac_ver()[0])[:2]) or (0,)
     if version < (26, 4):
         return f"Splash needs macOS 26.4 or later (this Mac has {platform.mac_ver()[0] or 'another system'})"
@@ -152,7 +160,10 @@ def arguments(exe: str, spec: str, port: int, idle: str = DEFAULT_IDLE, context:
 
 
 def _launchctl(*args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(["launchctl", *args], capture_output=True, text=True)
+    try:
+        return subprocess.run(["launchctl", *args], capture_output=True, text=True)
+    except FileNotFoundError:  # not a Mac: nothing is loaded
+        return subprocess.CompletedProcess(args, 127, "", "launchctl is macOS's")
 
 
 def _domain() -> str:

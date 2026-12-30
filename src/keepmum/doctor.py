@@ -251,7 +251,7 @@ def _guard_checks(r, cfg) -> None:
         heavy = size == "4b" and 0 < gb < 32
         _check(r, FAIL if why else WARN if heavy else OK, f"harm check {cfg.guard_harm}: " + (why or
                f"{harm.NAMES[size]}; {GUARD_MEMORY[size]} while in use" +
-               (f", a lot for this Mac's {gb:.0f} GB: `keepmum guard harm {cfg.guard_harm} --model small`" if heavy else "")))
+               (f", a lot for this {'Mac' if sys.platform == 'darwin' else 'machine'}'s {gb:.0f} GB: `keepmum guard harm {cfg.guard_harm} --model small`" if heavy else "")))
         if not why and size == "small" and stock(server := find_server()):
             _check(r, WARN, f"harm check: {server} {STOCK_HINT}")
 

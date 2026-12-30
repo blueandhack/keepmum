@@ -58,7 +58,8 @@ jobs:
 
   linux-model:
     # The local model on Linux: pf-serve built from its pinned sources for the CPU, the model `keepmum setup`
-    # downloads (kept in the cache, checked against its SHA-256 again), and e2e/linux.py with both.
+    # downloads (kept in the cache, checked against its SHA-256 again), the injection and harm checks' models in
+    # keepmum's llama-server, and e2e/linux.py with all of them.
     strategy:
       fail-fast: false
       matrix:
@@ -70,6 +71,20 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: uv tool install --python 3.12 --editable .
       - run: native/pf-serve/build.sh
+      # llama-server for the injection and harm checks, compiled (minutes): reused until its sources change. For
+      # this machine's processor, which can differ from the next runner's: LLAMA_NATIVE=OFF.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: llama
+        with:
+          path: ~/.local/share/keepmum/bin/llama-server
+          key: llama-server-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/llama-server/**') }}
+      - if: steps.llama.outputs.cache-hit != 'true'
+        run: LLAMA_NATIVE=OFF native/llama-server/build.sh
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/share/keepmum/guard
+          key: guard-models-${{ hashFiles('src/keepmum/guard/__init__.py', 'src/keepmum/harm.py') }}
+          restore-keys: guard-models-
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.local/share/keepmum/models
@@ -78,7 +93,9 @@ jobs:
       - run: |
           export PATH="$(uv tool dir --bin):$PATH"
           keepmum setup
-          python3 e2e/linux.py --model
+          keepmum guard setup injection
+          keepmum guard setup harm
+          python3 e2e/linux.py --model --checks
 
   agents:
     # The e2e suite (e2e/README.md): the real Codex, Claude Code, Antigravity CLI, pi and opencode through keepmum,

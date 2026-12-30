@@ -41,7 +41,17 @@ keepmum selftest
 
 The model runs on the CPU, about 1.5 GB in memory while loaded, most of it the file's pages. In Docker on an M5 Pro, 16,000 characters took 0.8 seconds with 16 cores and 3.7 with 2; keepmum scans a text once and remembers it. On a small server, `keepmum model off` runs [the rules alone](/docs/masking/rules-only/): then skip `build.sh` and `setup`. For a build to copy to another machine, use `PF_NATIVE=OFF native/pf-serve/build.sh`.
 
-The Mac app and the optional injection and harm checks are not available on Linux.
+The optional [injection and harm checks](/docs/checks/) run on the CPU too, in `llama-server`, which takes a few minutes to compile:
+
+```sh
+native/llama-server/build.sh                  # llama-server for this machine's CPU
+keepmum guard setup injection                 # and `keepmum guard setup harm`: their models
+keepmum guard injection warn
+```
+
+With 2 cores in Docker on an M5 Pro, each check took about 0.03 seconds on a short tool result, and under a second the first time, while its model loads. `LLAMA_NATIVE=OFF` builds one to copy to another machine. For [local mode](/docs/checks/local/), use Ollama: Splash runs only on a Mac.
+
+The Mac app is not available on Linux.
 
 ## Windows
 

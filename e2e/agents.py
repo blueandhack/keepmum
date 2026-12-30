@@ -90,7 +90,7 @@ def _clean_env(real_home: str) -> dict[str, str]:
     """The environment of the user's terminal: none of the variables a host agent (this one) set."""
     env = {k: v for k, v in os.environ.items()
            if not k.startswith(("CLAUDE_CODE_", "CLAUDECODE", "CLAUDE_AGENT_SDK", "CLAUDE_PID", "CLAUDE_EFFORT"))
-           and k not in ("ANTHROPIC_BASE_URL", "KEEPMUM_PF_SERVE", "HF_HOME", *_PROVIDER_KEYS)}
+           and k not in ("ANTHROPIC_BASE_URL", "KEEPMUM_PF_SERVE", "KEEPMUM_LLAMA_SERVER", "HF_HOME", *_PROVIDER_KEYS)}
     env["HOME"] = real_home
     return env
 

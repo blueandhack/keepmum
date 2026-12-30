@@ -77,7 +77,7 @@ keepmum doctor                                # every line should be ✓ (the ap
 keepmum selftest                              # sends a canary secret through keepmum to a local mock; fails if it leaks
 ```
 
-**On Linux** (x86-64 or arm64) the same steps work, with git and a C++ compiler (`apt install git g++`) in place of Xcode. The model runs on the CPU there, slower than on a Mac; there is no Mac app.
+**On Linux** (x86-64 or arm64) the same steps work, with git and a C++ compiler (`apt install git g++`) in place of Xcode. The model runs on the CPU there, slower than on a Mac, and so do the optional injection and harm checks (`native/llama-server/build.sh`); there is no Mac app.
 
 **Without the model,** on either: no build and no download beyond Python packages. Skip `build.sh` and `setup`, and turn the model off:
 
@@ -136,7 +136,7 @@ The most important ones; [Limitations](https://keepmum.app/docs/about/limitation
 - **Images and PDFs pass through unscanned**, and a secret a command transforms beyond plain encoding (`rev`, compressed, split across commands) can get past.
 - **A Codex or pi script can pass a command's output to a network tool itself.** keepmum withholds secrets in a provider's format there, and warns about the rest.
 - **Each agent has its own edges:** Gemini CLI and the Antigravity CLI only through `keepmum gemini` and `keepmum agy`; opencode's `anthropic` and `openai` providers only; Claude Code's Remote Control is off while it goes through keepmum.
-- **English-first.** The Mac app needs macOS on Apple silicon; Linux has the command line only, with the local model on the CPU, and Windows needs a Linux container.
+- **English-first.** The Mac app needs macOS on Apple silicon; Linux has the command line only, with the models on the CPU, and Windows needs a Linux container.
 
 ## Development
 

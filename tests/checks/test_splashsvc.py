@@ -448,3 +448,23 @@ def test_the_listing_says_whether_splash_can_run(mac, monkeypatch):
     data = json.loads(CliRunner().invoke(app, ["guard", "local", "--json"]).stdout)
     assert data["splash"] == {"installed": True, "supported": True, "why": None, "install": "brew install incoai/tap/splash",
                               "signed_in": False}
+
+
+def test_splash_on_linux_is_refused_before_anything_is_saved(monkeypatch, tmp_path):
+    # `splash` made Splash the first local server, then said `brew install` (Dec 30).
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(splashsvc, "on_a_mac", lambda: False)
+    for args in ([], ["--start"]):
+        r = CliRunner().invoke(app, ["guard", "local", "splash", *args])
+        assert r.exit_code == 1 and "only on a Mac" in r.output and "guard local pull" in r.output
+    assert not list(tmp_path.rglob("config.toml"))
+    assert "Ollama" in splashsvc.why_not()
+
+
+def test_without_launchctl_nothing_is_loaded(monkeypatch, tmp_path):
+    def no_launchctl(cmd, **kw):
+        raise FileNotFoundError(cmd[0])
+
+    monkeypatch.setattr(splashsvc.subprocess, "run", no_launchctl)
+    monkeypatch.setattr(splashsvc, "plist_path", lambda: tmp_path / "none.plist")
+    assert splashsvc.stop() is False and splashsvc.running_pid() is None

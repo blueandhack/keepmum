@@ -40,6 +40,10 @@ def _environment() -> None:
     pf = Path(REAL_HOME) / ".local" / "share" / "keepmum" / "bin" / "pf-serve"
     if pf.exists():
         os.environ.setdefault("KEEPMUM_PF_SERVE", str(pf))
+    # And llama-server, or a run falls back to Homebrew's, which cannot run the checks' small models.
+    llama = pf.with_name("llama-server")
+    if llama.exists():
+        os.environ.setdefault("KEEPMUM_LLAMA_SERVER", str(llama))
     # The model too: `keepmum setup` keeps it in keepmum's own folder under the real HOME, which a
     # run's HOME is not (the Hugging Face cache, set below, is read where it is).
     from keepmum.detect.pfserve import find_model

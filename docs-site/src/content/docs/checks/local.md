@@ -37,6 +37,8 @@ The recommended one passed every test run, writes about 85 tokens a second on an
 
 ## Splash
 
+Mac only. On Linux, use [Ollama](https://ollama.com/download): `keepmum guard local pull` works there as on a Mac, and Ollama uses an NVIDIA or AMD card if there is one. keepmum's picks were measured on a Mac; without a card, a small model is slow on the CPU and a large one slower still.
+
 [Splash](https://github.com/incoai/splash) (`brew install incoai/tap/splash`; an M3 or newer Mac on macOS 26.4 or later) is an engine built around a few models, with a draft model that guesses ahead. With keepmum's pick on an M5 Pro, it wrote 138 tokens a second against Ollama's 82, read an 8,000-token prompt in 2.3 s against 4.3 s, and used almost no CPU against Ollama's 2 cores; memory is about the same (19 GB with the 64k context). It passed keepmum's local-mode tests, and it answers Claude Code's and Codex's APIs as they are. It runs the `recommended` and `larger` picks, not the 9B ones.
 
 `keepmum guard local splash --start` puts it first among the local servers, keeping the others behind it for when Splash is not running, and runs it in the background: a LaunchAgent (`~/Library/LaunchAgents/app.keepmum.splash.plist`) starts it now, again after a crash and at login, and logs to `~/Library/Logs/keepmum/splash.log`. The first start downloads the model and its draft, about 16.5 GB for keepmum's pick; `keepmum guard local` (and the app's row) shows how much has come, how fast, and how long is left, or that nothing has come for a while.

@@ -1145,6 +1145,11 @@ def guard_local_splash(model: str = typer.Argument(None, help="A pick that Splas
         typer.echo(f"saved your Hugging Face token to {path} (only you can read it): Splash downloads signed in from its "
                    "next start. A download under way starts over when Splash starts again.", err=True)
         return
+    if not splashsvc.on_a_mac():  # before it is made the first server
+        typer.echo("keepmum guard local splash: Splash runs only on a Mac (Apple silicon). On Linux, Ollama runs keepmum's "
+                   "picks, on an NVIDIA or AMD card if there is one: https://ollama.com/download, then "
+                   "`keepmum guard local pull`", err=True)
+        raise typer.Exit(1)
     chosen = context is not None
     if context is None:
         context = _config().guard_local_splash_context

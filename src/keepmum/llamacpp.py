@@ -6,7 +6,7 @@ first check and stopped when idle (guard.Idle). It never outlives keepmum: a sma
 parent-death signal), and keepmum stops it at exit. Before, a keepmum that exited first, as
 `keepmum claude` does at the end of a session, left the model running and holding its memory. The Mac app bundles a build from a pinned llama.cpp
 (native/llama-server/build.sh) and points KEEPMUM_LLAMA_SERVER at it; on the command line, keepmum
-uses its own copy, built by the same script, or Homebrew's. Newer releases of llama.cpp (1.2.0 for one)
+uses its own copy, built by the same script (on Linux too, for the CPU), or Homebrew's. Newer releases of llama.cpp (1.2.0 for one)
 refuse to return a classifier's scores, which the injection check and the small harm model need: keepmum's
 build is patched to, Homebrew's then runs only Qwen3Guard.
 """
@@ -19,16 +19,19 @@ import os
 import shutil
 import socket
 import subprocess
+import sys
 import time
 import urllib.error
 import urllib.request
 from pathlib import Path
 
-from .detect.pfserve import data_dir
+from .detect.pfserve import allowed_cpus, data_dir
 
 INSTALL_HINT = "run native/llama-server/build.sh in keepmum's repository, or set KEEPMUM_LLAMA_SERVER"
 STOCK_HINT = ("is not keepmum's build, and newer llama.cpp releases cannot run this check's model: "
               "run native/llama-server/build.sh in keepmum's repository")
+# How long a reply may take. On Linux the models run on the CPU: four times as long, as for pf-serve (request_timeout).
+REPLY_S = 60.0 if sys.platform == "darwin" else 240.0
 # Runs the server ("$@") while keepmum's process ($1) lives: stops it when keepmum is gone (checked
 # every POLL_S), when asked to stop (TERM, INT), or ends when the server ends.
 POLL_S = 2
@@ -81,6 +84,8 @@ class Server:
         self.url = f"http://127.0.0.1:{port}"
         command = [str(self.server), "-m", str(self.model), "--host", "127.0.0.1", "--port", str(port),
                    "-ngl", "99", "--no-webui", *self.args]
+        if cpus := allowed_cpus():  # llama-server counts the machine's, not the container's
+            command += ["--threads", str(cpus), "--threads-batch", str(cpus)]
         self._proc = subprocess.Popen(["/bin/sh", "-c", supervise(), "keepmum-llama", str(os.getpid()), *command],
                                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         _running.add(self)
@@ -95,7 +100,7 @@ class Server:
         self.stop()
         raise self.error("llama-server did not start")
 
-    def post(self, path: str, body: dict, timeout: float = 60):
+    def post(self, path: str, body: dict, timeout: float = REPLY_S):
         req = urllib.request.Request(self.url + path, data=json.dumps(body).encode(), headers={"content-type": "application/json"})
         try:
             with urllib.request.urlopen(req, timeout=timeout) as r:
