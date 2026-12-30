@@ -424,6 +424,9 @@ def _keep_out_of_git(root: Path, file: Path) -> None:
             with open(info, "a") as f:
                 f.write(f"\n# added by keepmum exclude\n/{rel}\n")
     except (OSError, subprocess.TimeoutExpired) as e:
+        # No git on a small Linux: a folder in no repository has nothing to keep it out of.
+        if isinstance(e, FileNotFoundError) and not any((d / ".git").exists() for d in (root, *root.parents)):
+            return
         raise ProtectError(f"could not check git for {root}: {e}") from e
 
 

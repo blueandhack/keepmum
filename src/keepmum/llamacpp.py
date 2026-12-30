@@ -83,9 +83,10 @@ class Server:
             port = sock.getsockname()[1]
         self.url = f"http://127.0.0.1:{port}"
         command = [str(self.server), "-m", str(self.model), "--host", "127.0.0.1", "--port", str(port),
-                   "-ngl", "99", "--no-webui", *self.args]
+                   "-ngl", "99", "--no-webui"]
         if cpus := allowed_cpus():  # llama-server counts the machine's, not the container's
             command += ["--threads", str(cpus), "--threads-batch", str(cpus)]
+        command += self.args
         self._proc = subprocess.Popen(["/bin/sh", "-c", supervise(), "keepmum-llama", str(os.getpid()), *command],
                                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         _running.add(self)

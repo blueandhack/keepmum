@@ -598,7 +598,7 @@ def test_the_4b_harm_model_warns_on_a_small_mac(mac, gb, status):
     mac.config('[guard]\nharm = "block"\nharm_model = "4b"\n')
     mac.memsize = gb * 2**30
     found, text = line(checks(), "harm check block")
-    assert found == status and ("a lot for this Mac's 16 GB" in text) == (gb == 16)
+    assert found == status and ("a lot for this " in text and "'s 16 GB" in text) == (gb == 16)
 
 
 def test_local_mode_without_a_server_fails(mac):

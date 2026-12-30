@@ -123,7 +123,7 @@ def test_threads_follow_the_cpus_a_container_may_use(monkeypatch, fake, tmp_path
     s.start()
     s.stop()
     command = next(c for c in seen if "--embedding" in c)
-    assert command[command.index("--embedding") + 1:] == expected
+    assert command[command.index("--no-webui") + 1:] == [*expected, "--embedding"]
 
 
 def test_a_cpu_gets_longer_to_answer():

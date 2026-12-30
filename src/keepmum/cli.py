@@ -419,6 +419,7 @@ def protect(
     import json
 
     from .clients import CLIENTS, protect_clients, via_phrase
+    from .launch import shared_serve_port
 
     cfg = _config()
     if "gemini" in (client or []):
@@ -469,6 +470,9 @@ def protect(
     if action == "on":
         typer.echo("Claude Code sessions switch now, and every Codex conversation that starts or reopens; "
                    "pi and opencode pick it up when they next start.", err=True)
+        if any(st.get("on") for st in result.values()) and shared_serve_port(cfg) is None:
+            typer.echo("warning: `keepmum serve` is not running, and until it is, these agents cannot connect: start it "
+                       "and keep it running (https://keepmum.app/docs/start/background/)", err=True)
     elif action == "off":
         typer.echo("Claude Code sessions switch at once, running ones too; Codex conversations already open keep "
                    "using keepmum until they end.", err=True)

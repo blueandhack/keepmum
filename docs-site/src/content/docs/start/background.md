@@ -25,4 +25,26 @@ Each file is backed up next to itself first, and `off` removes only what `on` ad
 - **Codex** reads its config as each conversation starts or reopens, so nothing needs restarting: every new conversation goes through keepmum, in a terminal, an editor or the Codex app already running, and so does an older one when it is reopened. A conversation open at the moment you switch keeps its route until it is closed; keepmum notes those, and `keepmum protect` (and the Mac app) says how many are still open.
 - **pi and opencode** pick the change up when they next start. keepmum edits opencode's `opencode.json` only while it is plain JSON (no comments), and a base URL set in `opencode.jsonc` wins and is reported, not changed.
 
-While protection is on, `keepmum serve` must keep running, or the protected agents cannot connect: the Mac app runs it at login. Claude Code turns off Remote Control when its base URL is not api.anthropic.com.
+## Keep it running
+
+While protection is on, `keepmum serve` must keep running, or the protected agents cannot connect: the Mac app runs it at login. On Linux, systemd can. Save this as `~/.config/systemd/user/keepmum.service`:
+
+```ini
+[Unit]
+Description=keepmum
+
+[Service]
+ExecStart=%h/.local/bin/keepmum serve
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
+```
+
+```sh
+systemctl --user enable --now keepmum         # now, and at each login
+loginctl enable-linger                        # on a server: from boot, with nobody logged in
+journalctl --user -u keepmum -f               # its log
+```
+
+With protection on, Claude Code turns off Remote Control when its base URL is not api.anthropic.com.

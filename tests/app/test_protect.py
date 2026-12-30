@@ -423,3 +423,27 @@ def test_include_with_protection_off_just_removes_its_line(repo, claude_dir):
     protect.include(repo)  # nothing in the user settings: running sessions already go where they would
     assert not (repo / ".claude" / "settings.local.json").read_text().strip("{} \n")
     assert protect._project_notes() == {}
+
+
+def test_exclude_where_git_is_not_installed(tmp_path, monkeypatch):
+    # A small Linux has no git: a folder in no repository is excluded all the same (Dec 30).
+    def no_git(cmd, **kw):
+        raise FileNotFoundError(2, "No such file or directory", cmd[0])
+
+    monkeypatch.setattr(subprocess, "run", no_git)
+    protect._keep_out_of_git(tmp_path, tmp_path / ".claude" / "settings.local.json")
+    (tmp_path / ".git").mkdir()  # a repository, and no git to ask whether the file is tracked
+    with pytest.raises(ProtectError, match="could not check git"):
+        protect._keep_out_of_git(tmp_path / "sub", tmp_path / "sub" / ".claude" / "settings.local.json")
+
+
+@pytest.mark.parametrize("port, on, warned", [(None, True, True), (7788, True, False), (None, False, False)])
+def test_protect_on_says_when_no_server_runs(monkeypatch, port, on, warned):
+    from typer.testing import CliRunner
+
+    from keepmum import cli, clients, launch
+
+    monkeypatch.setattr(clients, "protect_clients", lambda *a, **k: {"claude": {"installed": True, "on": on}})
+    monkeypatch.setattr(launch, "shared_serve_port", lambda cfg: port)
+    r = CliRunner().invoke(cli.app, ["protect", "on"])
+    assert r.exit_code == 0 and ("`keepmum serve` is not running" in r.output) == warned

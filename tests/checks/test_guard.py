@@ -696,6 +696,14 @@ def test_scoring_stops_at_the_first_window_over_the_threshold():
 
 # --- The real model, when it is on this Mac ------------------------------------------------
 
+def _on_this_machine(path: Path) -> Path | None:
+    """Where the machine itself keeps a check's model (conftest.py): HOME is a temp dir in tests."""
+    import os
+
+    real = Path(os.environ["KEEPMUM_TEST_GUARD_DIR"]) / path.relative_to(guard.model_dir().parent)
+    return real if real.is_file() else None
+
+
 def _real_model() -> Path | None:
     from keepmum.llamacpp import find_server, stock
 
@@ -703,6 +711,8 @@ def _real_model() -> Path | None:
         return None
     if guard.installed():
         return guard.model_path()
+    if real := _on_this_machine(guard.model_path()):
+        return real
     import os
 
     if os.environ.get("KEEPMUM_TEST_INJECTION_GGUF"):  # a local conversion (bench/horizon_gguf.py)
@@ -1037,6 +1047,8 @@ def _qwen_gguf() -> Path | None:
         return None
     if harm.installed("0.6b"):
         return harm.model_path("0.6b")
+    if real := _on_this_machine(harm.model_path("0.6b")):
+        return real
     snaps = Path(os.environ.get("HF_HOME", "")) / "hub" / "models--mradermacher--Qwen3Guard-Gen-0.6B-GGUF" / "snapshots"
     for d in sorted(snaps.glob("*")) if snaps.exists() else []:
         if (d / harm.MODELS["0.6b"][2]).exists():
@@ -1068,6 +1080,8 @@ def _safety_gguf() -> Path | None:
         return None
     if harm.installed("small"):
         return harm.model_path("small")
+    if real := _on_this_machine(harm.model_path("small")):
+        return real
     if os.environ.get("KEEPMUM_TEST_SAFETY_GGUF"):  # a local conversion (bench/horizon_gguf.py --model safety)
         return Path(os.environ["KEEPMUM_TEST_SAFETY_GGUF"])
     snaps = Path(os.environ.get("HF_HOME", "")) / "hub" / "models--keepmum--content-safety-guard-small-gguf" / "snapshots"
