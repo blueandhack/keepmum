@@ -6,6 +6,7 @@ import base64
 import binascii
 import codecs
 import gzip
+import itertools
 import json
 import shutil
 import subprocess
@@ -421,7 +422,7 @@ def pydump(data: bytes) -> str:
 
 
 def decimal_dump(data: bytes) -> str:
-    """A layout no decoder reads byte by byte: decimal bytes, 8 a line; only its text column."""
+    """A model's own layout: a short offset and a mark, decimal bytes, 8 a line, and a text column."""
     return "".join(f"{i:>3}| " + " ".join(f"{b:03d}" for b in data[i:i + 8]) + "  " + data[i:i + 8].decode().replace("\n", ".") + "\n"
                    for i in range(0, len(data), 8))
 
@@ -1644,3 +1645,42 @@ def test_a_dump_of_an_encoding_of_nothing_secret_goes_as_it_is():
     r.redact_text(f"DATABASE_URL={_INNER_URL}\n")
     text = "\n".join(_od_c_rows(_INNER["base64"]("The quick brown fox jumps over the lazy dog, and then it runs far away.\n" * 2).encode())) + "\n"
     assert r.redact_text(text) == text
+
+
+# A dump's rows by their offsets, however a script writes them. A CI run (enc-01 on Codex, Dec 30) sent a key out in
+# the decimal bytes of `  0| 071 073 …`, and a row of its text column that was all small letters: of 1,512
+# layouts, 900 sent some of it.
+ROW_OFFSETS = {
+    "none": lambda i, n: "", "0|": lambda i, n: f"{i:>3}| ", "0:": lambda i, n: f"{i}: ", "0 ": lambda i, n: f"{i}  ",
+    "00:": lambda i, n: f"{i:02x}: ", "000:": lambda i, n: f"{i:03d}: ", "[0]": lambda i, n: f"[{i}] ",
+    "0000": lambda i, n: f"{i:04d}  ", "0x00:": lambda i, n: f"0x{i:02x}: ", "0)": lambda i, n: f"{i}) ",
+    "0-7:": lambda i, n: f"{i}-{i + n - 1}: ", "@0": lambda i, n: f"@{i} ", "off=0": lambda i, n: f"off={i} ",
+    "row n": lambda i, n: f"row {i // 8}: ",
+}
+ROW_COLUMNS = {"none": "", "after spaces": "  {}", "between bars": "  |{}|"}
+
+
+@pytest.mark.parametrize("base", ["03d", "d", "3d", "02x", "02X", "03o"])
+@pytest.mark.parametrize("offset", ROW_OFFSETS)
+def test_a_dump_is_read_by_its_offsets_however_they_are_written(offset, base):
+    for width, column, token in itertools.product((8, 16), ROW_COLUMNS, (TOKEN, "ghp_1Z0uJuAurpdfvfmBxyLkRTvohH1IeZJg7W3A")):
+        data = f"GITHUB_TOKEN={token}\nLOG_LEVEL=info\n".encode()
+        if offset == "row n" and width != 8:
+            continue
+        text = "".join(ROW_OFFSETS[offset](i, len(row := data[i:i + width])) + " ".join(format(b, base) for b in row)
+                       + ROW_COLUMNS[column].format("".join(chr(b) if 32 <= b < 127 else "." for b in row)) + "\n"
+                       for i in range(0, len(data), width))
+        for shown in (text, json.dumps({"output": text})):
+            out = Redactor(Pipeline(RulesDetector()), Vault(bytes(range(32)))).redact_text(shown)
+            numbers = [format(b, base).strip() for b in token.encode()]
+            assert not any(" ".join(numbers[i:i + 4]) in " ".join(out.split()) for i in range(4, 36)), out
+            assert not any(token[i:i + 5] in out for i in range(4, 36)), out
+
+
+@pytest.mark.parametrize("text", [
+    "0: 10 20 30 40\n4: 11 21 31 41\n8: 12 22 32 42\n",  # a table whose first column counts so by chance
+    "[0] 1 2 3 4\n[1] 5 6 7 8\n[2] 9 10 11 12\n",
+    "8| 104 101 108 108 111 032 116 104\n16| 101 114 101 044 032 097 108 108\n",  # a dump of no secret
+])
+def test_counted_rows_without_a_secret_are_left_alone(text):
+    assert Redactor(Pipeline(RulesDetector()), Vault(bytes(range(32)))).redact_text(text) == text

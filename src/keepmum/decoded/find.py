@@ -6,7 +6,7 @@ import re
 
 from .dumps import (
     _0X_HEX, _CHAR_REPR, _DECIMAL, _bits_row, _byte_lines, _byte_literals, _byte_row, _column_bytes, _counts,
-    _dump_bytes, _od_c, _record_runs, _row_bytes, _uu_line,
+    _dump_bytes, _od_c, _offset_rows, _record_runs, _row_bytes, _uu_line,
 )
 from .jsondoc import json_strings
 from .listings import NUMBERED_TEXT_MIN, _LABEL, _lines, _text_column, _uncounted, _undecorated, _unnumbered, _unviewed, _viewed
@@ -169,9 +169,11 @@ def _blocks(text: str, columns: bool = True) -> list[tuple[int, int, str]]:
             out.append((start, end, s))
             taken[:] = [(a, b) for a, b, _ in out]
 
-    # A byte a line, a counter on each, in columns of any layout (`off=00 byte=0x47 char=G`, `xxd -c1`), and a
+    # Rows whose offsets count their bytes, however the offset is written (`  0| 071 …`): a row read above with its
+    # offset among its bytes gives way.
+    # And a byte a line, a counter on each, in columns of any layout (`off=00 byte=0x47 char=G`, `xxd -c1`), and a
     # byte a record, records listed on a line (`[(0, 71, 'G'), …]`).
-    for start, end, s in [*_byte_lines(lines), *_record_blocks(lines)]:
+    for start, end, s in [*_offset_rows(lines), *_byte_lines(lines), *_record_blocks(lines)]:
         inside = [blk for blk in out if start <= blk[0] and blk[1] <= end]
         if any(x < end and start < y for x, y, _ in out if (x, y, _) not in inside):
             continue

@@ -331,3 +331,127 @@ def _row_bytes(rows: list[tuple[list[str], str | None]]) -> bytes | None:
             continue  # the column shows other bytes: not this base
         return b"".join(got)
     return None
+
+
+# A dump's row by its offset, whatever is around it: `  0| 071 073 …`, `[16] 5f 31 …`, `0x10: …`, `off=16 …`,
+# `16-31: …`. The decoders above take an offset of 4 digits or more, and a token went out in decimal bytes after
+# a short one (enc-01 on Codex, Dec 30: 900 of 1,512 such layouts sent some of it). What makes a number an offset
+# is that it counts: each row's is the last one's and the bytes in that row, or one more (rows numbered).
+_OFFSET_ROW = re.compile(r"[ \t]{0,40}(?:[A-Za-z_]\w{0,15}[ \t]{0,2}[=:@#\[(]?[ \t]{0,2}(?<=[ \t=:@#\[(]))?[\[(<@#+|]?[ \t]{0,8}"
+                         r"(?:0[xX])?([0-9a-fA-F]{1,16})h?(?:[ \t]?(?:-|\.\.)[ \t]?(?:0[xX])?[0-9a-fA-F]{1,16}h?)?"
+                         r"(?:[ \t]{0,8}(?:[\])>:|=.,\u2192-]{1,3}[ \t]{0,8})?(?<=[ \t\])>:|=.,\u2192-]))(?=[0-9a-fA-F\[({<|])[\[({<|]?[ \t]{0,8}")
+_OFFSET_FIELD = re.compile(r"(?:0[xX])?([0-9a-fA-F]{1,64})(?:[ \t]{0,8}[,;|:][ \t]{0,8}|[ \t]{1,8}|(?=[\])}>])|$)")
+
+
+def _offset_row(line: str) -> tuple[str, list[str], list[str], bool] | None:
+    """(the offset's digits, the fields after it, what is left of the line after each field, whether nothing marks
+    the offset as one) of a row, or None."""
+    m = _OFFSET_ROW.match(line)
+    if not m:
+        return None
+    fields, rests, i = [], [], m.end()
+    while (f := _OFFSET_FIELD.match(line, i)) is not None and len(fields) < 256:
+        fields.append(f.group(1))
+        i = f.end()
+        rests.append(line[i:].strip(" \t\r"))
+        if i == len(line):
+            break
+    # A bare number (`16  5f 31 …`, `0x5f, 0x31, …`) may as well be the row's first byte.
+    bare = not m.group().strip(" \t,").removeprefix("0x").removeprefix("0X").strip("0123456789abcdefABCDEF")
+    return (m.group(1), fields, rests, bare) if fields else None
+
+
+def _offset_rows(lines: list[tuple[int, int, str]]) -> list[tuple[int, int, str]]:
+    """(start, end, decoded text) of each run of lines whose offsets count the bytes they show, or the rows."""
+    out, run = [], []
+    for item in [*lines, None]:
+        row = _offset_row(item[2]) if item is not None else None
+        if row is not None:
+            run.append((item[0], item[1], row))
+            continue
+        if len(run) > 1:
+            out += _counted_rows(run)
+        run = []
+    return out
+
+
+def _counted_rows(run: list[tuple[int, int, tuple[str, list[str], list[str], bool]]]) -> list[tuple[int, int, str]]:
+    out, i = [], 0
+    while i < len(run) - 1:
+        best = None
+        for base in (10, 16, 8):
+            for numbered in (False, True):
+                for grouped in (False, True):  # a field a byte, or a field some bytes in hex (`4749 5448`)
+                    got = _rows_from(run, i, base, numbered, grouped)
+                    if got is not None and (best is None or got[:2] > best[:2]):
+                        best = got
+        if best is None:
+            i += 1
+            continue
+        out.append((run[i][0], run[best[0] - 1][1], best[2]))
+        i = best[0]
+    return out
+
+
+def _rows_from(run: list, i: int, base: int, numbered: bool, grouped: bool) -> tuple[int, int, str] | None:
+    """(the row after the last, how many bytes, the text) of the rows from run[i] on whose offsets, in this base, count. Each has
+    as many bytes as the first but the last: `08`, `10`, `18` are 8 apart in hex, and not in decimal."""
+    def offset(k: int) -> int | None:
+        try:
+            return int(run[k][2][0], base)
+        except ValueError:
+            return None
+
+    def taken(k: int, size: int | None) -> int | None:
+        """How many of row k's fields hold `size` bytes (None: all that can be read so)."""
+        fields = run[k][2][1]
+        if not grouped:
+            n = next((j for j, f in enumerate(fields) if len(f) > 3), len(fields))
+            return n if size is None else size if size <= n else None
+        held = 0
+        for j, f in enumerate(fields):
+            if len(f) % 2:
+                return j if size is None else None
+            held += len(f) // 2
+            if size is not None and held >= size:
+                return j + 1 if held == size else None
+        return len(fields) if size is None else None
+
+    counts, k, at, step = [], i, offset(i), 0
+    while at is not None and k + 1 < len(run) and (after := offset(k + 1)) is not None:
+        n = taken(k, None if numbered else after - at) if (after - at == 1 if numbered else after > at) else None
+        if not n or (step and after - at != step):
+            break
+        # The offset counts the whole row: what else could be read as bytes is its text column's (`47 49 … 30 bytes`,
+        # then `52 …`, is no row of 5). n characters make n / 2 fields at most.
+        if (taken(k, None) or 0) - n > n // 2 + 1:
+            break
+        step = after - at
+        counts.append(n)
+        k, at = k + 1, after
+    if not counts:
+        return None
+    if numbered:  # the bytes a row has: what every row has, as a text column can start with one more
+        counts = [min(counts)] * len(counts)
+    # The last row shows as many as the others at most.
+    counts.append(min(taken(k, None) or 0, max(counts)))
+    if not counts[-1]:
+        counts.pop()
+    # Two rows of bytes begin with numbers that count by chance (`6f …`, `70 …`): bare ones are offsets from 0 or 1.
+    if len(counts) < 2 or (len(counts) == 2 and run[i][2][3] and offset(i) not in (0, 1)):
+        return None
+    rows = []
+    for (_, _, (_, fields, rests, _)), n in zip(run[i:], counts):
+        col = rests[n - 1]
+        if col[:1] and col[0] in "|>])}":
+            col = col[1:].strip(" \t")
+        col = col[1:] if len(col) > 1 and col[0] in "|>" else col
+        rows.append((fields[:n], (col[:-1] if col[-1:] in ("|", "<") else col) or None))
+    if grouped:
+        raw = bytes.fromhex("".join(f for r, _ in rows for f in r))
+        return (i + len(rows), len(raw), s) if (s := _text(raw, True)) is not None else None
+    # Without the text column where it says the bytes otherwise than keepmum would (`\\n`, spaces dropped).
+    for shown in (rows, [(r, None) for r, _ in rows]):
+        if (raw := _row_bytes(shown)) and (s := _text(raw, True)) is not None:
+            return i + len(rows), len(raw), s
+    return None
