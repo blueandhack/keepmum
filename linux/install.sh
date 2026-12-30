@@ -3,7 +3,7 @@
 # running, and protection for the coding agents you have. Run it again to upgrade:
 # that replaces the program and restarts it, and leaves the model, the service and protection as you set them.
 #
-#   curl -fsSL https://raw.githubusercontent.com/blueandhack/keepmum/main/linux/install.sh | sh
+#   curl -fsSL https://keepmum.app/install.sh | sh
 #   ... | sh -s -- --rules-only     without the 1.6 GB model: the rules alone
 #
 #   --rules-only    no model        --no-service   do not set up the systemd service
