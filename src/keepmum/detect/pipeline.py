@@ -20,6 +20,10 @@ from .strict import CHECKS as STRICT_CHECKS
 
 _PIECE = re.compile(r"\S+")
 _EDGE = "/=:\"'`,;()[]{}<>\\|"
+# A sentence that ends on a quoted or bracketed value: "…, `/private/…/T/x/ws`.", "(see /private/…/ws).". The
+# model's span ran over the closing mark and the full stop, which hid the mark from the edge's cleaning, so the
+# path was no path and Codex's temp folder was masked (flow-06, Dec 30). Only the full stop: a password ends in `!`.
+_SENTENCE_END = re.compile(r"(?<=[\"'`)\]}>])[.。]\Z")
 # A CSV row's fields: the model ran a span over `5e1f0c9a-…,us` (nb-01, Nov 18). A secret has no comma.
 _FIELD = re.compile(r"[^\s,]+")
 # A line break escaped in JSON text ends a piece as a real one does (`None\nfor`: git-01, Nov 18).
@@ -491,6 +495,8 @@ class Pipeline:
                     b -= 1
                 elif (end := _ESCAPE_AT_END.search(text, a, b)) and end.start() > a:
                     b = end.start()
+                elif b - a > 1 and _SENTENCE_END.search(text[b - 2 : b]):
+                    b -= 1
                 else:
                     break
             path = _FILE_PREFIX.match(text, a, b)

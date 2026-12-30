@@ -1412,6 +1412,24 @@ def test_a_path_after_a_tag_end_is_a_path_on_this_mac(rules):
         assert Pipeline(rules, _FakePF(_guess(text, piece)), pii=False).detect(text) == [], piece
 
 
+_TMP = "/private/var/folders/ng/f6k2b2nj0k92xndsgmh6bqrh0000gn/T"
+
+
+@pytest.mark.parametrize("before, after", [("`", "`."), ("`", "`.\\n"), ('"', '".'), ("'", "'."), ("(see ", ")."), ("[", "]."),
+                                           ("(`", "`)."), ("`", "`\u3002"), ("`", "`,"), ("", ".")])
+def test_a_quoted_value_that_ends_a_sentence(rules, before, after):
+    # Codex: "The writable roots are `/private/tmp`, `/private/var/…/T/…/ws`." The span ran to the full stop (flow-06, Dec 30).
+    for path in (f"{_TMP}/keepmum-e2e-zhtm1nww/w/ws", _TMP, "/home/dev/.cache/x9Kq2mV7tR4w/ws"):
+        text = f"The writable roots are `/private/tmp`, {before}{path}{after}\n</permissions instructions>"
+        for piece in (path[1:] + after, path + after):
+            assert Pipeline(rules, _FakePF(_guess(text, piece)), pii=False).detect(text) == [], piece
+    # A secret there is still masked, whole, and the marks around it are not.
+    key = "Zq3bX8mL2vT9wR4kY7nP1sD6fH0jC5aE"
+    text = f"The value is {before}{key}{after}\nNext"
+    got = values(text, Pipeline(rules, _FakePF(_guess(text, key + after)), pii=False).detect(text))
+    assert len(got) == 1 and got[0].rstrip(".") == key
+
+
 @pytest.mark.parametrize("value", ["/ilHovev1QQ9oShvUjBPMhGB/pjow0utnrvDeSlU", "/joVq2CKJ7H1iBShbr4wAq9EUc+IXdWxgP/zesAp"])
 def test_a_secret_that_starts_with_a_slash_is_masked(rules, value):
     # 1 in 75 AWS secret keys starts with `/`, and the path filter let each one through (cloud-01, Nov 19).
