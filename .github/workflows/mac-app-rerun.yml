@@ -1,0 +1,57 @@
+name: Mac app rerun
+
+# GitHub sometimes has no macOS machine free: it gives up on the Mac app job after 15 minutes, before
+# a step has run, and the run is marked failed. This starts such a run again, at most twice. A build
+# that ran and failed is left alone. It waits for each rerun itself, and answers only a run's first
+# attempt, so it does not depend on a rerun setting off this workflow again.
+on:
+  workflow_run:
+    workflows: ["Mac app"]
+    types: [completed]
+
+# No checkout: nothing from the run's branch (a fork's, on a pull request) is executed here.
+permissions:
+  actions: write  # start the run again
+  checks: read    # read why the job stopped
+
+jobs:
+  rerun:
+    if: >-
+      github.event.workflow_run.run_attempt == 1 &&
+      (github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'cancelled')
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Rerun while no machine took the job
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          set -euo pipefail
+
+          # Whether a job of this attempt was given up on because no machine took it.
+          no_machine() {
+            local ids id messages
+            ids=$(gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$1/jobs" \
+              --jq '.jobs[] | select(.conclusion == "cancelled" and (.runner_id // 0) == 0) | .id')
+            for id in $ids; do
+              messages=$(gh api "repos/$REPO/check-runs/$id/annotations" --jq '.[].message')
+              if [[ $messages == *"not acquired by Runner"* ]]; then return 0; fi
+            done
+            return 1
+          }
+
+          for attempt in 1 2; do
+            if ! no_machine "$attempt"; then
+              echo "Attempt $attempt: not a missing machine; left as it is."
+              exit 0
+            fi
+            echo "Attempt $attempt: no machine took the job; starting it again."
+            gh api --method POST "repos/$REPO/actions/runs/$RUN_ID/rerun" --silent
+            next=$((attempt + 1))
+            until [[ $(gh api "repos/$REPO/actions/runs/$RUN_ID" --jq '"\(.run_attempt) \(.status)"') == "$next completed" ]]; do
+              sleep 30
+            done
+          done
+          echo "Attempt 3 is done: $(gh api "repos/$REPO/actions/runs/$RUN_ID" --jq .conclusion). No more reruns."
