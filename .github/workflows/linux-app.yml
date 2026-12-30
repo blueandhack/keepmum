@@ -1,0 +1,60 @@
+name: Linux app
+
+# The Linux download (linux/build.sh), built for both processors and installed by linux/install.sh on a real
+# Ubuntu, start to finish: install, upgrade, a bad download, uninstall. Runs when something it is made of
+# changes. The archives stay with the run for a week: a release takes them from there (linux/README.md).
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - "linux/**"
+      - "src/**"
+      - "native/**"
+      - "pyproject.toml"
+      - "uv.lock"
+      - ".github/workflows/linux-app.yml"
+      - "!**/*.md"
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  linux-app:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, arch: x86_64 }
+          - { runner: ubuntu-24.04-arm, arch: arm64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # pf-serve and llama-server, compiled (minutes): reused until native/ changes (bundle.sh checks that itself).
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: linux/.work/${{ matrix.arch }}/native-*
+          key: linux-native-${{ matrix.arch }}-${{ hashFiles('native/**') }}
+      - run: linux/build.sh ${{ matrix.arch }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/share/keepmum/models
+          key: pf-model-${{ hashFiles('src/keepmum/detect/pfserve.py') }}
+          restore-keys: pf-model-
+      - name: Install, upgrade and uninstall it
+        run: |
+          sudo loginctl enable-linger "$USER"; sleep 2
+          XDG_RUNTIME_DIR=/run/user/$(id -u); export XDG_RUNTIME_DIR
+          linux/test-install.sh dist/keepmum-*-linux-${{ matrix.arch }}.tar.gz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: keepmum-linux-${{ matrix.arch }}
+          path: dist/keepmum-*-linux-*
+          retention-days: 7
