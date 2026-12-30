@@ -38,7 +38,7 @@ patterns = [
 # placeholder, even cut short by the model (self-01, Nov 18); `[removed]`: a stand-in an agent writes (rotate-01).
 # A tool's own stand-in for a value it hides: npm config's `(protected)` (git-01 on agy over DeepSeek, Dec 5),
 # Terraform's `(sensitive value)`, `(encrypted)`, `[FILTERED]`.
-stopwords = '''(?i)^(?:true|false|null|none|nil|undefined|required|optional|string|str|bool|boolean|int|integer|number|object|any|bearer|basic|password|passwd|pass|pwd|secret|secrets|token|changeme|example|sample|dummy|test|testing|placeholder|redacted|hidden|masked|protected|sensitive|sensitive[ _-]value|encrypted|filtered|omitted|elided|withheld|censored|obfuscated|scrubbed|sanitized|concealed|todo|tbd|fixme|ollama|lm-?studio|empty|(?:sk-)?no-key(?:-required|-needed)?|not-(?:needed|required|used)|n/?a|\*+|x{3,}|\.{3,})$'''
+stopwords = '''(?i)^(?:(?:string|bool|int|data|url|any|object|number)[?!]|true|false|null|none|nil|undefined|required|optional|string|str|bool|boolean|int|integer|number|object|any|bearer|basic|password|passwd|pass|pwd|secret|secrets|token|changeme|example|sample|dummy|test|testing|placeholder|redacted|hidden|masked|protected|sensitive|sensitive[ _-]value|encrypted|filtered|omitted|elided|withheld|censored|obfuscated|scrubbed|sanitized|concealed|todo|tbd|fixme|ollama|lm-?studio|empty|(?:sk-)?no-key(?:-required|-needed)?|not-(?:needed|required|used)|n/?a|\*+|x{3,}|\.{3,})$'''
 placeholder = '''(?i)^(?:my[_-]|(?:my|your)(?:pass(?:word)?|secret|token|api_?key)\d*$|insert[_-]|replace[_-]|enter[_-]|sample|dummy|fake|<|\{\{|\[\[|keepmum_|\[[a-z ]{3,24}\]?$)|(?:^|[_-])your[_-]|example|placeholder|redacted|(?:\.{3}|…)$'''
 # The same in strict mode ([detect] strict), where a value that only calls itself an example (`FAKE-…`,
 # `DUMMY_…`, `…EXAMPLE`) is masked: templates and stand-ins for a value still are none.
@@ -50,7 +50,8 @@ placeholder_strict = '''(?i)^(?:(?:my|your)(?:pass(?:word)?|secret|token|api_?ke
 # A call or subscript is code, nested, chained (`vault.read("kv").data["pw"]`) or cut off by a space
 # (`get_secret("db`), so long as no closer has a letter or digit right after it: `Kq7v[X2]mLp9…` and
 # `p(a)ssw0rd` go on after their brackets, and are passwords (taken for `Kq7v[…]` before, Dec 4: never masked).
-reference = '''^(?:\.[*+](?:$|[|)/\\$])|\$|%\(|\{[A-Za-z_]|\[[A-Za-z_]\w*[.(]|\[['\"]|[a-z_]+=\d+$|%[A-Z_]+%|process\.env|os\.(?:environ|getenv)|getenv|ENV\[|env\(|secrets\.|vault:|ref\+|!Ref|!Sub|self\.|this\.|config\.|settings\.)|\$\{|^[A-Za-z_$][\w.$]*[(\[](?!.*[)\]][A-Za-z0-9_$])|^[A-Za-z_]\w{0,30}(?:\.[A-Za-z_]\w{0,30})+$|^[A-Z][A-Z0-9]*_[A-Z0-9_]+$|^[a-z]+(?:[-_.][a-z]+)+$|^[a-z][a-z0-9+.-]*://'''
+reference = '''^(?:\.[*+](?:$|[|)/\\$])|\$|%\(|\{[A-Za-z_]|\[[A-Za-z_]\w*[.(]|\[['\"]|[a-z_]+=\d+$|%[A-Z_]+%|process\.env|os\.(?:environ|getenv)|getenv|ENV\[|env\(|secrets\.|vault:|ref\+|!Ref|!Sub|self\.|this\.|config\.|settings\.)|\$\{|^[A-Za-z_$][\w.$]*[(\[](?!.*[)\]][A-Za-z0-9_$])|^(?!(?:hv[sbr]|[sb])\.[A-Za-z0-9]{24}$)[A-Za-z_]\w{0,30}(?:\.[A-Za-z_]\w{0,30})+$|^[A-Z][A-Z0-9]*_[A-Z0-9_]+$|^[a-z]+(?:[-_.][a-z]+)+$|^[a-z][a-z0-9+.-]*://'''
+# A HashiCorp Vault token (`hvs.` or `s.` and 24 characters) is no attribute access.
 # A path (`/run/secrets/db`, `./config.yml`, `~/.ssh/id_ed25519`) is a reference too, but only one of
 # named pieces (rules._PathReference): a base64 key starting with `/` is none (1 in 75 AWS secret keys was let through, Nov 19).
 numeric = '''^[\d.:_-]+$'''
@@ -705,6 +706,27 @@ group = 1
 keywords = ["fake", "dummy"]
 confidence = 0.8
 
+# The same with more words for a stand-in, anywhere in the token, when it also says it is a key: `sk-FAKE-proj-1a2b`,
+# `TEST_sk_live_51Hq`, `DUMMY_api_key_abc`. A small letter in it: a constant (TEST_TOKEN_2) is a name.
+[[rule]]
+id = "example-key"
+strict = true
+regex = '''(?<![\w-])((?=(?:[\w-]{0,40}[_-])?(?:FAKE|DUMMY|MOCK|SAMPLE|TEST|SYNTHETIC|EXAMPLE)[_-])(?=(?:[\w-]{0,60}[_-])?(?i:key|token|tok|secret|sk|pw|pwd|pass|password|access|auth|creds?)(?:[_-]|(?![\w-])))(?=[\w-]*[a-z])(?=[\w-]*\d|(?:FAKE|DUMMY)[_-][a-z])[\w-]{8,200})(?![\w-])'''
+group = 1
+keywords = ["fake", "dummy", "mock", "sample", "test", "synthetic", "example"]
+confidence = 0.8
+
+# "the secret is X", as password-in-prose; X has a digit in it.
+[[rule]]
+id = "secret-in-prose"
+strict = true
+regex = '''(?i)\b(?:secret|token|(?:api|access|secret|private|deploy)[ _-]?key|credential)\b[ \t]+(?:is|was)[ \t]*:?[ \t]*["'`]?((?=[\w+/.=-]*\d)[A-Za-z0-9_+/.=-]{7,199}[A-Za-z0-9_+/=-])'''
+group = 1
+keywords = ["secret", "token", "key", "credential"]
+filters = "all"
+min_classes = 2
+confidence = 0.7
+
 # --- Personal data (pii = true) -----------------------------------------------------
 # Found without the model. The model finds names, addresses and personal URLs too.
 
@@ -712,7 +734,7 @@ confidence = 0.8
 id = "email"
 # Where an address starts: after a space, a quote, a bracket, `=`, `,` or `mailto:`. Not
 # git@host:repo, user:password@host, icon@2x.png, x@self.weight, or a package@version.
-regex = '''(?:(?<=mailto:)|(?<![^\s<>("'`,;=\[{|*]))([A-Za-z0-9][A-Za-z0-9._%+-]{0,63}@(?!self\.|this\.|cls\.)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+(?!(?:png|jpe?g|gif|svg|webp|ico|pdf|m?js|cjs|tsx?|jsx|json|css|scss|html?|lock|toml|ya?ml|xml|txt|log|zip|t?gz)\b)[A-Za-z]{2,24})\b(?![:@][\w/~]|\.[A-Za-z0-9-])'''
+regex = '''(?:(?<=mailto:)|(?<=(?i:mail):)|(?<=\n[+-])|(?<=\\n[+-])|(?<![^\s<>("'`,;=\[{|*]))([A-Za-z0-9][A-Za-z0-9._%+-]{0,63}@(?!self\.|this\.|cls\.)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+(?!(?:png|jpe?g|gif|svg|webp|ico|pdf|m?js|cjs|tsx?|jsx|json|css|scss|html?|lock|toml|ya?ml|xml|txt|log|zip|t?gz)\b)[A-Za-z]{2,24})\b(?![:@][\w/~]|\.[A-Za-z0-9-])'''
 group = 1
 keywords = ["@"]
 type = "EMAIL"
@@ -722,7 +744,7 @@ confidence = 0.95
 id = "email-international"
 # An address with a letter outside ASCII, Latin, Greek or Cyrillic: josé@café.fr, иван@почта.рф, and one written
 # with lookalike letters (a Cyrillic а in admin@…), which reads as the address it imitates.
-regex = '''(?:(?<=mailto:)|(?<![^\s<>("'`,;=\[{|*]))((?=[^\s@]{0,64}@?[^\s@]{0,253}[\u00c0-\u024f\u0370-\u03ff\u0400-\u052f])[A-Za-z0-9\u00c0-\u024f\u0370-\u03ff\u0400-\u052f][A-Za-z0-9._%+\u00c0-\u024f\u0370-\u03ff\u0400-\u052f-]{0,63}@(?:[A-Za-z0-9\u00c0-\u024f\u0370-\u03ff\u0400-\u052f-]{1,63}\.)+(?!(?:png|jpe?g|gif|svg|webp|ico|pdf|m?js|cjs|tsx?|jsx|json|css|scss|html?|lock|toml|ya?ml|xml|txt|log|zip|t?gz)\b)[A-Za-z\u00c0-\u024f\u0370-\u03ff\u0400-\u052f]{2,24})\b(?![:@][\w/~]|\.[A-Za-z0-9-])'''
+regex = '''(?:(?<=mailto:)|(?<=(?i:mail):)|(?<=\n[+-])|(?<=\\n[+-])|(?<![^\s<>("'`,;=\[{|*]))((?=[^\s@]{0,64}@?[^\s@]{0,253}[\u00c0-\u024f\u0370-\u03ff\u0400-\u052f])[A-Za-z0-9\u00c0-\u024f\u0370-\u03ff\u0400-\u052f][A-Za-z0-9._%+\u00c0-\u024f\u0370-\u03ff\u0400-\u052f-]{0,63}@(?:[A-Za-z0-9\u00c0-\u024f\u0370-\u03ff\u0400-\u052f-]{1,63}\.)+(?!(?:png|jpe?g|gif|svg|webp|ico|pdf|m?js|cjs|tsx?|jsx|json|css|scss|html?|lock|toml|ya?ml|xml|txt|log|zip|t?gz)\b)[A-Za-z\u00c0-\u024f\u0370-\u03ff\u0400-\u052f]{2,24})\b(?![:@][\w/~]|\.[A-Za-z0-9-])'''
 group = 1
 keywords = ["@"]
 type = "EMAIL"
@@ -730,8 +752,9 @@ confidence = 0.9
 
 [[rule]]
 id = "phone-nanp"
-# (415) 555-2671, 415-555-2671, +1 415 555 2671: grouped, as people write them.
-regex = '''(?<![\w.+/-])((?:\+1[ .-]?)?(?:\([2-9]\d{2}\)[ ]?|[2-9]\d{2}[ .-])[2-9]\d{2}[ .-]\d{4})(?![\w.-]|:\d)'''
+# (415) 555-2671, 415-555-2671, +1 415 555 2671: grouped, as people write them, or +14155552671. At a sentence's
+# end too, and on a line a diff adds or removes.
+regex = '''(?:(?<![\w.+/-])|(?<=\n[+-])|(?<=\\n[+-]))((?:\+1[ .-]?)?(?:\([2-9]\d{2}\)[ ]?|[2-9]\d{2}[ .-])[2-9]\d{2}[ .-]\d{4}|\+1[2-9]\d{2}[2-9]\d{6})(?!(?!x\d)[\w-]|\.\w|:\d)'''
 group = 1
 type = "PHONE"
 confidence = 0.85
@@ -739,7 +762,7 @@ confidence = 0.85
 [[rule]]
 id = "phone-international"
 # +44 7700 900123, +49 30 1234567, +33 6 12 34 56 78
-regex = '''(?<![\w.+/-])(\+[2-9]\d{0,2}(?:[ .-]?\(?\d{1,4}\)?){1,2}(?:[ .-]?\d{2,4}){2,4})(?![\w.-]|:\d)'''
+regex = '''(?:(?<![\w.+/-])|(?<=\n[+-])|(?<=\\n[+-]))(\+[2-9]\d{0,2}(?:[ .-]?\(?\d{1,4}\)?){1,2}(?:[ .-]?\d{2,4}){2,4})(?!(?!x\d)[\w-]|\.\w|:\d)'''
 group = 1
 keywords = ["+"]
 type = "PHONE"
@@ -758,7 +781,7 @@ confidence = 0.9
 [[rule]]
 id = "phone-fictional"
 strict = true
-regex = '''(?<![\w.+/-])((?:\+?1[ .-]?)?(?:\(555\)[ ]?|555[ .-])\d{3}[ .-]\d{4})(?![\w.-]|:\d)'''
+regex = '''(?:(?<![\w.+/-])|(?<=\n[+-])|(?<=\\n[+-]))((?:\+?1[ .-]?)?(?:\(555\)[ ]?|555[ .-])\d{3}[ .-]\d{4})(?!(?!x\d)[\w-]|\.\w|:\d)'''
 group = 1
 keywords = ["555"]
 type = "PHONE"

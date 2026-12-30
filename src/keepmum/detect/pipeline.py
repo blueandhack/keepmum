@@ -16,6 +16,7 @@ from collections import Counter, OrderedDict
 from . import Span
 from .merge import merge, narrow
 from .rules import ESCAPE_BODY, RulesDetector, shannon_entropy
+from .strict import CHECKS as STRICT_CHECKS
 
 _PIECE = re.compile(r"\S+")
 _EDGE = "/=:\"'`,;()[]{}<>\\|"
@@ -644,6 +645,8 @@ class Pipeline:
         # logged` was a PERSON (Drawerrr's public cases, Dec 29).
         if _TIMESTAMP.fullmatch(value.strip().replace(" ", "T", 1)):
             return False
+        if strict and span.source.removeprefix("rules:") in (*STRICT_CHECKS, "luhn", "iban"):
+            return True  # a label, a checksum or a decoded value says what it is
         if span.type == "ACCOUNT":
             after = text[span.end : span.end + 16]
             if _UNIT_AFTER.match(after) or text[span.start - 1 : span.start] == "." or after[:1] == "." and after[1:2].isdigit():

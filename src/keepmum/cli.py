@@ -558,7 +558,8 @@ def pii(action: str = typer.Argument("status", help="on, off, or status")) -> No
 @app.command()
 def strict(action: str = typer.Argument("status", help="on, off, or status")) -> None:
     """Strict (on): also mask values that look like examples (FAKE-…, DUMMY_…, addresses at example.com, 555-01xx
-    phone numbers) and, with personal data on, IP addresses. Off, the default: they are left alone, as documentation is full of them."""
+    phone numbers), values written in disguise (jane [at] acme [dot] com) and, with personal data on, IP addresses and
+    labeled numbers (passport, account, phone). Off, the default: they are left alone, as documentation is full of them."""
     from .config import ConfigError
 
     cfg = _config()
@@ -574,7 +575,7 @@ def strict(action: str = typer.Argument("status", help="on, off, or status")) ->
     else:
         typer.echo("keepmum strict: use on, off or status", err=True)
         raise typer.Exit(2)
-    typer.echo("strict: values that look like examples are masked too, and IP addresses when personal data is on" if on
+    typer.echo("strict: values that look like examples are masked too, and IP addresses and labeled numbers when personal data is on" if on
                else "not strict: values that look like examples (FAKE-…, user@example.com) go out as they are", err=True)
     if action != "status":
         typer.echo("Running proxies switch on their next request.", err=True)

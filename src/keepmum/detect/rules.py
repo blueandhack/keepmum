@@ -13,11 +13,11 @@ from functools import cache
 from importlib import resources
 from pathlib import Path
 
-from . import Span
+from . import Span, strict
 
 SOURCE = "rules"
 # Checks that are not regex rules, by the name they report (rules:entropy) and their type.
-CHECKS = {"entropy": "SECRET", "luhn": "ACCOUNT", "iban": "ACCOUNT", "ip": "IP"}
+CHECKS = {"entropy": "SECRET", "luhn": "ACCOUNT", "iban": "ACCOUNT", "ip": "IP", **strict.CHECKS}
 
 _BASE64_VALUE = re.compile(r"[A-Za-z0-9+/]{12,}={0,2}|[A-Za-z0-9_-]{12,}={0,2}")
 
@@ -309,16 +309,30 @@ def closes_a_string(text: str, at: int, quote: str) -> bool:
 class Allowlist:
     def __init__(self, strings=(), patterns=()):
         self._builtin = (frozenset(strings), [re.compile(p) for p in patterns])
+        self._user: frozenset[str] = frozenset()  # yours: they stay, test cards too
         self.strings, self.patterns = self._builtin[0], list(self._builtin[1])
+        self.strict = False  # test card numbers are masked too
+
+    @property
+    def _known(self) -> frozenset[str]:
+        """The built-in strings: in strict mode, without the test cards."""
+        return frozenset(s for s in self._builtin[0] if not (self.strict and s.replace(" ", "").isdigit()))
+
+    def set_strict(self, on: bool) -> None:
+        user = self.strings - self._builtin[0] | self._user
+        self.strict = on
+        self.strings = self._known | user
 
     def extend(self, strings=(), patterns=()) -> None:
         """Add user entries; the built-in ones always stay."""
-        self.strings = self.strings | frozenset(strings)
+        self._user |= frozenset(strings)
+        self.strings = self.strings | self._user
         self.patterns += [re.compile(p) for p in patterns]
 
     def set_user(self, strings=(), patterns=()) -> None:
         """Replace the user entries (the config changed); the built-in ones always stay."""
-        self.strings = self._builtin[0] | frozenset(strings)
+        self._user = frozenset(strings)
+        self.strings = self._known | self._user
         self.patterns = self._builtin[1] + [re.compile(p) for p in patterns]
 
     def allows(self, value: str) -> bool:
@@ -1375,6 +1389,10 @@ _ISSUED_LINK = re.compile(r"https?://vertexaisearch\.cloud\.google\.com/groundin
 # What people and typesetting put between a card's groups: a space, a hyphen, and Unicode's other spaces
 # (no-break, en to hair, narrow no-break, ideographic) and hyphens. A tab or a line break is a table's.
 _CARD_SEP = r"[ \u00a0\u2000-\u200a\u202f\u205f\u3000\u2010-\u2013-]"
+# In strict mode, other marks too, digits apart, and a break between two lines: `4111.1111…`, `4 1 1 1 …`.
+_CARD_ANY = re.compile(r"(?<![\d.-])\d(?:(?:[ ._/-]{1,3}|\r?\n)?\d){12,18}(?![\d-]|\.\d)", re.ASCII)
+_CARD_ANY_GROUPS = re.compile(r"\d{4}(?:[ ._/\r\n-]{1,3}\d{4}){3}|\d{4}[ ._/-]\d{6}[ ._/-]\d{4,5}|\d(?P<one>[ ._/-])\d(?:(?P=one)\d){11,17}")
+_CARD_IIN_ANY = re.compile(r"4|5[1-5]|2[2-7]|3[47]|3[068]\d{12}$|(?:35|5[06-8]|6)\d{14,17}$")  # Diners, JCB, UnionPay, Maestro too; no EAN
 _CARD = re.compile(rf"(?<![\d-])\d(?:{_CARD_SEP}?\d){{12,18}}(?![\d-])", re.ASCII)
 # How a card number is written: unbroken, in fours (a last group shorter), or 4-6-5 (Amex) and 4-6-4
 # (Diners), one separator throughout. One in ten digit strings passes Luhn: `od -c`'s octal bytes of
@@ -1386,6 +1404,9 @@ _CARD_GROUPS = re.compile(r"\d{13,19}|\d{4}(?P<sep>" + _CARD_SEP + r")\d{4}(?:(?
 # OID), a name (ip-10-1-2-3, app-1.2.3.4) or a pre-release (1.2.3.4-rc1).
 _IPV4 = re.compile(r"(?:(?<![\w.-])|(?<=\\[nrt])|(?<=\d-))\d{1,3}(?:\.\d{1,3}){3}(?!\w|\.\w|-[A-Za-z])", re.ASCII)
 _IPV6 = re.compile(r"(?:(?<![\w:.])|(?<=\\[nrt]))(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}(?![\w:]|\.\w)", re.ASCII)
+_IP_REVERSE = re.compile(r"(?i)(?<![\w.-])(\d{1,3}(?:\.\d{1,3}){3})(?=\.in-addr\.arpa\b)", re.ASCII)
+_IP_NUMBER = re.compile(r"(?i)\bh(?:tt|xx)ps?://(\d{8,10})(?=[/:?#\s]|$)", re.ASCII)  # an address as one number
+_IP_HOST = re.compile(r"(?i)(?<![\w-])ip-(\d{1,3}(?:-\d{1,3}){3})(?![\w-])", re.ASCII)  # a cloud host named after its address
 # What makes four numbers a version or a section: a word for one before them, a requirement's operator
 # (`pkg==1.2.3.4`), a product's name and slash (`Chrome/120.0.0.0`), a heading's marks.
 _VERSION_BEFORE = re.compile(
@@ -1438,12 +1459,27 @@ def in_hex_row(text: str, start: int, end: int) -> bool:
             and (end + width + 1 == len(text) or not text[end + width + 1].isalnum()))
 
 
+_FOURS = re.compile(r"\d{4}(?:[ -]\d{4})+", re.ASCII)
+
+
+def in_card_list(text: str, start: int, end: int) -> bool:
+    """text[start:end] is one of several card numbers side by side, `4539 1488 0343 6467 5127 9476 …`: every four
+    groups of the row are a card's, which a dump's bytes are one time in hundreds."""
+    for m in _FOURS.finditer(text, text.rfind("\n", 0, start) + 1):
+        if m.end() >= end:
+            digits = re.sub(r"\D", "", m.group())
+            return m.start() <= start and len(digits) >= 32 and len(digits) % 16 == 0 and all(
+                _CARD_IIN.match(c) and luhn_valid(c) for i in range(0, len(digits), 16) if (c := digits[i:i + 16]))
+    return False
+
+
 _HEX_LETTERS = frozenset("abcdefABCDEF")
 _HEX_CHARS = frozenset("0123456789abcdefABCDEF")
 # Issuer prefixes for Visa, Mastercard, Amex, Discover; cuts Luhn-valid noise like timestamps.
 _CARD_IIN = re.compile(r"4|5[1-5]|2[2-7]|3[47]|6(?:011|5)")
 # Country code, check digits, then the account part, compact or in groups of four.
 _IBAN = re.compile(r"(?<![A-Za-z0-9])([A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,3})?)(?![A-Za-z0-9])")
+_IBAN_ANY = re.compile(r"(?i)(?<![a-z0-9])([a-z]{2}\d{2}(?:[ .-]?[a-z0-9]{4}){2,7}(?:[ .-]?[a-z0-9]{1,3})?)(?![a-z0-9])")  # strict: small letters, hyphens, dots
 # Countries in the SWIFT IBAN registry.
 _IBAN_COUNTRIES = frozenset(
     "AD AE AL AT AZ BA BE BG BH BI BR BY CH CR CY CZ DE DJ DK DO EE EG ES FI FK FO FR GB GE GI GL GR GT HN HR HU IE IL "
@@ -1544,6 +1580,7 @@ class RulesDetector:
     def set_strict(self, on: bool) -> None:
         """Strict ([detect] strict): a value that calls itself an example (`FAKE-…`, `…EXAMPLE`) is judged as any other."""
         self.strict = on
+        self.allowlist.set_strict(on)
         f = self._filters
         words = "placeholder_strict" if on else "placeholder"
         self._placeholder_filters = [re.compile(f[k]) for k in ("stopwords", words, "public") if k in f]
@@ -1576,7 +1613,7 @@ class RulesDetector:
         return any(p.search(v) for v in {value, plain, plain.strip(_BRACKETS)} for p in filters) or \
             any(p.search(v) for v in decoded for p in self._placeholder_filters)
 
-    def detect(self, text: str, personal: bool = True, allowlist: bool = True) -> list[Span]:
+    def detect(self, text: str, personal: bool = True, allowlist: bool = True, disguises: bool = True) -> list[Span]:
         """Spans over `text`. With `personal` off, only secrets and your own rules: the pipeline
         would drop personal data anyway."""
         lowered = text.lower()
@@ -1680,7 +1717,23 @@ class RulesDetector:
             spans.extend(self._iban_spans(text))
         if personal and self.strict and "ip" not in self.off:
             spans.extend(self._ip_spans(text))
+        if self.strict:
+            spans.extend(self._strict_spans(text, personal, disguises))
         return self.allowlist.filter(text, spans) if allowlist else spans
+
+    def _strict_spans(self, text: str, personal: bool, disguises: bool) -> list[Span]:
+        """What strict.py finds, minus the checks turned off, and personal data when that is off."""
+        found = strict.labeled(text, lambda v: self.looks_like_placeholder(v, "all"))
+        if disguises and "disguised" not in self.off:
+            found += strict.disguised(text, lambda said: self.allowlist.filter(said, self._plain_spans(said, personal)))
+        return [s for s in found if s.source.removeprefix(f"{SOURCE}:") not in self.off and (personal or s.type == "SECRET")]
+
+    def _plain_spans(self, said: str, personal: bool) -> list[Span]:
+        """The spans of text read plain: an address nobody has (user@example.com) is none, written any way."""
+        from .pipeline import Pipeline
+
+        found = self.detect(said, personal, disguises=False)
+        return [s for s in found if s.type == "SECRET" or Pipeline.keep_pii(said, s, True)]
 
     def _entropy_spans(self, text: str, min_len: int | None = None) -> list[Span]:
         """High-entropy runs (the [entropy] settings); min_len: a shorter least length than theirs."""
@@ -1726,15 +1779,34 @@ class RulesDetector:
         out = []
         for m in _CARD.finditer(text):
             digits = re.sub(r"\D", "", m.group())
-            if not _CARD_GROUPS.fullmatch(m.group()) or in_hex_row(text, m.start(), m.end()):
+            if not _CARD_GROUPS.fullmatch(m.group()) or in_hex_row(text, m.start(), m.end()) and not in_card_list(text, m.start(), m.end()):
                 continue
             if 13 <= len(digits) <= 19 and _CARD_IIN.match(digits) and luhn_valid(digits):
+                out.append(Span(m.start(), m.end(), "ACCOUNT", self.luhn["confidence"], f"{SOURCE}:luhn"))
+        for m in _CARD_ANY.finditer(text) if self.strict else ():
+            digits = re.sub(r"\D", "", m.group())
+            if (digits == m.group() or _CARD_ANY_GROUPS.fullmatch(m.group())) and _CARD_IIN_ANY.match(digits) \
+                    and luhn_valid(digits) and not in_hex_row(text, m.start(), m.end()):
                 out.append(Span(m.start(), m.end(), "ACCOUNT", self.luhn["confidence"], f"{SOURCE}:luhn"))
         return out
 
     def _ip_spans(self, text: str) -> list[Span]:
         """IP addresses that could be someone's: not loopback, documentation's, a public resolver or a version."""
         out = []
+        for rx, read in ((_IP_REVERSE, lambda v: ".".join(reversed(v.split(".")))), (_IP_NUMBER, int)):
+            for m in rx.finditer(text):
+                try:
+                    ip = ipaddress.ip_address(read(m.group(1)))
+                except ValueError:
+                    continue
+                if not any(ip in n for n in _NOBODYS_NETWORKS):
+                    out.append(Span(*m.span(1), "IP", 0.8, f"{SOURCE}:ip"))
+        for m in _IP_HOST.finditer(text):
+            try:
+                if ipaddress.ip_address(m.group(1).replace("-", ".")).is_private:
+                    out.append(Span(*m.span(1), "IP", 0.8, f"{SOURCE}:ip"))
+            except ValueError:
+                pass
         for rx in (_IPV4, _IPV6):
             for m in rx.finditer(text):
                 try:
@@ -1752,8 +1824,12 @@ class RulesDetector:
 
     def _iban_spans(self, text: str) -> list[Span]:
         out = []
-        for m in _IBAN.finditer(text):
-            iban = m.group(1).replace(" ", "")
+        for m in (_IBAN_ANY if self.strict else _IBAN).finditer(text):
+            iban = re.sub(r"[ .-]", "", m.group(1)).upper()
+            end = m.end(1)
+            while self.strict and len(iban) > 15 and not iban_valid(iban) and (cut := max(text.rfind(c, m.start(1), end) for c in " .-")) > 0:
+                end = cut  # words after it: `es18… is what`
+                iban = re.sub(r"[ .-]", "", text[m.start(1):end]).upper()
             if 15 <= len(iban) <= 34 and iban[:2] in _IBAN_COUNTRIES and iban_valid(iban):
-                out.append(Span(m.start(1), m.end(1), "ACCOUNT", self.iban["confidence"], f"{SOURCE}:iban"))
+                out.append(Span(m.start(1), end, "ACCOUNT", self.iban["confidence"], f"{SOURCE}:iban"))
         return out
