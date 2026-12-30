@@ -1,6 +1,7 @@
 """How e2e runs go side by side (e2e/run.py): model slots, and an agent in a container in several
 runs at once."""
 
+import os
 import sys
 import threading
 import time
@@ -180,3 +181,23 @@ def test_a_retry_goes_ahead_of_the_runs_waiting(monkeypatch):
     args = SimpleNamespace(jobs=1, model_jobs=1, mode="live", isolate=True, model=None, agent_arg=None, keep=False)
     run._parallel(jobs, args, None, {}, report)
     assert started == [("c0", 1), ("c0", 2), ("c1", 1), ("c2", 1), ("c3", 1)]
+
+
+def test_codexes_at_once_have_a_home_each(monkeypatch, tmp_path):
+    """Two in one CODEX_HOME delete each other's shell snapshots, and a command prints nothing."""
+    login = tmp_path / "codex"
+    login.mkdir()
+    (login / "auth.json").write_text("{}")
+    monkeypatch.setenv("CODEX_HOME", str(login))
+    run.codex_home_of_its_own()  # nobody asked: a real login is never copied
+    assert os.environ["CODEX_HOME"] == str(login)
+
+    monkeypatch.setenv("KEEPMUM_E2E_CODEX_HOMES", str(tmp_path))
+    homes = set()
+    for pid in (1, 2, 1):
+        monkeypatch.setattr(os, "getpid", lambda pid=pid: pid)
+        monkeypatch.setenv("CODEX_HOME", str(login))
+        run.codex_home_of_its_own()
+        homes.add(os.environ["CODEX_HOME"])
+        assert (Path(os.environ["CODEX_HOME"]) / "auth.json").read_text() == "{}"
+    assert len(homes) == 2 and str(login) not in homes

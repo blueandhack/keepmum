@@ -683,6 +683,19 @@ def _run(case, agent, mode: str, rep: int, model, extra, keep, keep_all: bool = 
             {"cls": "health", "what": f"harness error: {type(e).__name__}: {e}", "where": "e2e"}]}
 
 
+def codex_home_of_its_own() -> None:
+    """A worker's own CODEX_HOME, in the folder KEEPMUM_E2E_CODEX_HOMES names (ci.sh, dummy login): Codexes that
+    run at once in one delete each other's shell snapshots, and a command then exits 2 with no output (4 of 80 runs
+    of base-01 at -j 4, Dec 30). Not without that variable: a copy of a real login could refresh its token apart."""
+    if not (base := os.environ.get("KEEPMUM_E2E_CODEX_HOMES")):
+        return
+    home = Path(base) / f"codex-{os.getpid()}"
+    if not home.exists():
+        home.mkdir(parents=True)
+        shutil.copy2(Path(os.environ["CODEX_HOME"]) / "auth.json", home / "auth.json")
+    os.environ["CODEX_HOME"] = str(home)
+
+
 def _job(case_id: str, agent_name: str, mode: str, rep: int, model, extra, keep, keep_all: bool, auth: dict,
          model_slots: int = 1) -> dict:
     """A run in a worker process of its own (`--jobs`): run_one moves HOME, which is process-wide."""
@@ -693,6 +706,7 @@ def _job(case_id: str, agent_name: str, mode: str, rep: int, model, extra, keep,
     MODEL_SLOTS = model_slots
 
     _environment()
+    codex_home_of_its_own()
     agents_mod.AUTH.update(auth)
     case = next(c for c in all_cases([case_id]) if c.id == case_id)
     return _run(case, agents_mod.AGENTS[agent_name], mode, rep, model, extra, keep, keep_all)

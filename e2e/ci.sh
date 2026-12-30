@@ -10,7 +10,7 @@
 # harness runs it through its gateway mode with a dummy key, in a HOME of its own (e2e/agents.py);
 # its Google sign-in route is covered live.
 #
-# Usage: e2e/ci.sh [case ...]   (the agents must be on PATH; their versions are printed)
+# Usage: e2e/ci.sh [--agent name ...] [case ...]   (the agents must be on PATH; their versions are printed)
 # A run per processor at once; E2E_JOBS=1 e2e/ci.sh runs them one at a time.
 set -eu
 
@@ -22,7 +22,8 @@ work="$(mktemp -d "$base/keepmum-e2e-ci.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 
 # Both logins live in $work only: the user's own (~/.codex, the Keychain) are never read or written.
-export CODEX_HOME="$work/codex" CLAUDE_CONFIG_DIR="$work/claude"
+# Each worker of a parallel run copies the dummy Codex login into a folder of its own there (e2e/run.py).
+export CODEX_HOME="$work/codex" CLAUDE_CONFIG_DIR="$work/claude" KEEPMUM_E2E_CODEX_HOMES="$work"
 mkdir -p "$CODEX_HOME" "$CLAUDE_CONFIG_DIR"
 printf '%s' "sk-e2e-dummy-not-a-key-0000000000000000" | codex login --with-api-key >/dev/null
 export ANTHROPIC_API_KEY="sk-ant-api03-e2e-dummy-not-a-key-$(printf '0%.0s' $(seq 1 60))AA"
