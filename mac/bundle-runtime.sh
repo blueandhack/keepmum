@@ -24,11 +24,13 @@ work=$ROOT/mac/build/runtime
 # A build with the same inputs as the last one reuses its engine: they are hashed (keepmum's
 # source, the lock file, pf-serve's sources, this script, the Python version, the bundle id).
 # RUNTIME_CACHE=0 builds it afresh; release.sh always does.
+inputs() {  # the files under these paths, hashed, without build folders
+  find "$@" -path native/pf-serve/.work -prune -o -path native/llama-server/.work -prune \
+    -o -name __pycache__ -prune -o -type f -print0 | LC_ALL=C sort -z | xargs -0 shasum
+}
 cache=$ROOT/mac/build/runtime-cache
 key=$( (cd "$ROOT" && echo "$PYTHON_VERSION $BUNDLE_ID" \
-  && find mac/bundle-runtime.sh pyproject.toml uv.lock src native/pf-serve native/llama-server \
-       -path native/pf-serve/.work -prune -o -path native/llama-server/.work -prune \
-       -o -name __pycache__ -prune -o -type f -print0 | LC_ALL=C sort -z | xargs -0 shasum) | shasum | cut -c1-16)
+  && inputs mac/bundle-runtime.sh pyproject.toml uv.lock src native/pf-serve native/llama-server) | shasum | cut -c1-16)
 if [ "${RUNTIME_CACHE:-1}" != 0 ] && [ "$(cat "$cache/key" 2>/dev/null)" = "$key" ]; then
   rm -rf "$RES/python" "$RES/bin"
   ditto "$cache/Contents" "$APP/Contents"
@@ -74,9 +76,23 @@ done
 otool -L "$RES/python/bin/python3" | grep -q libpython || rm -f "$RES/python/lib"/libpython3*.dylib "$RES/python/bin"/python3*-config
 "$py" -I -m compileall -q -j 0 --invalidation-mode unchecked-hash "$RES/python/lib" >/dev/null
 
-# pf-serve and llama-server, built from pinned sources.
-"$ROOT/native/pf-serve/build.sh" "$RES/bin" >/dev/null
-"$ROOT/native/llama-server/build.sh" "$RES/bin" >/dev/null
+# pf-serve and llama-server, built from pinned sources. Kept apart from the engine's cache: most
+# changes are to keepmum's Python, and compiling these takes minutes. Their build folders are no use
+# as a cache: build.sh patches the sources again, and what includes them compiles again.
+native=$ROOT/mac/build/native-cache
+native_key=$( (cd "$ROOT" && inputs native/pf-serve native/llama-server) | shasum | cut -c1-16)
+if [ "${RUNTIME_CACHE:-1}" != 0 ] && [ "$(cat "$native/key" 2>/dev/null)" = "$native_key" ]; then
+  ditto "$native/bin" "$RES/bin"
+  echo "pf-serve and llama-server unchanged since the last build ($native_key): reused"
+else
+  "$ROOT/native/pf-serve/build.sh" "$RES/bin" >/dev/null
+  "$ROOT/native/llama-server/build.sh" "$RES/bin" >/dev/null
+  if [ "${RUNTIME_CACHE:-1}" != 0 ]; then
+    rm -rf "$native" && mkdir -p "$native"
+    ditto "$RES/bin" "$native/bin"
+    echo "$native_key" > "$native/key"
+  fi
+fi
 
 cat > "$RES/keepmum" <<'SH'
 #!/bin/sh

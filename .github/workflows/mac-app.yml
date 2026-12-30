@@ -32,6 +32,11 @@ on:
 permissions:
   contents: read
 
+# A newer push to a pull request stops the older one's run; every commit on main runs to its end.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   mac-app:
     runs-on: macos-26
@@ -46,21 +51,30 @@ jobs:
         with:
           path: mac/build/runtime-cache
           key: mac-runtime-${{ hashFiles('mac/bundle-runtime.sh', 'pyproject.toml', 'uv.lock', 'src/**', 'native/pf-serve/**', 'native/llama-server/**', '!native/*/.work/**', '!**/__pycache__/**') }}
-      # When the engine is rebuilt (keepmum's code changed), the native runtimes' sources and build
-      # folders: their compile (about 3.5 minutes from scratch) only redoes what changed.
+      # pf-serve and llama-server, compiled (minutes): reused until native/ changes. bundle-runtime.sh
+      # checks what they were built from itself.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            native/pf-serve/.work
-            native/llama-server/.work
-          key: mac-native-${{ hashFiles('native/pf-serve/**', 'native/llama-server/**', '!native/*/.work/**') }}
-          restore-keys: mac-native-
-      # Swift packages (Sparkle) as SwiftPM downloads them.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          path: mac/build/native-cache
+          key: mac-native-bin-${{ hashFiles('native/pf-serve/**', 'native/llama-server/**', '!native/*/.work/**') }}
+      # The dashboard, compiled (over 2 minutes): reused until its Swift or the compiler changes, which
+      # build-app.sh checks itself.
+      - id: compiler
+        run: echo "swift=$(swift --version 2>/dev/null | shasum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+      - id: dashboard
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: mac/build/swift-cache
+          key: mac-swift-${{ steps.compiler.outputs.swift }}-${{ hashFiles('mac/build-app.sh', 'mac/Package.swift', 'mac/Package.resolved', 'mac/Sources/**') }}
+      # Swift packages (Sparkle) as SwiftPM downloads them, for when the dashboard is compiled.
+      - if: steps.dashboard.outputs.cache-hit != 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/Library/Caches/org.swift.swiftpm
           key: mac-swiftpm-${{ hashFiles('mac/Package.resolved') }}
       - run: ./build-app.sh
         working-directory: mac
+        env:
+          SWIFT_CACHE: "1"
       - run: build/Keepmum.app/Contents/Resources/keepmum --help
         working-directory: mac

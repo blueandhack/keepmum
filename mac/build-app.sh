@@ -3,6 +3,7 @@
 #   SKIP_RUNTIME=1 ./build-app.sh   the dashboard alone, without the engine (faster, for UI work)
 #   SWIFT_CONFIG=debug ./build-app.sh   an unoptimized dashboard: ~1 s to rebuild after an edit, not ~8
 #   RUNTIME_CACHE=0 ./build-app.sh  build the engine afresh even if its inputs did not change
+#   SWIFT_CACHE=1 ./build-app.sh    reuse the compiled dashboard if its inputs did not change (CI, which has no .build)
 #   SIGN_IDENTITY="Developer ID Application: ..." ./build-app.sh   (default: first Apple Development identity, else ad-hoc)
 #   BUNDLE_ID=com.example.keepmum ./build-app.sh
 #   SPARKLE_FEED_URL=http://127.0.0.1:8000/appcast.xml ./build-app.sh   another update feed, to test updates
@@ -45,13 +46,30 @@ trap 'echo "build-app.sh: failed at line $LINENO: $BASH_COMMAND" >&2' ERR
 trap 'rm -rf "$TMP"; [ -n "$ok" ] || rm -rf "$APP"' EXIT
 
 CONFIG=${SWIFT_CONFIG:-release}
-swift build -c "$CONFIG"
+products=.build/$CONFIG
+if [ -n "${SWIFT_CACHE:-}" ]; then
+  # What it is built from: the compiler, the configuration, the sources and the pinned packages.
+  products=build/swift-cache
+  swift_key=$( (swift --version 2>/dev/null; echo "$CONFIG"; find Package.swift Package.resolved Sources -type f -print0 \
+    | LC_ALL=C sort -z | xargs -0 shasum) | shasum | cut -c1-16)
+fi
+if [ -n "${SWIFT_CACHE:-}" ] && [ "$(cat "$products/key" 2>/dev/null)" = "$swift_key" ]; then
+  echo "dashboard unchanged since the last build ($swift_key): reused"
+else
+  swift build -c "$CONFIG"
+  if [ -n "${SWIFT_CACHE:-}" ]; then
+    rm -rf "$products" && mkdir -p "$products"
+    cp ".build/$CONFIG/Keepmum" "$products/Keepmum"
+    ditto ".build/$CONFIG/Sparkle.framework" "$products/Sparkle.framework"
+    echo "$swift_key" > "$products/key"
+  fi
+fi
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$TMP/icon.iconset"
-cp ".build/$CONFIG/Keepmum" "$APP/Contents/MacOS/Keepmum"
+cp "$products/Keepmum" "$APP/Contents/MacOS/Keepmum"
 # Sparkle, without its XPC services: those are for sandboxed apps, and keepmum is not one.
 mkdir -p "$APP/Contents/Frameworks"
-ditto ".build/$CONFIG/Sparkle.framework" "$APP/Contents/Frameworks/Sparkle.framework"
+ditto "$products/Sparkle.framework" "$APP/Contents/Frameworks/Sparkle.framework"
 rm -rf "$APP/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices" "$APP/Contents/Frameworks/Sparkle.framework/XPCServices"
 "$APP/Contents/MacOS/Keepmum" --icon "$TMP/icon.iconset"
 iconutil -c icns "$TMP/icon.iconset" -o "$APP/Contents/Resources/Keepmum.icns"
