@@ -11,6 +11,7 @@
 # its Google sign-in route is covered live.
 #
 # Usage: e2e/ci.sh [case ...]   (the agents must be on PATH; their versions are printed)
+# A run per processor at once; E2E_JOBS=1 e2e/ci.sh runs them one at a time.
 set -eu
 
 # Not under the temp folder: Codex will not create its helper binaries in a CODEX_HOME there, and on
@@ -29,7 +30,7 @@ export DISABLE_AUTOUPDATER=1 AGY_CLI_DISABLE_AUTO_UPDATE=1
 
 cd "$(dirname "$0")/.."
 status=0
-uv run --frozen python -m e2e run --check-tools "$@" || status=$?
+uv run --frozen python -m e2e run --check-tools -j "${E2E_JOBS:-$(getconf _NPROCESSORS_ONLN)}" "$@" || status=$?
 
 # The summary (no values, no request bodies) for the CI page.
 summary="$(ls -dt e2e/results/scripted-*/summary.md 2>/dev/null | head -1 || true)"

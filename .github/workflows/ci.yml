@@ -11,6 +11,11 @@ on:
 permissions:
   contents: read
 
+# A newer push to a pull request stops the older one's run; every commit on main runs to its end.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   python:
     # No ML packages: tests that need pf-serve and the model skip themselves. Linux: nothing it tests
@@ -101,23 +106,33 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: uv sync --frozen
-      - name: Install the agents
+      - name: The agents' sandbox
         run: |
           # Ubuntu 24.04 keeps unprivileged user namespaces from bubblewrap unless this is off.
           sudo apt-get install -y -qq bubblewrap socat
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      # The pinned agents, as the next step installed them after checking them: keyed on this file,
+      # which pins them and says how.
+      - id: agents
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/agents
+            ${{ runner.temp }}/agy
+            ${{ runner.temp }}/opencode
+          key: agents-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/workflows/ci.yml') }}
+      - name: Install the agents
+        if: steps.agents.outputs.cache-hit != 'true'
+        run: |
           node --version
           npm install --no-fund --no-audit --prefix "$RUNNER_TEMP/agents" \
             "@openai/codex@$CODEX_VERSION" "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION" \
             "@earendil-works/pi-coding-agent@$PI_VERSION"
-          echo "$RUNNER_TEMP/agents/node_modules/.bin" >> "$GITHUB_PATH"
           curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/agy.tar.gz" "$AGY_URL"
           echo "$AGY_SHA512  $RUNNER_TEMP/agy.tar.gz" | sha512sum -c -
           mkdir -p "$RUNNER_TEMP/agy"
           tar -xzf "$RUNNER_TEMP/agy.tar.gz" -C "$RUNNER_TEMP/agy"
           mv "$RUNNER_TEMP/agy/antigravity" "$RUNNER_TEMP/agy/agy"
-          echo "$RUNNER_TEMP/agy" >> "$GITHUB_PATH"
-          "$RUNNER_TEMP/agy/agy" --version | grep -qx "$AGY_VERSION"
           # Through the API (gh), not the release-download URL, which answered 504 for minutes at a time.
           for try in 1 2 3 4 5; do
             gh release download "v$OPENCODE_VERSION" --repo anomalyco/opencode --pattern opencode-linux-arm64.tar.gz \
@@ -127,10 +142,13 @@ jobs:
           echo "$OPENCODE_SHA256  $RUNNER_TEMP/opencode-linux-arm64.tar.gz" | sha256sum -c -
           mkdir -p "$RUNNER_TEMP/opencode"
           tar -xzf "$RUNNER_TEMP/opencode-linux-arm64.tar.gz" -C "$RUNNER_TEMP/opencode"
-          echo "$RUNNER_TEMP/opencode" >> "$GITHUB_PATH"
-          "$RUNNER_TEMP/opencode/opencode" --version | grep -q "$OPENCODE_VERSION"
         env:
           GH_TOKEN: ${{ github.token }}
+      - name: Put them on PATH
+        run: |
+          for dir in agents/node_modules/.bin agy opencode; do echo "$RUNNER_TEMP/$dir" >> "$GITHUB_PATH"; done
+          "$RUNNER_TEMP/agy/agy" --version | grep -qx "$AGY_VERSION"
+          "$RUNNER_TEMP/opencode/opencode" --version | grep -q "$OPENCODE_VERSION"
       - run: e2e/ci.sh
       # A failed case's transcript, requests and workspace (e2e/results), to see why without a rerun.
       # Scripted runs hold dummy keys and the cases' made-up values only; the agents' auth headers
