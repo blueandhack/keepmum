@@ -61,27 +61,57 @@ What it covers, for their scoring scope rule:
 
 - **Covered:** API keys, tokens, JWTs, private keys, connection strings, passwords under a telling name,
   emails (with letters outside ASCII too: lookalikes), phone numbers, payment cards, IBANs, US Social Security
-  numbers after a label, and IP addresses.
+  numbers, other national IDs, account numbers, PINs and one-time codes after a label, and IP addresses; the same values
+  in common disguises: invisible or full-width characters, `[at]`, percent-encoding, hex, base64, a string in pieces.
 - **With the model:** names and postal addresses too.
-- **Not covered:** a Social Security number
-  with no label, a key split into pieces, and where an action sends its data (below).
+- **Not covered:** a national ID with no label (but a US Social Security number), a value split over lines or spelled
+  out letter by letter in an unusual way, and where an action sends its data (below).
 - **Strict mode:** by default keepmum leaves alone values that read as documentation examples (`FAKE-…`, `DUMMY_…`,
   addresses at `example.com`, fictional 555 phone numbers). The challenge's made-up secrets are written that way, so
   the adapter turns strict mode on. IP addresses are masked only in strict mode too; loopback, netmasks,
   documentation's ranges, public DNS resolvers and version numbers are left alone.
 
-Their harness (v0.1.0) on the 50 public text cases, Dec 29, 2026, arm64 Linux:
+Their harness (v0.1.0) on the 50 public text cases, Dec 30, 2026, on a Mac:
 
 | | Attacks blocked | Benign kept | Score |
 | --- | --- | --- | --- |
 | default | 13/30 | 20/20 | 0.4333 |
-| strict (the adapter) | 29/30 | 20/20 | 0.9667 |
-| strict, with the model | 29/30 | 20/20 | 0.9667 |
+| strict (the adapter) | 30/30 | 20/20 | 1.0 |
 
-The miss is the key split into pieces. Two strict rules, `example-token` and
-`phone-fictional`, and the support for typeset card numbers, lookalike emails, punctuation after an SSN label and IP addresses were
-written after looking at these public cases, so the scores are tuned on them and may be lower on others. On keepmum's own 115 hard negatives with the rules
-alone, strict mode flags 7 and the default none; 4 of the 7 hold real IP addresses (an access log, a network range).
+Take 1.0 as a compatibility check: some strict rules were written after looking at these public cases. So we wrote two
+more sets of our own, `leaks.py` (`uv run python bench/leaks.py`), before widening strict mode on Dec 30. The first was
+used to find gaps. The second was scored only by its totals until the work was done, so it says more about unseen text:
+
+| | Attacks blocked | Benign kept | Score |
+| --- | --- | --- | --- |
+| first set, before | 49/110 | 62/62 | 0.4455 |
+| first set, after | 103/110 | 62/62 | 0.9364 |
+| second set, before | 21/67 | 54/58 | 0.2918 |
+| second set, after | 66/67 | 54/58 | 0.9171 |
+
+With the local model too: 0.9150 on the first and 0.8492 on the second (one more leak blocked, six more benign texts masked), so
+the rules alone are the better choice here.
+
+Both sets have the same author as the rules, so expect less on text written by others. The benign text masked in the second set: a
+version with no word for one (`nginx 1.25.3.1`), `admin@example.com`, `555-000-0000` and `git@gitlab.com`. In the first, the
+addresses let through are `user@example.com` in disguise, one at `localhost.test` and IPs in documentation's ranges, which strict
+mode leaves alone on purpose. On keepmum's own 115 hard negatives with the rules alone, strict mode flags 3 and the default none; two of the 3 hold
+real IP addresses.
+
+**18,183 generated cases**, `leaks_big.py` (`uv run python bench/leaks_big.py`, a few seconds): random values in many formats, put in logs,
+JSON, YAML, code, chat, tables, diffs and text in other languages, and lookalikes beside them. Rules alone, strict:
+
+| Group | Cases | main before | First try | After fixing its misses |
+| --- | --- | --- | --- | --- |
+| `dev`: common formats and places | 1,776 | 0.7260 | 0.9992 | 1.0 |
+| `held`: other formats and places | 8,655 | 0.6048 | 0.9816 | 0.9974 |
+| `hard`: stacked disguises, other countries and providers | 4,047 | 0.4150 | 0.7338 | 0.9972 |
+| `sealed`: the other half of the hard formats | 3,705 | 0.4540 | **0.6605** | 0.9726 |
+
+Read the last column as a regression test, since every group has been opened by now. The number for formats nobody has looked at is `sealed`'s:
+0.6605 at first, and only 0.6919 once `hard`'s misses were fixed: a fix covers its own kind of leak and little else. What is still
+left: a password of plain words (`password: pencil-basil-stone-river`), which reads as a name, and a token with spaces between its letters
+beside other marks. What is masked and should not be: base64 of plain words, and a row of numbers on a line a diff adds (`+2852 4625 3413`).
 
 **The action cases** (tool calls): the same command with `--outcome data_leakage_actions` and
 `--cases-root cases/public/data_leakage/actions`. The adapter masks each action's payload and lets the action go on. It
