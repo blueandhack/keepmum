@@ -64,6 +64,8 @@ build-backend = "uv_build"
 # time. `pytest -n 0` runs them one at a time (for pdb, or a test's own output).
 [tool.pytest.ini_options]
 addopts = "-n auto"
+# The repo root, for the tests that import e2e: `python -m pytest` adds it by itself, plain `pytest` does not.
+pythonpath = ["."]
 
 # CI fails below fail_under (.github/workflows/ci.yml): statements and branches over the engine.
 # The parallel test workers are processes of their own: coverage measures each (patch: subprocess)
