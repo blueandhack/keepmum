@@ -63,7 +63,7 @@ build-backend = "uv_build"
 # The tests run in parallel, a worker per core (pytest-xdist): about 5 s on an M5 Pro, 24 s one at a
 # time. `pytest -n 0` runs them one at a time (for pdb, or a test's own output).
 [tool.pytest.ini_options]
-addopts = "-n auto"
+addopts = "-n auto --dist worksteal"
 # The repo root, for the tests that import e2e: `python -m pytest` adds it by itself, plain `pytest` does not.
 pythonpath = ["."]
 
