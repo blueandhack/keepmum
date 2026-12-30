@@ -7,7 +7,7 @@ packages. Protocol (little-endian), after one JSON hello line on stdout:
     reply:   u32 0, then per text: u32 count, count times: i32 start, i32 end (byte offsets),
              f32 score, u8 len, the label; or u32 1, u32 len, an error message
 
-pf-serve and its protocol come from magpie (MIT): https://github.com/yetone/magpie. Build it with
+pf-serve is keepmum's own, begun from magpie's (MIT, native/pf-serve/LICENSE-magpie). Build it with
 native/pf-serve/build.sh; `keepmum setup` downloads the model.
 """
 

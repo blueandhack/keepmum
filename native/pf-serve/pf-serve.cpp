@@ -1,6 +1,6 @@
-// pf-serve runs OpenAI's Privacy Filter for magpie's masking (internal/pii):
+// pf-serve runs OpenAI's Privacy Filter for keepmum's masking (src/keepmum/detect/pfserve.py):
 // a process of its own, so the model's 1.6 GB is let go by ending it and a
-// crash in a GPU driver ends no gateway.
+// crash in a GPU driver does not end keepmum.
 //
 //   pf-serve <model.gguf> [threshold]
 //
