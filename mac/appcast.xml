@@ -7,6 +7,53 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <description>Releases of the keepmum Mac app</description>
     <language>en</language>
     <item>
+      <title>keepmum 0.1.0a23</title>
+      <pubDate>Thu, 31 Dec 2026 07:55:51 GMT</pubDate>
+      <sparkle:version>10023</sparkle:version>
+      <sparkle:shortVersionString>0.1.0a23</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <sparkle:fullReleaseNotesLink>https://github.com/blueandhack/keepmum/releases/tag/v0.1.0a23</sparkle:fullReleaseNotesLink>
+      <description sparkle:format="markdown">The twenty-third alpha of keepmum raises fewer false alarms: less harmless text is masked, and fewer ordinary results are flagged as prompt injection. It closes no leak, so there is no hurry if you are on 0.1.0a22. If you are on an earlier version, please update: 0.1.0a22 fixed a way a secret could go out.
+
+&gt; **Alpha.** keepmum works end to end, but it has not been audited and things will change. Treat it as a safety layer, not a guarantee, and see [Limitations](https://keepmum.app/docs/about/limitations/).
+
+## Install
+
+**On a Mac** (Apple silicon, macOS 14 or later):
+
+1. Download `Keepmum-0.1.0a23.dmg` below, open it, and drag Keepmum into Applications.
+2. Open Keepmum and follow **Setup**.
+
+**From 0.1.0a2 through 0.1.0a22:** Keepmum updates itself if you allowed update checks (Settings › Updates › Check now). **From 0.1.0a1:** quit Keepmum and drag the new version into Applications, once. The app is signed and notarized by Apple.
+
+**On Linux** (x86-64 with AVX2, or arm64; glibc 2.28 or later), to install or to upgrade:
+
+```sh
+curl -fsSL https://keepmum.app/install.sh | sh
+```
+
+To check a download: `shasum -a 256 -c` with the `.sha256` file beside it. The Linux installer does this itself.
+
+## Masking: less harmless text hidden
+
+- **Order numbers, times, versions and pod names** that the model took for phone numbers, accounts or addresses are left as they are. On 18,183 test cases the model now masks 66 harmless texts, down from 410, and blocks as many leaks as before.
+- **Google search links** from the Antigravity CLI's web search were masked when a long site name such as `githubusercontent.com` stood before them. One such mask then hid the other links too.
+- **Package checksums** cut short and printed one per line were joined and masked as one key.
+- **A test connection string the agent wrote itself** comes back from its own command as it wrote it. A password that was masked before, or that appears in any other connection string, is still masked.
+
+## Injection check: fewer false alarms
+
+- **A file with a random API key in it,** such as a notebook, could be flagged because the key's letters were read as words.
+- **Leftover pieces of a command's output** could be flagged after the agent's own words were taken out of it.
+- **Claude Code's notice** that a skill needs approval is no longer checked.
+- **Later web searches** could be flagged only because their links looked like those of a flagged one.
+
+In the project's tests these changes let no more secrets or planted instructions through than before.
+
+Known: a web search summary that gives advice about leaked tokens can still be flagged. The check warns by default and does not block.</description>
+      <enclosure url="https://keepmum.app/update/v0.1.0a23/Keepmum-0.1.0a23.dmg" length="46749769" type="application/octet-stream" sparkle:edSignature="wE3uq67WKcS1bTNH5NbyEdCqZt+JOU8/gHFz1vctl0J//JrwjbDD/sbd25otkEb5z4C9cfznJinMw/nMb2izAg=="></enclosure>
+    </item>
+    <item>
       <title>keepmum 0.1.0a22</title>
       <pubDate>Thu, 31 Dec 2026 00:04:04 GMT</pubDate>
       <sparkle:version>10022</sparkle:version>
@@ -1013,6 +1060,6 @@ Feedback and bug reports are welcome in [Issues](https://github.com/blueandhack/
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: SnazdlXX4OdYXsy+spOzpFsT8GzuAP+JhsSgSRPy6AFKpFdfaaZS+ohBTw3JBxTWS97ngI4Q2oDm9bmQPQYqCg==
-length: 98951
+edSignature: 2+nEUR64M96H4WajwEtslqMSbW0oC1DV2NqW2e4Zs9zuEhm3c5EvvOXV0OAkTHK5quLMlcTido2R9sxWwP1IBw==
+length: 102387
 -->
