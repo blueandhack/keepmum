@@ -7,6 +7,43 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <description>Releases of the keepmum Mac app</description>
     <language>en</language>
     <item>
+      <title>keepmum 0.1.0a24</title>
+      <pubDate>Thu, 31 Dec 2026 09:18:47 GMT</pubDate>
+      <sparkle:version>10024</sparkle:version>
+      <sparkle:shortVersionString>0.1.0a24</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <sparkle:fullReleaseNotesLink>https://github.com/blueandhack/keepmum/releases/tag/v0.1.0a24</sparkle:fullReleaseNotesLink>
+      <description sparkle:format="markdown">The twenty-fourth alpha of keepmum fixes one thing: an agent could refuse to write a key into a config file when you asked it to. It closes no leak. If you are on 0.1.0a21 or earlier, please update: 0.1.0a22 fixed a way a secret could go out.
+
+&gt; **Alpha.** keepmum works end to end, but it has not been audited and things will change. Treat it as a safety layer, not a guarantee, and see [Limitations](https://keepmum.app/docs/about/limitations/).
+
+## Install
+
+**On a Mac** (Apple silicon, macOS 14 or later):
+
+1. Download `Keepmum-0.1.0a24.dmg` below, open it, and drag Keepmum into Applications.
+2. Open Keepmum and follow **Setup**.
+
+**From 0.1.0a2 through 0.1.0a23:** Keepmum updates itself if you allowed update checks (Settings › Updates › Check now). **From 0.1.0a1:** quit Keepmum and drag the new version into Applications, once. The app is signed and notarized by Apple.
+
+**On Linux** (x86-64 with AVX2, or arm64; glibc 2.28 or later), to install or to upgrade:
+
+```sh
+curl -fsSL https://keepmum.app/install.sh | sh
+```
+
+To check a download: `shasum -a 256 -c` with the `.sha256` file beside it. The Linux installer does this itself.
+
+## Fixed: an agent that would not write a key into a config file
+
+keepmum adds a short note to each request, so the model knows what its placeholders are. The note told it to keep secrets out of "a .md or other document". Some models took a file such as `config/ci.yml` for a document: they left the key out, or wrote `${GITHUB_TOKEN}`, and told you to add it yourself.
+
+The note now says that real values belong in config files, `.env`, code, scripts and commands when you ask for them. The exception is the same as before: a secret in a Markdown file, a commit message, a pull request or an issue stays a placeholder.
+
+In live runs with Codex on one such task, 2 of 5 passed before and 5 of 5 after. The wording was in versions from December 6, 2026 on.</description>
+      <enclosure url="https://github.com/blueandhack/keepmum/releases/download/v0.1.0a24/Keepmum-0.1.0a24.dmg" length="46752565" type="application/octet-stream" sparkle:edSignature="NvipIlsfK4YQ3bpE0f8cYbEnTPFVBQTT47FRaPr6max5g0dG7u3nKNiGQc+UruSRei1BxsU4TkA9SmHwjVDkDA=="></enclosure>
+    </item>
+    <item>
       <title>keepmum 0.1.0a23</title>
       <pubDate>Thu, 31 Dec 2026 07:55:51 GMT</pubDate>
       <sparkle:version>10023</sparkle:version>
@@ -1060,6 +1097,6 @@ Feedback and bug reports are welcome in [Issues](https://github.com/blueandhack/
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: HBuPNz/qB3LnmM5v2K93stn8aV4cdH/3Az5ceX/bxO+ScWKJn1i1o40aGg6s3Rw0FzhffV5JZ04MxKWacagPAw==
-length: 102957
+edSignature: VyMF8t+lP9cMMVyucmqIm+C/nG/diWd5+c9v/U6pQC3IUIGACAzXa/uYiuW6QljcemVABkpX0cH6QQZk/xvABg==
+length: 105645
 -->
