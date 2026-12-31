@@ -276,7 +276,7 @@ class Passes:
                 kinds = ["SECRET"]
             if not kinds and (found := self._inside_encoded(decoded, rules, known)):
                 kinds = found
-            if random and not kinds and (keys := _dumped_keys(rules, decoded)):
+            if random and not kinds and not self._checksum_list(text[start:end]) and (keys := _dumped_keys(rules, decoded)):
                 kinds = ["SECRET"]
                 inside += keys
             if kinds:

@@ -1205,7 +1205,9 @@ def in_issued_link(text: str, start: int, end: int) -> bool:
     """text[start:end] is a link a provider's own search tool issued (_ISSUED_LINK), or part of one, with
     nothing a key could be beside it: the model ran a guess from a source's name into its link,
     `getknit.dev](https://vertexaisearch…/grounding-api-redirect/AUZIYQ…`, in a list of sources (self-01 on
-    agy, Dec 4: 160 links masked)."""
+    agy, Dec 4: 160 links masked). The source's name is no key, however long: `githubusercontent.com](https://…`
+    was one by its 17 letters, and what it masked was then known, and masked the start of every other link (self-01
+    on agy, Dec 30: 31 links)."""
     if "grounding-api-redirect/" not in text:
         return False
     links = [m.span() for m in _ISSUED_LINK.finditer(text) if m.start() < end and start < m.end()]
@@ -1214,11 +1216,15 @@ def in_issued_link(text: str, start: int, end: int) -> bool:
     rest = text[start:end]
     for a, b in links:
         lo, hi = max(a, start) - start, min(b, end) - start
+        site = _LINKED_SITE.search(rest, 0, lo)
+        lo = site.start() if site else lo
         rest = rest[:lo] + " " * (hi - lo) + rest[hi:]
     return not _KEY_RUN.search(rest)
 
 
 _KEY_RUN = re.compile(r"[A-Za-z0-9_+/-]{12,}")
+# A site's name as a markdown link's text, or the end of one, up to its link: `raw.githubusercontent.com](`.
+_LINKED_SITE = re.compile(r"(?<![A-Za-z0-9_+/=.-])(?:[a-z][a-z-]{0,62}\.|[a-z0-9-]{1,11}\.|\.){1,6}[a-z]{2,24}\]\($")
 
 
 def encoded_files(text: str) -> list[tuple[int, int]]:

@@ -542,6 +542,38 @@ def test_a_text_sent_goes_again_as_it_went_when_a_value_in_it_is_learned_later(f
     assert _LATER not in json.dumps(again["messages"][3:], ensure_ascii=False)
 
 
+_SUMS = ["6xtPQCUSpt8+nbktNn34Ey7lOwCEK+Q1S53JHtAG9g3kpuO8jXYUWIKQ/zqxGFK7UF/qL+1Lx5kPZRuA+SGJkw==",
+         "Il0FuRhRlFio/MHmSTpOhUwATadvYlC49SGX9HCU9x7phHJcMURqGWfw1V9Nx0eT3UTZMvK99Q131CiNZjvxqw==",
+         "SyNc08X8gFJpY3/JQpM1+08hAGmUO+vpGmyI0DMbZhBljt2J2iDTM9NsdIThPRaOtEYH7QElOMh6+WGtg2Q=="]
+_LOCK = "".join(f'"integrity": "sha512-{s}"\n' for s in _SUMS)
+
+
+@pytest.mark.parametrize("width", [16, 20, 24, 32, 44])
+def test_a_list_of_cut_checksums_is_not_one_key_folded(width):
+    """`cut -c1-16` of three npm hashes, a line each, was read as one base64 text cut in lines, and as a key: the
+    lockfile read before was then masked too (code-02 on Claude Code, Dec 30)."""
+    r = Redactor(Pipeline(RulesDetector(), None, pii=False), Vault(bytes(32)))
+    r.redact_request(_checking("cat package-lock.json", _LOCK))
+    listed = "\n".join(s[:width] for s in _SUMS)
+    body = _checking("cat package-lock.json", _LOCK)
+    body["messages"][-1]["content"][0]["content"] = listed
+    out = json.dumps(r.redact_request(body))
+    assert not r.counts and json.dumps(listed)[1:-1] in out
+
+
+@pytest.mark.parametrize("lines", [
+    lambda key: [key[i:i + 16] for i in range(0, 48, 16)],                     # a key folded, no checksum among them
+    lambda key: [_SUMS[0][:16], *(key[i:i + 16] for i in range(0, 48, 16))],  # the same after one checksum's start
+], ids=["folded", "after a checksum"])
+def test_a_key_folded_in_lines_is_masked_beside_checksums(lines):
+    key = "Qm7xV2pL9sKd4Rt8Wn3Yb6Zc1Hf5Jg0TuEoAiPqXvBwCyDz"
+    r = Redactor(Pipeline(RulesDetector(), None, pii=False), Vault(bytes(32)))
+    body = _checking("cat package-lock.json", _LOCK)
+    body["messages"][-1]["content"][0]["content"] = "\n".join(lines(key + "7"))
+    out = json.dumps(r.redact_request(body))
+    assert r.counts["SECRET"] >= 1 and key[16:32] not in out
+
+
 def test_a_token_a_rule_knows_is_masked_even_after_a_checksum_label():
     token = "ghp_" + "a1B2c3D4" * 4 + "Zz9q"
     rules = RulesDetector()

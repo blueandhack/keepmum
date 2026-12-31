@@ -394,6 +394,24 @@ def test_a_search_tool_s_grounding_link_is_not_a_secret_but_a_webhook_is(rules):
         assert (got == []) if url == link else any(piece in g or g in piece for g in got)
 
 
+_LINK = "https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQHZhBCmCSu-NDjalzFGfnaa26BajZRBxZ_0xX8ZtS0PY3UQfAQ018AhPtX"
+
+
+# A markdown link's text the model ran a guess from, into the link -> whether that is a secret (self-01 on agy, Dec 30:
+# `githubusercontent` was a key by its 17 letters).
+@pytest.mark.parametrize("label, secret", [
+    ("github.com", False), (".com", False), ("ent.com", False), ("raw.githubusercontent.com", False),
+    ("githubusercontent.com", False), ("internationalization-guide.dev", False), ("docs.s3-us-west-2.amazonaws.com", False),
+    ("q7Lp2Vz9Kd4Rt8Wm3Ny", True), ("q7lp2vz9kd4rt8wm3ny.com", True), ("Xq7Lp2Vz9Kd4Rt8Wm.com", True),
+    ("q7Lp2Vz9Kd4Rt8Wm3Ny github.com", True), ("q7Lp2Vz9Kd4Rt8Wm3Ny/github.com", True),
+])
+def test_a_guess_from_a_site_s_name_into_a_search_link_is_none_and_a_key_beside_it_is(rules, label, secret):
+    text = f"Sources:\n[1] [{label}]({_LINK}==)\n"
+    guess = f"{label}]({_LINK}"
+    got = Pipeline(rules, _FakePF(_guess(text, guess)), pii=False).detect(text)
+    assert bool(got) is secret, values(text, got)
+
+
 def test_a_key_s_bytes_printed_by_python_are_still_a_secret_to_the_model(rules):
     # Only text in one script reads as text: a key's random bytes stay the model's to mask.
     text = "key = b'\\x8f\\xa1\\x12\\xe5\\x9c\\x01\\xff\\xc3\\x28\\x7b\\x90\\x44\\xd2\\x0e\\xb7\\x35'"

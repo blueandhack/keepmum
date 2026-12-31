@@ -154,6 +154,13 @@ class Guesses:
         full = self._checksum_starts.get(value[:16])
         return full is not None and full.startswith(value)
 
+    def _checksum_list(self, value: str) -> bool:
+        """`value`, read as one encoded text cut in lines, is a list: each line a checksum the conversation shows, or
+        the start of one. Three npm hashes cut to 16 characters (`cut -c1-16`), a line each, were joined and the 48
+        characters taken for a key (code-02 on Claude Code, Dec 30)."""
+        lines = value.split()
+        return len(lines) >= 2 and all(self._a_checksum(line) for line in lines)
+
     def _provider_has(self, value: str) -> bool:
         """`value` went to the provider as it is, not masked nor inside a value masked whole: in a text
         of this request an earlier request sent (`_sent`), or in what the model wrote (`wrote`): the

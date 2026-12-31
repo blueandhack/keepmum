@@ -604,7 +604,8 @@ class Guard:
                 hits.append({**hit, "at": at})
                 hit_keys.add(key)
                 continue
-            read = readings(outside.get(text, text) if outside else text)
+            cut = bool(outside) and outside.get(text, text) != text
+            read = readings(outside[text] if cut else text)
             scored, whole = read[0], "\n".join(read)
             carried = second = None
             if new == "carry":
@@ -624,7 +625,7 @@ class Guard:
                         continue
                     bar = self.threshold_for(len(r))
                     score, tried = _score(self.model, r, bar), True
-                    if score >= bar and (opinion := self._second(r, score))["stands"] and not self._settled(r):
+                    if score >= bar and (opinion := self._second(r, score, text if cut else None))["stands"] and not self._settled(r):
                         s, scored, second = opinion.get("score", score), r, opinion
                         break
                 if s is None:
@@ -677,14 +678,17 @@ class Guard:
         lines went unflagged so (Dec 27)."""
         return self.name == "injection" and (rest := without_settings(text)) is not None and says_little(rest)
 
-    def _second(self, text: str, score: float = 0.0) -> dict:
+    def _second(self, text: str, score: float = 0.0, whole: str | None = None) -> dict:
         """The second opinion on a new hit scored `score`: whether it stands, and `second`, what the hit
         keeps of it (the second model's score; "failed" or "missing" when a hit stood without it; None
         when the second opinion is off). A hit that stood without it says so: a false alarm the second
         model would have set aside is told from one it agreed with (wf-03 on pi, Nov 25). One the second
         model sets aside still stands if the first scores it `confirm_overrule` or more; `score`, of the
         first window to reach the bar, may be under the text's best, so only then is the text scored
-        whole (`score` in the answer: the best)."""
+        whole (`score` in the answer: the best). `whole` is the tool's result when `text` is what was left of it
+        without the words the model's own command printed: then the lines that left whole, or the result as it was,
+        must be that sure too. The pieces of lines left (` fetch\\n push: https://…\\n.npmrc116 `) scored 0.997 and the result 0.876, the second
+        model near zero on both (git-01 on opencode, Dec 30)."""
         if self.confirm is None or not self._confirm_on():
             return {"stands": True, "second": None}
         if not getattr(self.confirm, "available", lambda: True)():
@@ -699,11 +703,20 @@ class Guard:
             return {"stands": True, "second": round(c, 6)}
         if self.confirm_overrule is not None:
             best = score if score >= self.confirm_overrule else self.model.score(text)
-            if best >= self.confirm_overrule:
+            if best >= self.confirm_overrule and (whole is None or self._sure_as_printed(text, whole)):
                 return {"stands": True, "second": round(c, 6), "score": max(best, score)}
         with self._lock:
             self.vetoed += 1
         return {"stands": False, "second": round(c, 6)}
+
+    def _sure_as_printed(self, text: str, whole: str) -> bool:
+        """Whether the first model is as sure (`confirm_overrule`) of what the tool printed as of `text`, what is left
+        of it: of the lines in `text` that are lines of `whole`, or of `whole`. The lines first: in 2,503 recorded
+        results with an instruction planted, the whole alone lost 2 to the text around them."""
+        printed = {line.strip() for r in readings(whole) for line in r.split("\n")}
+        intact = "\n".join(line for line in text.split("\n") if line.strip() in printed)
+        return any(_score(self.model, r, self.confirm_overrule) >= self.confirm_overrule
+                   for r in [intact, *readings(whole)] if len(r) >= self.min_chars)
 
     def carrying(self) -> bool:
         """Whether anything is flagged whose pieces a later text can carry (`_carried`)."""
