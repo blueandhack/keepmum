@@ -50,7 +50,7 @@ Options go after `sh -s --`, for example `curl -fsSL https://keepmum.app/install
 | `--rules-only` | no model: [the rules alone](/docs/masking/rules-only/), for a small server |
 | `--no-service` | do not set up the service |
 | `--no-protect` | leave the agents' settings alone; `keepmum protect on` changes them later |
-| `--version 0.1.0a23` | that release, not the newest |
+| `--version 0.1.0a24` | that release, not the newest |
 | `--archive <file>` | a `keepmum-*-linux-*.tar.gz` you downloaded, its `.sha256` file beside it |
 | `--uninstall` | take it all out |
 
