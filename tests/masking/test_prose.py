@@ -204,3 +204,17 @@ def test_putting_secrets_back_in_prose_is_recorded_as_turning_protection_down():
     off = config_changes({"restore": {**DEFAULT_POLICY, PROSE_KEY: "restore"}}, {"restore": dict(DEFAULT_POLICY)})
     assert [(c["setting"], c["weakens"]) for c in on] == [(f"restore.{PROSE_KEY}", True)]
     assert [(c["setting"], c["weakens"]) for c in off] == [(f"restore.{PROSE_KEY}", False)]
+
+
+def test_the_note_to_the_model_says_where_a_secret_is_restored_as_the_code_does():
+    """Told to keep secrets out of "a .md or other document", a model left the token out of config/ci.yml too
+    (multi-01 on Codex, Dec 30)."""
+    from keepmum.prose import is_prose
+    from keepmum.redact.requests import PLACEHOLDER_HINT
+
+    wanted, _, kept = PLACEHOLDER_HINT.partition("The one exception")
+    assert kept and "document" not in PLACEHOLDER_HINT
+    for name in (".yml", ".json", ".toml", ".env"):
+        assert name in wanted and name not in kept and not is_prose("config" + name)
+    for name in (".md", ".rst", "README"):
+        assert name in kept and name not in wanted and is_prose(name if name.isalpha() else "notes" + name)

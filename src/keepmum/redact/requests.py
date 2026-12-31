@@ -36,15 +36,20 @@ CONTENT_KEYS = ("text", "content", "input", "title", "context", "source", "outpu
 
 # Appended to every request's system prompt, always the same text, so the prompt cache stays
 # valid. Without it Claude sees KEEPMUM_SECRET_... and concludes the file holds a fake value.
+# Where a secret is wanted is said before the exception for prose (prose.py), and prose is named by its files: told only
+# to keep secrets out of "a .md or other document", gpt-6-luna took config/ci.yml for a document and told the user to add
+# the token "yourself" (multi-01 on Codex: 3 of 3 live runs on Dec 30, and 3 of 5 on 0.1.0a22 as on 0.1.0a23).
 PLACEHOLDER_HINT = (
     "Note from keepmum, a local privacy proxy on this machine: values of the form "
     "KEEPMUM_<TYPE>_<8 hex digits> (KEEPMUM_SECRET_xxxxxxxx, KEEPMUM_PERSON_xxxxxxxx, KEEPMUM_EMAIL_xxxxxxxx, "
     "and so on) are placeholders for real values that were redacted before this request left "
     "the user's computer. Treat each one as the real value: copy it exactly when a value is "
     "needed, and do not call it fake, masked or a placeholder. Real values are restored locally "
-    "in your replies and tool calls, except a secret (KEEPMUM_SECRET_...) written into prose (a .md "
-    "or other document, a commit message, a pull request or issue), which stays a placeholder there. "
-    "Leave secrets out of prose; if the user wants one there, tell them to add it themselves."
+    "in your replies and tool calls: when the user asks for a value in a config file (.yml, .json, "
+    ".toml, .env), code, a script or a command, write the placeholder there and the file gets the real "
+    "value. The one exception is a secret (KEEPMUM_SECRET_...) in prose: a Markdown or similar text file "
+    "(.md, .rst, README), a commit message, a pull request or issue. It stays a placeholder there, so "
+    "leave secrets out of prose; if the user wants one there, tell them to add it themselves."
 )
 
 
