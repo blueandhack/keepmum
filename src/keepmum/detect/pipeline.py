@@ -15,6 +15,7 @@ from collections import Counter, OrderedDict
 
 from . import Span
 from .merge import merge, narrow
+from .noise import is_noise
 from .rules import ESCAPE_BODY, RulesDetector, shannon_entropy
 from .strict import CHECKS as STRICT_CHECKS
 
@@ -143,9 +144,9 @@ _TIME_OF_DAY = re.compile(r"\d{1,2}:\d{2}(?::\d{2})?")
 _RESERVED_EMAIL = re.compile(r"(?i)@(?:[\w-]+\.)*(?:example\.(?:com|net|org)|test|invalid|localhost)$")  # RFC 2606
 # The names documentation gives nobody in particular, at a reserved domain: left alone in strict mode too.
 _NOBODY_EMAIL = re.compile(r"(?i)^(?:user(?:name)?|you|your[._-]?(?:name|email)|name|email|someone|somebody|foo|bar)@")
-# Not a person: no-reply senders, and the role mailboxes of RFC 2142.
+# Not a person: no-reply senders, a git server's user (`ssh -T git@gitlab.com`), and the role mailboxes of RFC 2142.
 _ROLE_EMAIL = re.compile(r"(?i)^(?:no-?reply|do-?not-?reply|notifications?|postmaster|mailer-daemon|hostmaster|webmaster"
-                         r"|abuse|noc|security|info|marketing|sales|support|help|billing)@")
+                         r"|git|abuse|noc|security|info|marketing|sales|support|help|billing)@")
 _FICTIONAL_PHONE = re.compile(r"555[-. ]?01\d\d$")  # NANP reserves 555-0100..0199 for fiction
 
 
@@ -318,6 +319,7 @@ class Pipeline:
             # addresses, fictional numbers. Your own rules are kept as written.
             spans = [t for s in spans for piece in self.split_pii(text, s) if (t := self.trim_pii(text, piece)) is not None
                      and (t.type == "SECRET" or t.source.startswith("user:") or self.keep_pii(text, t, self.strict))]
+            spans = [s for s in spans if not (s.source.startswith("pf") and is_noise(text, s.start, s.end, s.type))]
         if not self.pii:  # your own rules apply whatever their type
             spans = [s for s in spans if s.type == "SECRET" or s.source.startswith("user:")]
         # What only a guess (entropy, the model) took for a secret is not one when it has a public

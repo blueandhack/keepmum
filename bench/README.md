@@ -87,13 +87,15 @@ used to find gaps. The second was scored only by its totals until the work was d
 | first set, before | 49/110 | 62/62 | 0.4455 |
 | first set, after | 103/110 | 62/62 | 0.9364 |
 | second set, before | 21/67 | 54/58 | 0.2918 |
-| second set, after | 66/67 | 54/58 | 0.9171 |
+| second set, after | 66/67 | 55/58 | 0.9341 |
 
-With the local model too: 0.9150 on the first and 0.8492 on the second (one more leak blocked, six more benign texts masked), so
-the rules alone are the better choice here.
+With the local model too: 0.9455 on the first and 0.9341 on the second, where the rules alone have 0.9364 and 0.9341 (Dec 31). On the 18,183
+generated cases below it blocks 14 leaks more than the rules and masks 66 harmless texts where they mask 12; before its guesses were checked for
+numbers another word names, times, versions and the like (`src/keepmum/detect/noise.py`), it masked 410. It also finds names and street
+addresses, which no case here has and the rules do not look for: of 300 made-up ones each, 298 and 263.
 
 Both sets have the same author as the rules, so expect less on text written by others. The benign text masked in the second set: a
-version with no word for one (`nginx 1.25.3.1`), `admin@example.com`, `555-000-0000` and `git@gitlab.com`. In the first, the
+version with no word for one (`nginx 1.25.3.1`), `admin@example.com` and `555-000-0000`. In the first, the
 addresses let through are `user@example.com` in disguise, one at `localhost.test` and IPs in documentation's ranges, which strict
 mode leaves alone on purpose. On keepmum's own 115 hard negatives with the rules alone, strict mode flags 3 and the default none; two of the 3 hold
 real IP addresses.
