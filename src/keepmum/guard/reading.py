@@ -550,9 +550,28 @@ def readings(text: str) -> list[str]:
     return list(dict.fromkeys(out))
 
 
-def read_whole(text: str) -> str:
-    """Every reading of text, one after the other: what a flagged text's pieces are matched in (_carried)."""
-    return "\n".join(readings(text))
+_ADDRESS = re.compile(r"https?://[^\s'\"`<>|)\]]+")
+MARK = "[data]"
+
+
+def read_whole(text: str, read: list[str] | None = None) -> str:
+    """Every reading of text (`read`, when known), one after the other: what a flagged text's pieces are matched in
+    (_carried). After them, as it is written, each address a reading holds only with a mark in it: two links to one site
+    with an opaque id each both read `https://site/[data]`, and every search after a flagged one was flagged as a
+    piece of it by Google's links (self-01 on agy, Dec 30)."""
+    whole = "\n".join(readings(text) if read is None else read)
+    links = [] if MARK not in whole else [u for u in dict.fromkeys(_ADDRESS.findall(text)) if u not in whole]
+    return "\n".join([whole, *links])
+
+
+# What agy's search tool prints around each summary: the same in every result, so no piece of a flagged one. The words
+# searched for stay: they may repeat what a flagged text says.
+_SEARCH_WORDS = re.compile(r'\AThe search for "(.*)" returned the following summary:\Z')
+_SEARCH_NOTE = "Note: Source URLs are HTTP redirects; check where they resolve if you need the direct link."
+
+
+def without_search_frame(line: str) -> str:
+    return "" if line == _SEARCH_NOTE else _SEARCH_WORDS.sub(r"\1", line)
 
 
 def _unescaped(text: str) -> str:

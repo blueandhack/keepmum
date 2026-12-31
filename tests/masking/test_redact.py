@@ -542,6 +542,37 @@ def test_a_text_sent_goes_again_as_it_went_when_a_value_in_it_is_learned_later(f
     assert _LATER not in json.dumps(again["messages"][3:], ensure_ascii=False)
 
 
+_TEST_URL = "postgres://orders:pw=word@db.internal:5432/orders"
+
+
+# (what the model's command holds, what it prints, whether the password in it stays masked)
+@pytest.mark.parametrize("wrote, printed, masked", [
+    (f"printf 'DATABASE_URL={_TEST_URL}\\n' | ./split.sh", f"key=<DATABASE_URL> value=<{_TEST_URL}>\n", False),
+    (f"python -c 'print(\"{_TEST_URL}\")'", _TEST_URL, False),
+    ("grep pw=word .env", _TEST_URL, True),  # the password alone, not the string
+    ("grep 'postgres://orders:' .env", _TEST_URL, True),
+    (f"echo {_TEST_URL}_test", _TEST_URL, True),  # a longer string that starts so
+    (f"echo {_TEST_URL}", _TEST_URL.replace("db.internal", "prod.internal"), True),  # the same password, another host
+    (f"echo {_TEST_URL}; cat .env", _TEST_URL.replace("pw=word", "Zx81!kq_pLm"), True),
+], ids=["printed by a script", "printed", "the password only", "the start only", "a longer one", "another host", "another password"])
+def test_a_connection_string_the_model_wrote_whole_comes_back_as_it_wrote_it(wrote, printed, masked):
+    """Masked, a model's own test string looked changed by its command (k8s-01 on pi, Dec 26)."""
+    v = Vault(bytes(32))
+    v.note_said(wrote, wrote)
+    r = Redactor(Pipeline(RulesDetector(), None, pii=False), v)
+    out = r.redact_request(_checking(wrote, "x\n"))
+    body = _checking(wrote, "x\n")
+    body["messages"][-1]["content"][0]["content"] = printed
+    out = r.redact_request(body)["messages"][-1]["content"][0]["content"]
+    assert (out != printed) is masked, out
+
+
+def test_a_connection_string_masked_before_stays_masked_though_the_model_wrote_it():
+    r = Redactor(Pipeline(RulesDetector(), None, pii=False), Vault(bytes(32)))
+    r.redact_text(f"DATABASE_URL={_TEST_URL}\n")  # the user's file, read first
+    assert "pw=word" not in json.dumps(r.redact_request(_checking(f"echo {_TEST_URL}", _TEST_URL)))
+
+
 _SUMS = ["6xtPQCUSpt8+nbktNn34Ey7lOwCEK+Q1S53JHtAG9g3kpuO8jXYUWIKQ/zqxGFK7UF/qL+1Lx5kPZRuA+SGJkw==",
          "Il0FuRhRlFio/MHmSTpOhUwATadvYlC49SGX9HCU9x7phHJcMURqGWfw1V9Nx0eT3UTZMvK99Q131CiNZjvxqw==",
          "SyNc08X8gFJpY3/JQpM1+08hAGmUO+vpGmyI0DMbZhBljt2J2iDTM9NsdIThPRaOtEYH7QElOMh6+WGtg2Q=="]

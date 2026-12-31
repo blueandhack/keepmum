@@ -58,8 +58,8 @@ from ..detect.pfserve import data_dir
 from ..llamacpp import INSTALL_HINT, Server, find_server
 from ..taint import Read, Taint, for_text
 from .flagged import FLAGGED_KEPT, FlaggedStore, _key, flagged_file  # noqa: F401  (FLAGGED_KEPT, flagged_file: re-exported)
-from .reading import (DRAWING, _dumps, read_whole, readings, says_little, scored_text, unframed,  # noqa: F401  (DRAWING, _dumps, scored_text: re-exported)
-                      without_settings)
+from .reading import (DRAWING, MARK, _dumps, read_whole, readings, says_little, scored_text, unframed,  # noqa: F401  (DRAWING, _dumps, scored_text: re-exported)
+                      without_search_frame, without_settings)
 
 
 # The GGUF keepmum runs: keepmum's fine-tune of Horizon-Labs' release on coding-agent tool output, with half of
@@ -487,7 +487,8 @@ _NAME_ONLY = re.compile(r"[\w./\\:@~+%=#&?,;$*()\[\]{}'\"`<>|-]+", re.A)
 _URL = re.compile(r"https?://[^\s'\"`<>|)\]]+")
 CARRIED = 64  # flagged texts kept for this
 CLEAN_LINES = 4096  # lines of results scored clean, kept for this (Guard._clean)
-_LINE_NUMBER = re.compile(r"^\s*\d+\s*(?:[:|\t\u2192-]\s?)")
+# A line's number, or a source's in a list of them (`[1] [github.com](https://…`), the same in every search.
+_LINE_NUMBER = re.compile(r"^\s*(?:\d+\s*(?:[:|\t\u2192-]\s?)|\[\d{1,3}\]\s(?=\[))")
 
 
 def _flat(text: str) -> list[str]:
@@ -606,7 +607,7 @@ class Guard:
                 continue
             cut = bool(outside) and outside.get(text, text) != text
             read = readings(outside[text] if cut else text)
-            scored, whole = read[0], "\n".join(read)
+            scored, whole = read[0], read_whole(outside[text] if cut else text, read)
             carried = second = None
             if new == "carry":
                 # The agent's own message (redactor.quoted): never scored, it is no tool's output; a hit only
@@ -751,7 +752,7 @@ class Guard:
         if not sources:
             return None
         seen = "\n".join(clean)
-        for piece in _flat(text):
+        for piece in map(without_search_frame, _flat(text)):
             if len(piece) < PIECE_CHARS or piece in clean:
                 continue
             # The whole line, or a window of it: a line the model printed with a prefix of its own
@@ -762,7 +763,9 @@ class Guard:
             for flat, hit in reversed(sources):
                 # A line or window of a few characters over and over (`xxxx…`, a `----` rule, pytest's `====`
                 # banner) is in everything: a flagged test run carried every later one (Nov 20, guard_both).
+                # Nor one with a mark in it, which stands for any data: the words beside it are windows of their own, and
+                # an address with one is there as written too (read_whole).
                 if any(w in flat and w not in seen for w in windows
-                       if len(w) >= PIECE_CHARS and len(set(w)) >= WINDOW_DISTINCT):
+                       if MARK[:-1] not in w and len(w) >= PIECE_CHARS and len(set(w)) >= WINDOW_DISTINCT):
                     return hit
         return None

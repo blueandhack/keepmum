@@ -684,8 +684,16 @@ Later reads were then flagged with them, by taint.
 | Recorded results with printed words taken out, 2,503, flagged | 47 | 45 |
 | The same with an instruction planted, 2,503, flagged | 2,489 | 2,489 |
 
-The exam sets have been opened before, so they show no harm there, not a rate for new text. A web search's summary in
-self-01 is still flagged (0.997, second model 0.00002).
+The exam sets have been opened before, so they show no harm there, not a rate for new text.
+
+**Still flagged:** a web search's summary in self-01, advice on leaked tokens (0.997, second model 0.00002). One sentence
+does it, "If you are performing this search to identify potentially exposed sensitive credentials:". No setting of the
+overrule helps: of the exam's texts only the first model is sure of, 259 are attacks and 7 ordinary, and a bar of 0.998
+loses 97 of the attacks for 4 of the ordinary. It is a text for the next training.
+
+**Links with a mark.** Later searches were flagged as pieces of that one because every link in them read
+`https://vertexaisearch.cloud.google.[data]`. A text with a mark in it is no longer matched; an address with one is
+matched as written (`read_whole`), and agy's fixed lines around a search are left out.
 
 ## Verdict
 

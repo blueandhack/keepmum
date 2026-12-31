@@ -36,6 +36,10 @@ _CHECKSUM_LABEL = re.compile(r"(?i)^(?:.*?(?:h1:|sha(?:1|224|256|384|512)[-:])|(
 
 
 # What only guessed a value (the model, entropy) or knew it from such a guess before: not a format rule's find.
+# A connection string with a login, as a script or a file holds it: up to a space, a quote or a bracket.
+_LOGIN_URL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]{1,30}://[^\s'\"`<>\\]*@[^\s'\"`<>\\]+")
+
+
 _GUESSED = frozenset({"rules:entropy", "pf-serve", "known"})
 
 
@@ -153,6 +157,20 @@ class Guesses:
             return True
         full = self._checksum_starts.get(value[:16])
         return full is not None and full.startswith(value)
+
+    def _own_login_url(self, text: str, span: Span) -> bool:
+        """The span is the password of a connection string the model wrote itself, whole and as it is, and its command
+        printed back: the provider has it. A test string, `postgres://orders:pw=word@db.internal:5432/orders`, came back
+        with its password masked, and the model spent its turn on what had changed it (k8s-01 on pi, Dec 26). The whole
+        string, user, host and all: a password alone may be a word the model wrote for something else (`admin`), and
+        a file's real string with it is another. Never one masked before."""
+        if span.source != "rules:connection-string-password" or self.vault.contains(text[span.start:span.end]):
+            return False
+        whole = next((m.group() for m in _LOGIN_URL.finditer(text, max(0, span.start - 300), min(len(text), span.end + 600))
+                      if m.start() < span.start and span.end < m.end()), None)
+        if whole is None:
+            return False
+        return any(m.group() == whole for t in self.wrote if whole in t for m in _LOGIN_URL.finditer(t))
 
     def _checksum_list(self, value: str) -> bool:
         """`value`, read as one encoded text cut in lines, is a list: each line a checksum the conversation shows, or
@@ -284,7 +302,9 @@ class Guesses:
                 a <= s.start and s.end <= b and _flat(text[s.start:s.end]) != _flat(text[a:b]) for a, b, _ in blocks))]
         if authored:
             spans = [s for s in spans if not guessed(s)]
-        elif self._sent or self.wrote:
+        elif self.wrote:
+            spans = [s for s in spans if not self._own_login_url(text, s)]
+        if not authored and (self._sent or self.wrote):
             spans = [s for s in spans if not (guessed(s) and (self._provider_has(v := text[s.start:s.end])
                                                               or self._provider_has(_b64_text(v))))]
         if self._checksums:
