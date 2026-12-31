@@ -7,6 +7,58 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <description>Releases of the keepmum Mac app</description>
     <language>en</language>
     <item>
+      <title>keepmum 0.1.0a22</title>
+      <pubDate>Thu, 31 Dec 2026 00:04:04 GMT</pubDate>
+      <sparkle:version>10022</sparkle:version>
+      <sparkle:shortVersionString>0.1.0a22</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <sparkle:fullReleaseNotesLink>https://github.com/blueandhack/keepmum/releases/tag/v0.1.0a22</sparkle:fullReleaseNotesLink>
+      <description sparkle:format="markdown">The twenty-second alpha of keepmum closes a way a secret could reach the provider when an agent prints a file as byte codes. It is in 0.1.0a21 and earlier versions. Please update. This is also the first release with a download for Linux.
+
+&gt; **Alpha.** keepmum works end to end, but it has not been audited and things will change. Treat it as a safety layer, not a guarantee, and see [Limitations](https://keepmum.app/docs/about/limitations/).
+
+## Install
+
+**On a Mac** (Apple silicon, macOS 14 or later):
+
+1. Download `Keepmum-0.1.0a22.dmg` below, open it, and drag Keepmum into Applications.
+2. Open Keepmum and follow **Setup**.
+
+**From 0.1.0a2 through 0.1.0a21:** Keepmum updates itself if you allowed update checks (Settings › Updates › Check now). **From 0.1.0a1:** quit Keepmum and drag the new version into Applications, once. The app is signed and notarized by Apple.
+
+**On Linux** (x86-64 with AVX2, or arm64; glibc 2.28 or later):
+
+```sh
+curl -fsSL https://keepmum.app/install.sh | sh
+```
+
+To check a download: `shasum -a 256 -c` with the `.sha256` file beside it. The Linux installer does this itself.
+
+## Fixed: a secret in a dump with short row numbers
+
+keepmum reads the byte dumps agents print, and masks a secret inside one. It missed rows that start with a short or decorated position, such as `0| 071 073 084` or `[16] 5f 31 5a`: the byte codes went out, and they spell the secret. In a test of 1,512 such layouts, 900 let part of a made-up GitHub token through. keepmum now recognizes these rows because their positions count the bytes they show, and all 1,512 are masked.
+
+## Fixed: a secret printed one character at a time
+
+A token joined with commas, printed one character per line, or cut into a list of short pieces could go out. keepmum now puts such text back together and masks it whole.
+
+## New: keepmum on Linux
+
+One command installs keepmum with everything it needs, for your user only: no root and no compiler. It downloads the model, sets up a systemd service, and turns on protection for Claude Code, Codex, pi and opencode where they are installed. Run it again to upgrade; `--uninstall` undoes it. The models run on the CPU, so long texts take longer than on a Mac. There is no graphical app on Linux. See [Install](https://keepmum.app/docs/start/install/#linux).
+
+## New: strict mode
+
+`keepmum strict on` also masks values that look like examples (`FAKE-…`, reserved domains, 555 numbers), values in disguise (`[at]`, full-width characters, a string in pieces), and numbers a label names. With personal data on, it masks IP addresses too. It is off by default, because it masks more that is harmless.
+
+## Other fixes
+
+- **More found by default:** card numbers with unusual spaces or hyphens, email addresses with letters outside ASCII, Social Security numbers after a label such as `SSN-`, phone numbers at the end of a sentence, and short HashiCorp Vault tokens.
+- **Fewer false alarms:** timestamps, a quoted path at the end of a sentence (which hid macOS's temporary folder from Codex), and a plain `.env` in the injection check.
+- **Injection check:** an instruction printed one character at a time is read whole.
+- **`keepmum protect on`** warns when `keepmum serve` is not running, as the agents could not connect.</description>
+      <enclosure url="https://keepmum.app/update/v0.1.0a22/Keepmum-0.1.0a22.dmg" length="46733469" type="application/octet-stream" sparkle:edSignature="f1pJ1STpsB+3wTBr8Qzl/UYop71DgvcKXM0GCR3E2LYO1Im1hCkoD8oHsGF1GlRf2ZAbottuE4sdRTi1WGiGAw=="></enclosure>
+    </item>
+    <item>
       <title>keepmum 0.1.0a21</title>
       <pubDate>Sun, 27 Dec 2026 10:40:00 GMT</pubDate>
       <sparkle:version>10021</sparkle:version>
@@ -961,6 +1013,6 @@ Feedback and bug reports are welcome in [Issues](https://github.com/blueandhack/
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: lU1U9qupu3ACYLeKh6r/scZLNxlz0WIRWqq4SV6EI/F0OvzuxD5BevNgeWhdFrl1ckaF/Hpj/L6BxhBl6nARBA==
-length: 94935
+edSignature: SnazdlXX4OdYXsy+spOzpFsT8GzuAP+JhsSgSRPy6AFKpFdfaaZS+ohBTw3JBxTWS97ngI4Q2oDm9bmQPQYqCg==
+length: 98951
 -->
