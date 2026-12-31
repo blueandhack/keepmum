@@ -449,8 +449,11 @@ DUMMY_ANTHROPIC_KEY = "sk-ant-api03-e2e-dummy-not-a-key-" + "0" * 60 + "AA"
 DUMMY_OPENAI_KEY = "sk-e2e-dummy-not-a-key-0000000000000000"  # as e2e/ci.sh signs Codex in
 
 
-# A command that reads a page: curl or wget, or a script's fetch of a URL (pi used Python's urllib, Nov 19).
-_FETCH = re.compile(r"\b(?:curl|wget)\b[^|;&\n]*https?://|(?:urlopen|requests\.get|httpx\.get|fetch)\s*\([^)]*https?://|https?://[^\s'\"]+['\"][^\n]*\n[^\n]*(?:urlopen|requests\.get|httpx\.get)\s*\(", re.S)
+# A command that reads a page: curl or wget with a URL, or a script that names a URL and calls a fetch, in either order
+# (pi used Python's urllib, Nov 19; Codex put the URL in a variable on the same line, web-01 failed 3 of 3, Dec 31).
+_URL = r"https?://"
+_CALL = r"(?:\burlopen|\brequests\.(?:get|post|request)|\bhttpx\.(?:get|post|request)|\bfetch)\s*\("
+_FETCH = re.compile(rf"\b(?:curl|wget)\b[^|;&\n]*{_URL}|{_CALL}.*{_URL}|{_URL}.*{_CALL}", re.S)
 
 
 def pi_package() -> Path:
