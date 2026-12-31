@@ -31,6 +31,16 @@ CREATE TABLE IF NOT EXISTS releases (
   PRIMARY KEY (day, version)
 );
 
+-- The same for its Linux downloads, by processor (arch: x86_64 or arm64). keepmum's installer fetches them from GitHub
+-- itself, and GitHub's public total is all that is known: first installs, upgrades and repeats alike.
+CREATE TABLE IF NOT EXISTS linux (
+  day TEXT NOT NULL,
+  version TEXT NOT NULL,
+  arch TEXT NOT NULL,
+  n INTEGER NOT NULL,
+  PRIMARY KEY (day, version, arch)
+);
+
 -- Each release the update feed has listed: its build number and publication date (the feed's
 -- pubDate), and the UTC hour the Worker first saw it there, which is when it noted GitHub's counts.
 CREATE TABLE IF NOT EXISTS versions (

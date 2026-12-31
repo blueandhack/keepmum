@@ -20,7 +20,8 @@
 //   /video/<file>  the flow video and the like, from the keepmum-media R2 bucket; not counted
 //
 // Every six hours (cron), GitHub's download count for each release's DMG is noted, so downloads
-// straight from GitHub show up too.
+// straight from GitHub show up too; and that of its Linux archives, which is all that is known of Linux:
+// the installer (linux/install.sh) goes to GitHub itself and sends keepmum.app nothing to count.
 //
 // Nothing is counted for a Mac with "Count this Mac" off (the app sends Keepmum-Count: off) or a
 // browser that asks not to be tracked (Global Privacy Control, Do Not Track): keepmum.app/privacy.
@@ -271,7 +272,7 @@ export async function watchFeed(env, feed) {
   }
 }
 
-/** GitHub's running download count of each release's DMG, noted for this hour (the latest one wins). */
+/** GitHub's running download count of each release's DMG and Linux archives, noted for this hour (the latest one wins). */
 export async function snapshotGitHub(env) {
   const headers = { "user-agent": "keepmum-counts", accept: "application/vnd.github+json" };
   if (env.GITHUB_TOKEN) headers.authorization = `Bearer ${env.GITHUB_TOKEN}`;
@@ -281,29 +282,36 @@ export async function snapshotGitHub(env) {
     return;
   }
   const day = hour();
-  const rows = [];
+  const notes = [];
   for (const release of await r.json()) {
+    const version = release.tag_name.replace(/^v/, "");
     for (const asset of release.assets ?? []) {
-      if (asset.name.endsWith(".dmg")) rows.push([release.tag_name.replace(/^v/, ""), asset.download_count]);
+      const linux = asset.name.match(/-linux-(x86_64|arm64)\.tar\.gz$/); // not its .sha256, fetched with it
+      if (asset.name.endsWith(".dmg")) {
+        notes.push(env.DB.prepare(
+          "INSERT INTO releases (day, version, n) VALUES (?1, ?2, ?3) ON CONFLICT (day, version) DO UPDATE SET n = excluded.n",
+        ).bind(day, version, asset.download_count));
+      } else if (linux) {
+        notes.push(env.DB.prepare(
+          "INSERT INTO linux (day, version, arch, n) VALUES (?1, ?2, ?3, ?4) ON CONFLICT (day, version, arch) DO UPDATE SET n = excluded.n",
+        ).bind(day, version, linux[1], asset.download_count));
+      }
     }
   }
-  if (!rows.length) return;
-  await env.DB.batch(rows.map(([version, n]) =>
-    env.DB.prepare(
-      "INSERT INTO releases (day, version, n) VALUES (?1, ?2, ?3) ON CONFLICT (day, version) DO UPDATE SET n = excluded.n",
-    ).bind(day, version, n)));
+  if (notes.length) await env.DB.batch(notes);
 }
 
 async function statsData(env, ctx) {
-  const [counts, releases, versions] = await Promise.all([
+  const [counts, releases, linux, versions] = await Promise.all([
     env.DB.prepare("SELECT day, kind, version, n FROM counts WHERE version != ?1 AND version NOT LIKE ?2 ORDER BY day")
       .bind(DEV, `${DEV}>%`).all(),
     env.DB.prepare("SELECT day, version, n FROM releases ORDER BY day").all(),
+    env.DB.prepare("SELECT day, version, arch, n FROM linux ORDER BY day").all(),
     env.DB.prepare("SELECT version, build, published, seen FROM versions ORDER BY build").all(),
   ]);
   // The first look of a day takes a GitHub snapshot if the cron has not yet.
   if (!releases.results.some((r) => r.day.startsWith(today()))) ctx.waitUntil(snapshotGitHub(env));
-  return { counts: counts.results, releases: releases.results, versions: versions.results, generated: new Date().toISOString() };
+  return { counts: counts.results, releases: releases.results, linux: linux.results, versions: versions.results, generated: new Date().toISOString() };
 }
 
 // --- Cloudflare Access ------------------------------------------------------------------------

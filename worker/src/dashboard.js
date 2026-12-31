@@ -99,7 +99,7 @@ export function dashboard(data, who) {
   </div>
 
   <section class="card">
-    <div class="card-head"><div><h2>Releases</h2><p>Newest first: when each shipped, GitHub's downloads of its DMG, the upgrades to it, and its share of yesterday's active Macs.</p></div></div>
+    <div class="card-head"><div><h2>Releases</h2><p>Newest first: when each shipped, GitHub's downloads of its DMG and its Linux archives, the upgrades to it, and its share of yesterday's active Macs.</p></div></div>
     <div class="releases" id="releases"></div>
   </section>
 
@@ -114,6 +114,7 @@ export function dashboard(data, who) {
       <li><b>Active Macs</b> come from update checks: keepmum.app/appcast.xml, which each copy with automatic checks on fetches once a day. From 0.1.0a7 on, a check says whether it is the Mac's first of the UTC day, week or month, so each Mac counts once however often it checks (Check now, Install…). Older versions are counted by their checks, which can count a Mac twice on a day it checks more than once. Copies with checks off or Count this Mac off, and 0.1.0a4 and earlier, are not counted. Nothing is counted when the app opens.</li>
       <li><b>New installs</b> are a Mac's first check ever, from 0.1.0a7 on.</li>
       <li><b>Downloads</b> from the website are keepmum.app/download. <b>From GitHub</b> is the growth in GitHub's own download counts, noted every six hours, less the website's downloads and the upgrades (both redirect to GitHub); it starts the day after the first note.</li>
+      <li><b>Linux downloads</b> are GitHub's own counts of each release's Linux archives, noted every six hours. The installer fetches them from GitHub and tells keepmum.app nothing, so first installs, upgrades, repeats and automated tests all count alike: read it as an upper bound on installs, not as machines in use.</li>
       <li><b>Upgrades</b> are keepmum.app/update/…, where the update feed sends the app for a new version's DMG, from 0.1.0a5 on. <b>Upgrade paths</b> take the version it came from out of the app's update library's user agent, which is read and not kept.</li>
       <li><b>Where downloads come from</b> is the domain of the page that sent the visitor to keepmum.app, which the site adds to its Download buttons (never the page or anything after the domain); <i>keepmum.app</i> means they came from another page of the site, <i>direct</i> that there was none.</li>
       <li><b>Systems</b> come from the day's first update check, which from 0.1.0a7 on also says the Mac's macOS major version and chip.</li>
@@ -251,7 +252,7 @@ button { font: inherit; color: inherit; }
 
 /* Releases: one row each, newest first, with its share of yesterday's active Macs. */
 .releases { display: flex; flex-direction: column; }
-.rel { display: grid; grid-template-columns: minmax(150px, 1.2fr) repeat(3, minmax(90px, 0.7fr)) minmax(160px, 1.4fr); gap: 6px 18px; align-items: center; padding: 12px 4px; border-bottom: 1px solid var(--sep); font-size: 13px; }
+.rel { display: grid; grid-template-columns: minmax(150px, 1.2fr) repeat(4, minmax(90px, 0.7fr)) minmax(160px, 1.4fr); gap: 6px 18px; align-items: center; padding: 12px 4px; border-bottom: 1px solid var(--sep); font-size: 13px; }
 .rel:last-child { border-bottom: 0; }
 .rel .v { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .rel .v b { font-size: 14px; font-weight: 650; display: flex; align-items: center; gap: 8px; }
@@ -264,7 +265,7 @@ button { font: inherit; color: inherit; }
 .rel .share .fill { height: 100%; border-radius: 4px; }
 .rel .share em { font-style: normal; font-variant-numeric: tabular-nums; font-weight: 600; min-width: 3.2em; text-align: right; }
 .badge { font-size: 10.5px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; padding: 2px 7px; border-radius: 999px; color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
-@media (max-width: 760px) { .rel { grid-template-columns: 1fr 1fr 1fr; } .rel .v, .rel .share { grid-column: 1 / -1; } }
+@media (max-width: 760px) { .rel { grid-template-columns: 1fr 1fr; } .rel .v, .rel .share { grid-column: 1 / -1; } }
 
 .table-wrap { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 13px; }
@@ -362,6 +363,17 @@ function client(DATA, WHO) {
   const ghGrowth = new Map();
   ghDays.forEach((d, i) => { if (i > 0) ghGrowth.set(d, ghTotal.get(d) - ghTotal.get(ghDays[i - 1])); });
   const directOn = (d) => (ghGrowth.has(d) ? Math.max(0, ghGrowth.get(d) - siteOn(d) - updatesOn(d)) : null);
+
+  // GitHub's totals of the Linux archives, the same way: per version, per processor, and each day's growth.
+  const linuxNow = new Map(), linuxTotal = new Map(), linuxGrowth = new Map();
+  for (const r of (DATA.linux || []).map((r) => ({ ...r, t: timeOf(r.day), day: localDay(r.day) })).sort((a, b) => a.t - b.t)) {
+    linuxNow.set(`${r.version} ${r.arch}`, r);
+    linuxTotal.set(r.day, sum([...linuxNow.values()].map((x) => x.n)));
+  }
+  [...linuxTotal.keys()].sort().forEach((d, i, all) => { if (i > 0) linuxGrowth.set(d, Math.max(0, linuxTotal.get(d) - linuxTotal.get(all[i - 1]))); });
+  const linuxOn = (d) => linuxGrowth.get(d) ?? null;
+  /** Downloads so far of the archives that match; null when none is noted. */
+  const linuxOf = (match) => { const rows = [...linuxNow.values()].filter(match); return rows.length ? sum(rows.map((r) => r.n)) : null; };
 
   // Versions get their color once, from all the data, so a range change never repaints them:
   // the three newest have a hue each, the rest are "Older".
@@ -663,6 +675,9 @@ function client(DATA, WHO) {
     const onNewest = newest && yesterday ? Math.round(((active.get(yesterdayISO)?.get(newest) || 0) / yesterday) * 100) : null;
     const minor = [
       { label: "Downloads", value: siteN + directN, caption: `${fmt(siteN)} website · ${fmt(directN)} GitHub` },
+      { label: "Linux downloads", value: linuxOf(() => true), caption: !linuxNow.size ? "None noted yet"
+        : `All time · ${fmt(linuxOf((r) => r.arch === "x86_64") || 0)} x86-64 · ${fmt(linuxOf((r) => r.arch === "arm64") || 0)} ARM` +
+          (linuxGrowth.size ? ` · ${fmt(sum(days.map((d) => linuxOn(d) || 0)))} in this range` : "") },
       { label: "Upgrades", value: updN, caption: newest ? `${fmt(sum(days.map((d) => updates.get(d)?.get(newest) || 0)))} to ${newest}` : "From 0.1.0a5 on" },
       { label: "On the newest version", value: onNewest, suffix: "%", caption: newest ? `${newest}, of yesterday's active Macs` : "No version seen yet" },
     ];
@@ -758,15 +773,16 @@ function client(DATA, WHO) {
       const on = active.get(yesterdayISO)?.get(v) || 0, pct = yt ? (on / yt) * 100 : 0, d = shipped.get(v);
       return `<div class="rel"><div class="v"><b><i style="background:${colorOf(v)}"></i>${v}${i === 0 && d ? ' <span class="badge">Latest</span>' : ""}</b>` +
         `<span>${d ? `${label(d, true)} · ${ago(d)}` : "Date not noted"}</span></div>` +
-        `<div class="m"><b>${fmt(latestPerVersion.get(v) ?? null)}</b><span>GitHub downloads</span></div>` +
+        `<div class="m"><b>${fmt(latestPerVersion.get(v) ?? null)}</b><span>Mac, from GitHub</span></div>` +
+        `<div class="m"><b>${fmt(linuxOf((r) => r.version === v))}</b><span>Linux downloads</span></div>` +
         `<div class="m"><b>${fmt(upTotal(v))}</b><span>upgrades to it</span></div>` +
         `<div class="m"><b>${fmt(on)}</b><span>active yesterday</span></div>` +
         `<div class="share"><div class="track"><div class="fill${first && !reducedMotion ? " grow" : ""}" style="width:${pct}%;background:${colorOf(v)}"></div></div><em>${yt ? Math.round(pct) + "%" : "—"}</em></div></div>`;
     }).join("") : `<div class="none">No releases noted yet: the update feed is read when an app checks.</div>`;
 
     document.getElementById("daily").innerHTML =
-      `<thead><tr><th>Day</th><th>Active Macs</th><th>New installs</th><th>Update checks</th><th>Website downloads</th><th>GitHub downloads</th><th>Upgrades</th></tr></thead><tbody>` +
-      [...days].reverse().map((d) => `<tr><td>${label(d, true)}${isToday(d) ? " (so far)" : ""}</td><td>${fmt(activeOn(d))}</td><td>${fmt(newOn(d))}</td><td>${fmt(checksOn(d))}</td><td>${fmt(siteOn(d))}</td><td>${fmt(directOn(d))}</td><td>${fmt(updatesOn(d))}</td></tr>`).join("") + "</tbody>";
+      `<thead><tr><th>Day</th><th>Active Macs</th><th>New installs</th><th>Update checks</th><th>Website downloads</th><th>GitHub downloads</th><th>Linux downloads</th><th>Upgrades</th></tr></thead><tbody>` +
+      [...days].reverse().map((d) => `<tr><td>${label(d, true)}${isToday(d) ? " (so far)" : ""}</td><td>${fmt(activeOn(d))}</td><td>${fmt(newOn(d))}</td><td>${fmt(checksOn(d))}</td><td>${fmt(siteOn(d))}</td><td>${fmt(directOn(d))}</td><td>${fmt(linuxOn(d))}</td><td>${fmt(updatesOn(d))}</td></tr>`).join("") + "</tbody>";
   }
 
   // --- header, switches ---

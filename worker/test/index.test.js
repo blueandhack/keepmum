@@ -40,7 +40,9 @@ beforeEach(async () => {
     if (u.startsWith("https://api.github.com/")) {
       github++;
       return Response.json([{ tag_name: "v0.1.0a6", assets: [{ name: "Keepmum-0.1.0a6.dmg", download_count: 42 }] },
-        { tag_name: "v0.1.0a5", assets: [{ name: "Keepmum-0.1.0a5.dmg", download_count: 17 }, { name: "x.sha256", download_count: 3 }] }]);
+        { tag_name: "v0.1.0a5", assets: [{ name: "Keepmum-0.1.0a5.dmg", download_count: 17 }, { name: "x.sha256", download_count: 3 },
+          { name: "keepmum-0.1.0a5-linux-x86_64.tar.gz", download_count: 8 }, { name: "keepmum-0.1.0a5-linux-x86_64.tar.gz.sha256", download_count: 9 },
+          { name: "keepmum-0.1.0a5-linux-arm64.tar.gz", download_count: 4 }] }]);
     }
     return new Response("site", { status: 200 });
   };
@@ -188,6 +190,17 @@ test("the dashboard's data has the counts, GitHub's notes and the releases", asy
   assert.ok(data.releases.length >= 2 && data.generated);
   const page = await (await get("/stats")).text();
   assert.match(page, /keepmum counts/);
+});
+
+test("GitHub's counts of the Linux archives are noted by processor, the latest of an hour, apart from the DMG's", async () => {
+  const cron = async () => { const waits = []; await worker.scheduled({}, env, { waitUntil: (p) => waits.push(p) }); await Promise.all(waits); };
+  await cron();
+  env.DB.raw.prepare("UPDATE linux SET n = 1").run();
+  await cron();
+  const data = await (await get("/stats.json")).json();
+  assert.deepEqual(data.linux.map((r) => `${r.version} ${r.arch} ${r.n}`).sort(), ["0.1.0a5 arm64 4", "0.1.0a5 x86_64 8"]);
+  assert.deepEqual(data.releases.map((r) => `${r.version} ${r.n}`).sort(), ["0.1.0a5 17", "0.1.0a6 42"]);
+  assert.deepEqual(rows(), []); // nothing is counted from a request
 });
 
 test("the dashboard refuses a request that did not come through Access", async () => {

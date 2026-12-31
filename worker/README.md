@@ -10,7 +10,7 @@ A Cloudflare Worker on a few paths of keepmum.app. The rest of the site is GitHu
 | `/stats` | The dashboard, behind Cloudflare Access (below). `/stats.json` is its data. | |
 | `/video/<file>` | The flow video, from the `keepmum-media` R2 bucket, with byte ranges for seeking (below). | not counted |
 
-Every six hours a cron notes GitHub's download count of each release's DMG (`releases` table), so downloads straight from GitHub show up too. A version the feed lists for the first time is noted in `versions` with its build and the feed's date, and GitHub's counts are noted at that moment, so a release is on the dashboard within minutes of `mac/appcast.xml` reaching `main` (`.github/workflows/worker.yml` asks keepmum.app for the feed until it is there).
+Every six hours a cron notes GitHub's download count of each release's DMG (`releases` table), so downloads straight from GitHub show up too, and the counts of its Linux archives by processor (`linux` table). Those are all that is known of Linux: `linux/install.sh` fetches from GitHub and sends keepmum.app nothing to count, so first installs, upgrades, repeats and our own tests count alike. A version the feed lists for the first time is noted in `versions` with its build and the feed's date, and GitHub's counts are noted at that moment, so a release is on the dashboard within minutes of `mac/appcast.xml` reaching `main` (`.github/workflows/worker.yml` asks keepmum.app for the feed until it is there).
 
 A build that is not a release (version `0.0.1`, `mac/build-app.sh`'s default: a developer's own copy) counts nothing, and the dashboard leaves out what it counted before.
 
